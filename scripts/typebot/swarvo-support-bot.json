@@ -10,7 +10,7 @@
         "x": -420,
         "y": 0
       },
-      "outgoingEdgeId": "e062"
+      "outgoingEdgeId": "e069"
     }
   ],
   "groups": [
@@ -48,42 +48,42 @@
             "responseVariableMapping": [
               {
                 "id": "r001",
-                "bodyPath": "first_name",
+                "bodyPath": "data.first_name",
                 "variableId": "v_first_name"
               },
               {
                 "id": "r002",
-                "bodyPath": "summary",
+                "bodyPath": "data.summary",
                 "variableId": "v_account_summary"
               },
               {
                 "id": "r003",
-                "bodyPath": "balance",
+                "bodyPath": "data.balance",
                 "variableId": "v_balance"
               },
               {
                 "id": "r004",
-                "bodyPath": "low_balance",
+                "bodyPath": "data.low_balance",
                 "variableId": "v_low_balance"
               },
               {
                 "id": "r005",
-                "bodyPath": "kyc_status",
+                "bodyPath": "data.kyc_status",
                 "variableId": "v_kyc_status"
               },
               {
                 "id": "r006",
-                "bodyPath": "open_tickets",
+                "bodyPath": "data.open_tickets",
                 "variableId": "v_open_tickets"
               },
               {
                 "id": "r007",
-                "bodyPath": "alerts",
+                "bodyPath": "data.alerts",
                 "variableId": "v_alerts"
               },
               {
                 "id": "r008",
-                "bodyPath": "has_alerts",
+                "bodyPath": "data.has_alerts",
                 "variableId": "v_has_alerts"
               }
             ]
@@ -293,11 +293,6 @@
               "id": "i009",
               "content": "💡 Something else",
               "outgoingEdgeId": "e012"
-            },
-            {
-              "id": "i010",
-              "content": "🧑 Talk to a person",
-              "outgoingEdgeId": "e013"
             }
           ]
         }
@@ -337,22 +332,22 @@
             "responseVariableMapping": [
               {
                 "id": "r009",
-                "bodyPath": "text",
+                "bodyPath": "data.text",
                 "variableId": "v_billing_text"
               },
               {
                 "id": "r010",
-                "bodyPath": "balance",
+                "bodyPath": "data.balance",
                 "variableId": "v_balance"
               },
               {
                 "id": "r011",
-                "bodyPath": "low_balance",
+                "bodyPath": "data.low_balance",
                 "variableId": "v_low_balance"
               },
               {
                 "id": "r012",
-                "bodyPath": "payment_trouble",
+                "bodyPath": "data.payment_trouble",
                 "variableId": "v_payment_trouble"
               }
             ]
@@ -388,7 +383,7 @@
           "type": "Condition",
           "items": [
             {
-              "id": "i011",
+              "id": "i010",
               "content": {
                 "comparisons": [
                   {
@@ -399,10 +394,10 @@
                   }
                 ]
               },
-              "outgoingEdgeId": "e014"
+              "outgoingEdgeId": "e013"
             }
           ],
-          "outgoingEdgeId": "e015"
+          "outgoingEdgeId": "e014"
         }
       ]
     },
@@ -457,7 +452,7 @@
               }
             ]
           },
-          "outgoingEdgeId": "e016"
+          "outgoingEdgeId": "e015"
         }
       ]
     },
@@ -474,7 +469,7 @@
           "type": "Condition",
           "items": [
             {
-              "id": "i012",
+              "id": "i011",
               "content": {
                 "comparisons": [
                   {
@@ -485,10 +480,10 @@
                   }
                 ]
               },
-              "outgoingEdgeId": "e017"
+              "outgoingEdgeId": "e016"
             }
           ],
-          "outgoingEdgeId": "e018"
+          "outgoingEdgeId": "e017"
         }
       ]
     },
@@ -525,14 +520,14 @@
           },
           "items": [
             {
-              "id": "i013",
+              "id": "i012",
               "content": "🧾 Yes, file it",
-              "outgoingEdgeId": "e019"
+              "outgoingEdgeId": "e018"
             },
             {
-              "id": "i014",
+              "id": "i013",
               "content": "↩️ No, back to menu",
-              "outgoingEdgeId": "e020"
+              "outgoingEdgeId": "e019"
             }
           ]
         }
@@ -571,19 +566,19 @@
           },
           "items": [
             {
-              "id": "i015",
+              "id": "i014",
               "content": "❓ Ask a billing question",
+              "outgoingEdgeId": "e020"
+            },
+            {
+              "id": "i015",
+              "content": "🧾 Report a payment problem",
               "outgoingEdgeId": "e021"
             },
             {
               "id": "i016",
-              "content": "🧾 Report a payment problem",
-              "outgoingEdgeId": "e022"
-            },
-            {
-              "id": "i017",
               "content": "↩️ Main menu",
-              "outgoingEdgeId": "e023"
+              "outgoingEdgeId": "e022"
             }
           ]
         }
@@ -623,17 +618,17 @@
             "responseVariableMapping": [
               {
                 "id": "r013",
-                "bodyPath": "text",
+                "bodyPath": "data.text",
                 "variableId": "v_numbers_text"
               },
               {
                 "id": "r014",
-                "bodyPath": "kyc_status",
+                "bodyPath": "data.kyc_status",
                 "variableId": "v_kyc_status"
               },
               {
                 "id": "r015",
-                "bodyPath": "kyc_note",
+                "bodyPath": "data.kyc_note",
                 "variableId": "v_kyc_note"
               }
             ]
@@ -669,7 +664,7 @@
           "type": "Condition",
           "items": [
             {
-              "id": "i018",
+              "id": "i017",
               "content": {
                 "comparisons": [
                   {
@@ -680,10 +675,10 @@
                   }
                 ]
               },
-              "outgoingEdgeId": "e024"
+              "outgoingEdgeId": "e023"
             }
           ],
-          "outgoingEdgeId": "e025"
+          "outgoingEdgeId": "e024"
         }
       ]
     },
@@ -710,7 +705,7 @@
               }
             ]
           },
-          "outgoingEdgeId": "e026"
+          "outgoingEdgeId": "e025"
         }
       ]
     },
@@ -747,19 +742,19 @@
           },
           "items": [
             {
-              "id": "i019",
+              "id": "i018",
               "content": "❓ Ask about numbers or KYC",
+              "outgoingEdgeId": "e026"
+            },
+            {
+              "id": "i019",
+              "content": "🎫 Report a problem to the team",
               "outgoingEdgeId": "e027"
             },
             {
               "id": "i020",
-              "content": "🎫 Report a problem to the team",
-              "outgoingEdgeId": "e028"
-            },
-            {
-              "id": "i021",
               "content": "↩️ Main menu",
-              "outgoingEdgeId": "e029"
+              "outgoingEdgeId": "e028"
             }
           ]
         }
@@ -799,12 +794,12 @@
             "responseVariableMapping": [
               {
                 "id": "r016",
-                "bodyPath": "text",
+                "bodyPath": "data.text",
                 "variableId": "v_calls_text"
               },
               {
                 "id": "r017",
-                "bodyPath": "failed_count",
+                "bodyPath": "data.failed_count",
                 "variableId": "v_failed_count"
               }
             ]
@@ -840,7 +835,7 @@
           "type": "Condition",
           "items": [
             {
-              "id": "i022",
+              "id": "i021",
               "content": {
                 "comparisons": [
                   {
@@ -851,10 +846,10 @@
                   }
                 ]
               },
-              "outgoingEdgeId": "e030"
+              "outgoingEdgeId": "e029"
             }
           ],
-          "outgoingEdgeId": "e031"
+          "outgoingEdgeId": "e030"
         }
       ]
     },
@@ -881,7 +876,7 @@
               }
             ]
           },
-          "outgoingEdgeId": "e032"
+          "outgoingEdgeId": "e031"
         }
       ]
     },
@@ -918,19 +913,19 @@
           },
           "items": [
             {
-              "id": "i023",
+              "id": "i022",
               "content": "🔍 Find out what went wrong",
+              "outgoingEdgeId": "e032"
+            },
+            {
+              "id": "i023",
+              "content": "🎫 Report this to the team",
               "outgoingEdgeId": "e033"
             },
             {
               "id": "i024",
-              "content": "🎫 Report this to the team",
-              "outgoingEdgeId": "e034"
-            },
-            {
-              "id": "i025",
               "content": "↩️ Main menu",
-              "outgoingEdgeId": "e035"
+              "outgoingEdgeId": "e034"
             }
           ]
         }
@@ -976,7 +971,7 @@
               }
             ]
           },
-          "outgoingEdgeId": "e036"
+          "outgoingEdgeId": "e035"
         }
       ]
     },
@@ -1020,7 +1015,7 @@
               }
             ]
           },
-          "outgoingEdgeId": "e037"
+          "outgoingEdgeId": "e036"
         }
       ]
     },
@@ -1064,7 +1059,7 @@
               }
             ]
           },
-          "outgoingEdgeId": "e038"
+          "outgoingEdgeId": "e037"
         }
       ]
     },
@@ -1100,7 +1095,7 @@
               }
             ]
           },
-          "outgoingEdgeId": "e039"
+          "outgoingEdgeId": "e038"
         }
       ]
     },
@@ -1136,7 +1131,7 @@
               }
             ]
           },
-          "outgoingEdgeId": "e040"
+          "outgoingEdgeId": "e039"
         }
       ]
     },
@@ -1172,7 +1167,7 @@
               }
             ]
           },
-          "outgoingEdgeId": "e041"
+          "outgoingEdgeId": "e040"
         }
       ]
     },
@@ -1210,12 +1205,12 @@
             "responseVariableMapping": [
               {
                 "id": "r018",
-                "bodyPath": "text",
+                "bodyPath": "data.text",
                 "variableId": "v_tickets_text"
               },
               {
                 "id": "r019",
-                "bodyPath": "open_count",
+                "bodyPath": "data.open_count",
                 "variableId": "v_open_count"
               }
             ]
@@ -1246,14 +1241,14 @@
           },
           "items": [
             {
-              "id": "i026",
+              "id": "i025",
               "content": "🎫 New request",
-              "outgoingEdgeId": "e042"
+              "outgoingEdgeId": "e041"
             },
             {
-              "id": "i027",
+              "id": "i026",
               "content": "↩️ Main menu",
-              "outgoingEdgeId": "e043"
+              "outgoingEdgeId": "e042"
             }
           ]
         }
@@ -1283,56 +1278,107 @@
           "type": "Condition",
           "items": [
             {
-              "id": "i028",
+              "id": "i027",
               "content": {
                 "comparisons": [
                   {
                     "id": "c007",
                     "variableId": "v_user_msg",
                     "comparisonOperator": "Contains",
-                    "value": "human"
+                    "value": "email support"
                   },
                   {
                     "id": "c008",
                     "variableId": "v_user_msg",
                     "comparisonOperator": "Contains",
-                    "value": "Human"
+                    "value": "Email support"
                   },
                   {
                     "id": "c009",
                     "variableId": "v_user_msg",
                     "comparisonOperator": "Contains",
-                    "value": "real person"
+                    "value": "contact support"
                   },
                   {
                     "id": "c010",
                     "variableId": "v_user_msg",
                     "comparisonOperator": "Contains",
-                    "value": "Real person"
+                    "value": "Contact support"
                   },
                   {
                     "id": "c011",
                     "variableId": "v_user_msg",
                     "comparisonOperator": "Contains",
-                    "value": "talk to someone"
+                    "value": "human"
                   },
                   {
                     "id": "c012",
                     "variableId": "v_user_msg",
                     "comparisonOperator": "Contains",
-                    "value": "Talk to someone"
+                    "value": "Human"
                   },
                   {
                     "id": "c013",
                     "variableId": "v_user_msg",
                     "comparisonOperator": "Contains",
-                    "value": "customer care"
+                    "value": "real person"
                   },
                   {
                     "id": "c014",
                     "variableId": "v_user_msg",
                     "comparisonOperator": "Contains",
+                    "value": "Real person"
+                  },
+                  {
+                    "id": "c015",
+                    "variableId": "v_user_msg",
+                    "comparisonOperator": "Contains",
+                    "value": "talk to someone"
+                  },
+                  {
+                    "id": "c016",
+                    "variableId": "v_user_msg",
+                    "comparisonOperator": "Contains",
+                    "value": "Talk to someone"
+                  },
+                  {
+                    "id": "c017",
+                    "variableId": "v_user_msg",
+                    "comparisonOperator": "Contains",
+                    "value": "customer care"
+                  },
+                  {
+                    "id": "c018",
+                    "variableId": "v_user_msg",
+                    "comparisonOperator": "Contains",
                     "value": "Customer care"
+                  }
+                ],
+                "logicalOperator": "OR"
+              },
+              "outgoingEdgeId": "e043"
+            },
+            {
+              "id": "i028",
+              "content": {
+                "comparisons": [
+                  {
+                    "id": "c019",
+                    "variableId": "v_user_msg",
+                    "comparisonOperator": "Equal to",
+                    "value": "menu"
+                  },
+                  {
+                    "id": "c020",
+                    "variableId": "v_user_msg",
+                    "comparisonOperator": "Equal to",
+                    "value": "Menu"
+                  },
+                  {
+                    "id": "c021",
+                    "variableId": "v_user_msg",
+                    "comparisonOperator": "Equal to",
+                    "value": "MENU"
                   }
                 ],
                 "logicalOperator": "OR"
@@ -1344,70 +1390,43 @@
               "content": {
                 "comparisons": [
                   {
-                    "id": "c015",
-                    "variableId": "v_user_msg",
-                    "comparisonOperator": "Equal to",
-                    "value": "menu"
-                  },
-                  {
-                    "id": "c016",
-                    "variableId": "v_user_msg",
-                    "comparisonOperator": "Equal to",
-                    "value": "Menu"
-                  },
-                  {
-                    "id": "c017",
-                    "variableId": "v_user_msg",
-                    "comparisonOperator": "Equal to",
-                    "value": "MENU"
-                  }
-                ],
-                "logicalOperator": "OR"
-              },
-              "outgoingEdgeId": "e045"
-            },
-            {
-              "id": "i030",
-              "content": {
-                "comparisons": [
-                  {
-                    "id": "c018",
+                    "id": "c022",
                     "variableId": "v_user_msg",
                     "comparisonOperator": "Contains",
                     "value": "thank you"
                   },
                   {
-                    "id": "c019",
+                    "id": "c023",
                     "variableId": "v_user_msg",
                     "comparisonOperator": "Contains",
                     "value": "Thank you"
                   },
                   {
-                    "id": "c020",
+                    "id": "c024",
                     "variableId": "v_user_msg",
                     "comparisonOperator": "Contains",
                     "value": "thanks"
                   },
                   {
-                    "id": "c021",
+                    "id": "c025",
                     "variableId": "v_user_msg",
                     "comparisonOperator": "Contains",
                     "value": "Thanks"
                   },
                   {
-                    "id": "c022",
+                    "id": "c026",
                     "variableId": "v_user_msg",
                     "comparisonOperator": "Contains",
                     "value": "that's all"
                   },
                   {
-                    "id": "c023",
+                    "id": "c027",
                     "variableId": "v_user_msg",
                     "comparisonOperator": "Contains",
                     "value": "solved"
                   },
                   {
-                    "id": "c024",
+                    "id": "c028",
                     "variableId": "v_user_msg",
                     "comparisonOperator": "Contains",
                     "value": "Solved"
@@ -1415,21 +1434,7 @@
                 ],
                 "logicalOperator": "OR"
               },
-              "outgoingEdgeId": "e046"
-            },
-            {
-              "id": "i031",
-              "content": {
-                "comparisons": [
-                  {
-                    "id": "c025",
-                    "variableId": "v_turns",
-                    "comparisonOperator": "Greater than",
-                    "value": "9"
-                  }
-                ]
-              },
-              "outgoingEdgeId": "e047"
+              "outgoingEdgeId": "e045"
             }
           ]
         },
@@ -1444,6 +1449,26 @@
         },
         {
           "id": "b063",
+          "type": "Condition",
+          "items": [
+            {
+              "id": "i030",
+              "content": {
+                "comparisons": [
+                  {
+                    "id": "c029",
+                    "variableId": "v_turns",
+                    "comparisonOperator": "Equal to",
+                    "value": "4"
+                  }
+                ]
+              },
+              "outgoingEdgeId": "e046"
+            }
+          ]
+        },
+        {
+          "id": "b064",
           "type": "Webhook",
           "options": {
             "isCustomBody": true,
@@ -1468,14 +1493,14 @@
             "responseVariableMapping": [
               {
                 "id": "r020",
-                "bodyPath": "kb",
+                "bodyPath": "data.kb",
                 "variableId": "v_kb"
               }
             ]
           }
         },
         {
-          "id": "b064",
+          "id": "b065",
           "type": "Set variable",
           "options": {
             "variableId": "v_ai_reply",
@@ -1483,7 +1508,7 @@
           }
         },
         {
-          "id": "b065",
+          "id": "b066",
           "type": "Set variable",
           "options": {
             "variableId": "v_prompt",
@@ -1492,7 +1517,7 @@
           }
         },
         {
-          "id": "b066",
+          "id": "b067",
           "type": "Webhook",
           "options": {
             "isCustomBody": true,
@@ -1507,53 +1532,53 @@
                   "value": "application/json"
                 }
               ],
-              "body": "{\n  \"model\": \"llama3.2:1b\",\n  \"stream\": false,\n  \"options\": {\n    \"temperature\": 0.2,\n    \"num_predict\": 160\n  },\n  \"messages\": [\n    {\n      \"role\": \"system\",\n      \"content\": \"You are Swarvo AI's support assistant, chatting inside the Swarvo app with a signed-in customer. Swarvo AI is a platform for AI voice agents, IVR phone menus and WhatsApp follow-ups.\\n\\nYou are given three things below: ACCOUNT (live facts about this customer), HELP ARTICLES (official answers) and the conversation. Answer ONLY from them.\\n\\nHow to answer:\\n- Reply in 1 to 3 short sentences, plain text, no markdown. Use the customer's language (English or Hinglish). Give one clear next step.\\n- Use the customer's real numbers from ACCOUNT (balance, number status, KYC status, recent calls). Never guess a number.\\n- If ACCOUNT shows the cause (for example a low balance, a number that is pending, a rejected identity check, a failed call), say so first.\\n- If the articles and the account do not cover the question, say you are not sure and offer to connect a person.\\n- You can only look at the account. You cannot change anything, refund money, or delete data. For those, explain the steps in the app or reply with exactly [[HANDOFF]].\\n\\nReply with exactly [[HANDOFF]] and nothing else when: the customer wants a refund, to delete their account, has a legal or security concern, is clearly angry, or asks for a person.\\nNever ask for passwords, OTPs or card numbers. If the question is not about Swarvo, politely say you can only help with Swarvo.\"\n    },\n    {\n      \"role\": \"user\",\n      \"content\": \"{{prompt}}\"\n    }\n  ]\n}"
+              "body": "{\n  \"model\": \"llama3.2:1b\",\n  \"stream\": false,\n  \"options\": {\n    \"temperature\": 0.2,\n    \"num_predict\": 160\n  },\n  \"messages\": [\n    {\n      \"role\": \"system\",\n      \"content\": \"You are Swarvo AI's support assistant, chatting inside the Swarvo app with a signed-in customer. Swarvo AI is a platform for AI voice agents, IVR phone menus and WhatsApp follow-ups.\\n\\nYou are given three things below: ACCOUNT (live facts about this customer), HELP ARTICLES (official answers) and the conversation. Answer ONLY from them.\\n\\nThere is no live support team, so solve the problem yourself whenever you can. Nearly every question can be solved from ACCOUNT and HELP ARTICLES: give the exact steps in the Swarvo app.\\n\\nHow to answer:\\n- Reply in 1 to 3 short sentences, plain text, no markdown. Use the customer's language (English or Hinglish). Give one clear next step.\\n- Use the customer's real numbers from ACCOUNT (balance, number status, KYC status, recent calls). Never guess a number.\\n- If ACCOUNT shows the cause (for example a low balance, a number that is pending, a rejected identity check, a failed call), say so first and say how to fix it.\\n- If the question is unclear, ask ONE short clarifying question instead of giving up.\\n- If the articles and the account do not cover it, say you are not sure, give the closest helpful step, and tell the customer they can type \\\"email support\\\" to send it to the team. Do NOT use the handoff marker for this.\\n- If the customer is upset, apologise briefly and keep helping.\\n- You can only look at the account. You cannot change anything, refund money, or delete data.\\n\\nReply with exactly [[HANDOFF]] and nothing else ONLY when the customer asks for a refund, wants their account deleted, or raises a legal, privacy or security matter. Never use it for anything else.\\nNever ask for passwords, OTPs or card numbers. If the question is not about Swarvo, politely say you can only help with Swarvo.\"\n    },\n    {\n      \"role\": \"user\",\n      \"content\": \"{{prompt}}\"\n    }\n  ]\n}"
             },
             "responseVariableMapping": [
               {
                 "id": "r021",
-                "bodyPath": "message.content",
+                "bodyPath": "data.message.content",
                 "variableId": "v_ai_reply"
               }
             ]
           }
         },
         {
-          "id": "b067",
+          "id": "b068",
           "type": "Condition",
           "items": [
             {
-              "id": "i032",
+              "id": "i031",
               "content": {
                 "comparisons": [
                   {
-                    "id": "c026",
+                    "id": "c030",
                     "variableId": "v_ai_reply",
                     "comparisonOperator": "Contains",
                     "value": "[[HANDOFF]]"
                   }
                 ]
               },
-              "outgoingEdgeId": "e048"
+              "outgoingEdgeId": "e047"
             },
             {
-              "id": "i033",
+              "id": "i032",
               "content": {
                 "comparisons": [
                   {
-                    "id": "c027",
+                    "id": "c031",
                     "variableId": "v_ai_reply",
                     "comparisonOperator": "Is empty",
                     "value": ""
                   }
                 ]
               },
-              "outgoingEdgeId": "e049"
+              "outgoingEdgeId": "e048"
             }
           ]
         },
         {
-          "id": "b068",
+          "id": "b069",
           "type": "text",
           "content": {
             "richText": [
@@ -1569,14 +1594,152 @@
           }
         },
         {
-          "id": "b069",
+          "id": "b070",
+          "type": "Set variable",
+          "options": {
+            "variableId": "v_fails",
+            "type": "Custom",
+            "expressionToEvaluate": "0"
+          }
+        },
+        {
+          "id": "b071",
           "type": "Set variable",
           "options": {
             "variableId": "v_history",
             "type": "Custom",
             "expressionToEvaluate": "(({{history}} ? {{history}} + \"\\n\" : \"\") + \"Customer: \" + {{user_msg}} + \"\\nSupport: \" + {{ai_reply}}).slice(-1400)"
           },
+          "outgoingEdgeId": "e049"
+        }
+      ]
+    },
+    {
+      "id": "g_hint",
+      "title": "Email support hint",
+      "graphCoordinates": {
+        "x": 2600,
+        "y": 1100
+      },
+      "blocks": [
+        {
+          "id": "b073",
+          "type": "text",
+          "content": {
+            "richText": [
+              {
+                "type": "p",
+                "children": [
+                  {
+                    "text": "💡 Still not sorted? Type “email support” any time and I'll send this to our team with your account details."
+                  }
+                ]
+              }
+            ]
+          },
           "outgoingEdgeId": "e050"
+        }
+      ]
+    },
+    {
+      "id": "g_confirm",
+      "title": "Needs the team",
+      "graphCoordinates": {
+        "x": 2600,
+        "y": 1500
+      },
+      "blocks": [
+        {
+          "id": "b075",
+          "type": "text",
+          "content": {
+            "richText": [
+              {
+                "type": "p",
+                "children": [
+                  {
+                    "text": "That's something I can't do from here, for example a refund, closing an account, or a legal or privacy request. I can email our team with your account details and this chat so they can take care of it. Shall I?"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "id": "b077",
+          "type": "choice input",
+          "options": {
+            "variableId": "v_pick",
+            "buttonLabel": "Send"
+          },
+          "items": [
+            {
+              "id": "i033",
+              "content": "✉️ Yes, email our team",
+              "outgoingEdgeId": "e051"
+            },
+            {
+              "id": "i034",
+              "content": "↩️ No, keep chatting",
+              "outgoingEdgeId": "e052"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "g_retry",
+      "title": "Retry",
+      "graphCoordinates": {
+        "x": 2600,
+        "y": 1900
+      },
+      "blocks": [
+        {
+          "id": "b078",
+          "type": "Set variable",
+          "options": {
+            "variableId": "v_fails",
+            "type": "Custom",
+            "expressionToEvaluate": "Number({{fails}}) + 1"
+          }
+        },
+        {
+          "id": "b079",
+          "type": "Condition",
+          "items": [
+            {
+              "id": "i035",
+              "content": {
+                "comparisons": [
+                  {
+                    "id": "c032",
+                    "variableId": "v_fails",
+                    "comparisonOperator": "Greater than",
+                    "value": "1"
+                  }
+                ]
+              },
+              "outgoingEdgeId": "e053"
+            }
+          ]
+        },
+        {
+          "id": "b080",
+          "type": "text",
+          "content": {
+            "richText": [
+              {
+                "type": "p",
+                "children": [
+                  {
+                    "text": "Sorry, I hit a snag on my side. Could you ask that again?"
+                  }
+                ]
+              }
+            ]
+          },
+          "outgoingEdgeId": "e054"
         }
       ]
     },
@@ -1585,11 +1748,11 @@
       "title": "Assistant unavailable",
       "graphCoordinates": {
         "x": 2600,
-        "y": 1500
+        "y": 2300
       },
       "blocks": [
         {
-          "id": "b071",
+          "id": "b082",
           "type": "text",
           "content": {
             "richText": [
@@ -1597,34 +1760,7 @@
                 "type": "p",
                 "children": [
                   {
-                    "text": "I'm having trouble answering right now. I'll bring in a person so you're not left waiting."
-                  }
-                ]
-              }
-            ]
-          },
-          "outgoingEdgeId": "e051"
-        }
-      ]
-    },
-    {
-      "id": "g_handoff",
-      "title": "Talk to a person",
-      "graphCoordinates": {
-        "x": 3120,
-        "y": 0
-      },
-      "blocks": [
-        {
-          "id": "b072",
-          "type": "text",
-          "content": {
-            "richText": [
-              {
-                "type": "p",
-                "children": [
-                  {
-                    "text": "Happy to get our team on this. I'll attach your account details and our chat, so you won't have to repeat anything."
+                    "text": "I'm sorry, I'm still having trouble answering. I can email your question to our team instead, with your account details attached."
                   }
                 ]
               }
@@ -1632,7 +1768,53 @@
           }
         },
         {
-          "id": "b073",
+          "id": "b084",
+          "type": "choice input",
+          "options": {
+            "variableId": "v_pick",
+            "buttonLabel": "Send"
+          },
+          "items": [
+            {
+              "id": "i036",
+              "content": "✉️ Yes, email our team",
+              "outgoingEdgeId": "e055"
+            },
+            {
+              "id": "i037",
+              "content": "↩️ Try again",
+              "outgoingEdgeId": "e056"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "g_handoff",
+      "title": "Email our team",
+      "graphCoordinates": {
+        "x": 3120,
+        "y": 0
+      },
+      "blocks": [
+        {
+          "id": "b085",
+          "type": "text",
+          "content": {
+            "richText": [
+              {
+                "type": "p",
+                "children": [
+                  {
+                    "text": "No problem. I'll email our team your details and this chat, so you won't have to repeat anything."
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "id": "b086",
           "type": "text input",
           "options": {
             "variableId": "v_issue",
@@ -1644,7 +1826,7 @@
           }
         },
         {
-          "id": "b074",
+          "id": "b087",
           "type": "Set variable",
           "options": {
             "variableId": "v_ticket_id",
@@ -1652,7 +1834,7 @@
           }
         },
         {
-          "id": "b075",
+          "id": "b088",
           "type": "Webhook",
           "options": {
             "isCustomBody": true,
@@ -1677,34 +1859,34 @@
             "responseVariableMapping": [
               {
                 "id": "r022",
-                "bodyPath": "ticket_id",
+                "bodyPath": "data.ticket_id",
                 "variableId": "v_ticket_id"
               }
             ]
           }
         },
         {
-          "id": "b076",
+          "id": "b089",
           "type": "Condition",
           "items": [
             {
-              "id": "i034",
+              "id": "i038",
               "content": {
                 "comparisons": [
                   {
-                    "id": "c028",
+                    "id": "c033",
                     "variableId": "v_ticket_id",
                     "comparisonOperator": "Is empty",
                     "value": ""
                   }
                 ]
               },
-              "outgoingEdgeId": "e052"
+              "outgoingEdgeId": "e057"
             }
           ]
         },
         {
-          "id": "b077",
+          "id": "b090",
           "type": "text",
           "content": {
             "richText": [
@@ -1712,7 +1894,7 @@
                 "type": "p",
                 "children": [
                   {
-                    "text": "✅ Done! Your request number is {{ticket_id}}. Our team will reply by email to {{user_email}}. You can check its status any time under “My support requests”."
+                    "text": "✅ Sent! Your reference is {{ticket_id}}. Our team will reply by email to {{user_email}}. You can check its status any time under “My support requests”."
                   }
                 ]
               }
@@ -1720,7 +1902,7 @@
           }
         },
         {
-          "id": "b078",
+          "id": "b091",
           "type": "choice input",
           "options": {
             "variableId": "v_pick",
@@ -1728,14 +1910,14 @@
           },
           "items": [
             {
-              "id": "i035",
+              "id": "i039",
               "content": "↩️ Main menu",
-              "outgoingEdgeId": "e053"
+              "outgoingEdgeId": "e058"
             },
             {
-              "id": "i036",
+              "id": "i040",
               "content": "👋 That's all",
-              "outgoingEdgeId": "e054"
+              "outgoingEdgeId": "e059"
             }
           ]
         }
@@ -1750,7 +1932,7 @@
       },
       "blocks": [
         {
-          "id": "b079",
+          "id": "b092",
           "type": "Set variable",
           "options": {
             "variableId": "v_topic",
@@ -1759,7 +1941,7 @@
           }
         },
         {
-          "id": "b080",
+          "id": "b093",
           "type": "Set variable",
           "options": {
             "variableId": "v_issue",
@@ -1768,7 +1950,7 @@
           }
         },
         {
-          "id": "b081",
+          "id": "b094",
           "type": "Set variable",
           "options": {
             "variableId": "v_ticket_id",
@@ -1776,7 +1958,7 @@
           }
         },
         {
-          "id": "b082",
+          "id": "b095",
           "type": "text",
           "content": {
             "richText": [
@@ -1784,13 +1966,13 @@
                 "type": "p",
                 "children": [
                   {
-                    "text": "I'll file this for the team with your account details attached."
+                    "text": "I'll email this to our team with your account details attached."
                   }
                 ]
               }
             ]
           },
-          "outgoingEdgeId": "e055"
+          "outgoingEdgeId": "e060"
         }
       ]
     },
@@ -1803,7 +1985,7 @@
       },
       "blocks": [
         {
-          "id": "b084",
+          "id": "b097",
           "type": "Set variable",
           "options": {
             "variableId": "v_topic",
@@ -1812,7 +1994,7 @@
           }
         },
         {
-          "id": "b085",
+          "id": "b098",
           "type": "Set variable",
           "options": {
             "variableId": "v_issue",
@@ -1821,7 +2003,7 @@
           }
         },
         {
-          "id": "b086",
+          "id": "b099",
           "type": "Set variable",
           "options": {
             "variableId": "v_ticket_id",
@@ -1829,7 +2011,7 @@
           }
         },
         {
-          "id": "b087",
+          "id": "b100",
           "type": "text",
           "content": {
             "richText": [
@@ -1837,13 +2019,13 @@
                 "type": "p",
                 "children": [
                   {
-                    "text": "I'll file this for the team with your account details attached."
+                    "text": "I'll email this to our team with your account details attached."
                   }
                 ]
               }
             ]
           },
-          "outgoingEdgeId": "e056"
+          "outgoingEdgeId": "e061"
         }
       ]
     },
@@ -1856,7 +2038,7 @@
       },
       "blocks": [
         {
-          "id": "b089",
+          "id": "b102",
           "type": "Set variable",
           "options": {
             "variableId": "v_topic",
@@ -1865,7 +2047,7 @@
           }
         },
         {
-          "id": "b090",
+          "id": "b103",
           "type": "Set variable",
           "options": {
             "variableId": "v_issue",
@@ -1874,7 +2056,7 @@
           }
         },
         {
-          "id": "b091",
+          "id": "b104",
           "type": "Set variable",
           "options": {
             "variableId": "v_ticket_id",
@@ -1882,7 +2064,7 @@
           }
         },
         {
-          "id": "b092",
+          "id": "b105",
           "type": "text",
           "content": {
             "richText": [
@@ -1890,13 +2072,13 @@
                 "type": "p",
                 "children": [
                   {
-                    "text": "I'll file this for the team with your account details attached."
+                    "text": "I'll email this to our team with your account details attached."
                   }
                 ]
               }
             ]
           },
-          "outgoingEdgeId": "e057"
+          "outgoingEdgeId": "e062"
         }
       ]
     },
@@ -1909,7 +2091,7 @@
       },
       "blocks": [
         {
-          "id": "b094",
+          "id": "b107",
           "type": "text",
           "content": {
             "richText": [
@@ -1917,13 +2099,13 @@
                 "type": "p",
                 "children": [
                   {
-                    "text": "I couldn't file that just now. Please email our support team from {{user_email}} and mention what happened. Sorry about that!"
+                    "text": "I couldn't send that just now. Please email our support team from {{user_email}} and mention what happened. Sorry about that!"
                   }
                 ]
               }
             ]
           },
-          "outgoingEdgeId": "e058"
+          "outgoingEdgeId": "e063"
         }
       ]
     },
@@ -1936,7 +2118,7 @@
       },
       "blocks": [
         {
-          "id": "b095",
+          "id": "b108",
           "type": "text",
           "content": {
             "richText": [
@@ -1952,7 +2134,7 @@
           }
         },
         {
-          "id": "b096",
+          "id": "b109",
           "type": "choice input",
           "options": {
             "variableId": "v_pick",
@@ -1960,19 +2142,65 @@
           },
           "items": [
             {
-              "id": "i037",
+              "id": "i041",
               "content": "😀 Great",
-              "outgoingEdgeId": "e059"
+              "outgoingEdgeId": "e064"
             },
             {
-              "id": "i038",
+              "id": "i042",
               "content": "🙂 Okay",
-              "outgoingEdgeId": "e060"
+              "outgoingEdgeId": "e065"
             },
             {
-              "id": "i039",
+              "id": "i043",
               "content": "🙁 Not good",
-              "outgoingEdgeId": "e061"
+              "outgoingEdgeId": "e066"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "g_sorry",
+      "title": "Sorry",
+      "graphCoordinates": {
+        "x": 3640,
+        "y": 1000
+      },
+      "blocks": [
+        {
+          "id": "b110",
+          "type": "text",
+          "content": {
+            "richText": [
+              {
+                "type": "p",
+                "children": [
+                  {
+                    "text": "I'm sorry I couldn't sort it out. Would you like me to email our team about it, so someone can look into it?"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "id": "b111",
+          "type": "choice input",
+          "options": {
+            "variableId": "v_pick",
+            "buttonLabel": "Send"
+          },
+          "items": [
+            {
+              "id": "i044",
+              "content": "✉️ Yes, email our team",
+              "outgoingEdgeId": "e067"
+            },
+            {
+              "id": "i045",
+              "content": "No thanks",
+              "outgoingEdgeId": "e068"
             }
           ]
         }
@@ -1987,7 +2215,7 @@
       },
       "blocks": [
         {
-          "id": "b097",
+          "id": "b112",
           "type": "text",
           "content": {
             "richText": [
@@ -2126,25 +2354,15 @@
     {
       "id": "e013",
       "from": {
-        "blockId": "b010",
-        "itemId": "i010"
-      },
-      "to": {
-        "groupId": "g_handoff"
-      }
-    },
-    {
-      "id": "e014",
-      "from": {
         "blockId": "b014",
-        "itemId": "i011"
+        "itemId": "i010"
       },
       "to": {
         "groupId": "g_lowbalance"
       }
     },
     {
-      "id": "e015",
+      "id": "e014",
       "from": {
         "blockId": "b014"
       },
@@ -2153,7 +2371,7 @@
       }
     },
     {
-      "id": "e016",
+      "id": "e015",
       "from": {
         "blockId": "b016"
       },
@@ -2162,22 +2380,32 @@
       }
     },
     {
-      "id": "e017",
+      "id": "e016",
       "from": {
         "blockId": "b017",
-        "itemId": "i012"
+        "itemId": "i011"
       },
       "to": {
         "groupId": "g_paytrouble"
       }
     },
     {
-      "id": "e018",
+      "id": "e017",
       "from": {
         "blockId": "b017"
       },
       "to": {
         "groupId": "g_billing_next"
+      }
+    },
+    {
+      "id": "e018",
+      "from": {
+        "blockId": "b019",
+        "itemId": "i012"
+      },
+      "to": {
+        "groupId": "g_ticket_pay"
       }
     },
     {
@@ -2187,17 +2415,17 @@
         "itemId": "i013"
       },
       "to": {
-        "groupId": "g_ticket_pay"
+        "groupId": "g_menu"
       }
     },
     {
       "id": "e020",
       "from": {
-        "blockId": "b019",
+        "blockId": "b021",
         "itemId": "i014"
       },
       "to": {
-        "groupId": "g_menu"
+        "groupId": "g_ask_billing"
       }
     },
     {
@@ -2207,7 +2435,7 @@
         "itemId": "i015"
       },
       "to": {
-        "groupId": "g_ask_billing"
+        "groupId": "g_ticket_pay"
       }
     },
     {
@@ -2217,31 +2445,21 @@
         "itemId": "i016"
       },
       "to": {
-        "groupId": "g_ticket_pay"
+        "groupId": "g_menu"
       }
     },
     {
       "id": "e023",
       "from": {
-        "blockId": "b021",
-        "itemId": "i017"
-      },
-      "to": {
-        "groupId": "g_menu"
-      }
-    },
-    {
-      "id": "e024",
-      "from": {
         "blockId": "b025",
-        "itemId": "i018"
+        "itemId": "i017"
       },
       "to": {
         "groupId": "g_kycrejected"
       }
     },
     {
-      "id": "e025",
+      "id": "e024",
       "from": {
         "blockId": "b025"
       },
@@ -2250,12 +2468,22 @@
       }
     },
     {
-      "id": "e026",
+      "id": "e025",
       "from": {
         "blockId": "b026"
       },
       "to": {
         "groupId": "g_numbers_next"
+      }
+    },
+    {
+      "id": "e026",
+      "from": {
+        "blockId": "b028",
+        "itemId": "i018"
+      },
+      "to": {
+        "groupId": "g_ask_numbers"
       }
     },
     {
@@ -2265,7 +2493,7 @@
         "itemId": "i019"
       },
       "to": {
-        "groupId": "g_ask_numbers"
+        "groupId": "g_ticket_numbers"
       }
     },
     {
@@ -2275,31 +2503,21 @@
         "itemId": "i020"
       },
       "to": {
-        "groupId": "g_ticket_numbers"
+        "groupId": "g_menu"
       }
     },
     {
       "id": "e029",
       "from": {
-        "blockId": "b028",
-        "itemId": "i021"
-      },
-      "to": {
-        "groupId": "g_menu"
-      }
-    },
-    {
-      "id": "e030",
-      "from": {
         "blockId": "b032",
-        "itemId": "i022"
+        "itemId": "i021"
       },
       "to": {
         "groupId": "g_callsfailed"
       }
     },
     {
-      "id": "e031",
+      "id": "e030",
       "from": {
         "blockId": "b032"
       },
@@ -2308,12 +2526,22 @@
       }
     },
     {
-      "id": "e032",
+      "id": "e031",
       "from": {
         "blockId": "b033"
       },
       "to": {
         "groupId": "g_calls_next"
+      }
+    },
+    {
+      "id": "e032",
+      "from": {
+        "blockId": "b035",
+        "itemId": "i022"
+      },
+      "to": {
+        "groupId": "g_ask_calls"
       }
     },
     {
@@ -2323,7 +2551,7 @@
         "itemId": "i023"
       },
       "to": {
-        "groupId": "g_ask_calls"
+        "groupId": "g_ticket_calls"
       }
     },
     {
@@ -2333,21 +2561,11 @@
         "itemId": "i024"
       },
       "to": {
-        "groupId": "g_ticket_calls"
-      }
-    },
-    {
-      "id": "e035",
-      "from": {
-        "blockId": "b035",
-        "itemId": "i025"
-      },
-      "to": {
         "groupId": "g_menu"
       }
     },
     {
-      "id": "e036",
+      "id": "e035",
       "from": {
         "blockId": "b038"
       },
@@ -2357,7 +2575,7 @@
       }
     },
     {
-      "id": "e037",
+      "id": "e036",
       "from": {
         "blockId": "b042"
       },
@@ -2367,7 +2585,7 @@
       }
     },
     {
-      "id": "e038",
+      "id": "e037",
       "from": {
         "blockId": "b046"
       },
@@ -2377,7 +2595,7 @@
       }
     },
     {
-      "id": "e039",
+      "id": "e038",
       "from": {
         "blockId": "b049"
       },
@@ -2387,7 +2605,7 @@
       }
     },
     {
-      "id": "e040",
+      "id": "e039",
       "from": {
         "blockId": "b052"
       },
@@ -2397,7 +2615,7 @@
       }
     },
     {
-      "id": "e041",
+      "id": "e040",
       "from": {
         "blockId": "b055"
       },
@@ -2407,23 +2625,33 @@
       }
     },
     {
-      "id": "e042",
+      "id": "e041",
       "from": {
         "blockId": "b059",
-        "itemId": "i026"
+        "itemId": "i025"
       },
       "to": {
         "groupId": "g_handoff"
       }
     },
     {
-      "id": "e043",
+      "id": "e042",
       "from": {
         "blockId": "b059",
-        "itemId": "i027"
+        "itemId": "i026"
       },
       "to": {
         "groupId": "g_menu"
+      }
+    },
+    {
+      "id": "e043",
+      "from": {
+        "blockId": "b061",
+        "itemId": "i027"
+      },
+      "to": {
+        "groupId": "g_handoff"
       }
     },
     {
@@ -2433,7 +2661,7 @@
         "itemId": "i028"
       },
       "to": {
-        "groupId": "g_handoff"
+        "groupId": "g_menu"
       }
     },
     {
@@ -2443,53 +2671,43 @@
         "itemId": "i029"
       },
       "to": {
-        "groupId": "g_menu"
+        "groupId": "g_feedback"
       }
     },
     {
       "id": "e046",
       "from": {
-        "blockId": "b061",
+        "blockId": "b063",
         "itemId": "i030"
       },
       "to": {
-        "groupId": "g_feedback"
+        "groupId": "g_hint"
       }
     },
     {
       "id": "e047",
       "from": {
-        "blockId": "b061",
+        "blockId": "b068",
         "itemId": "i031"
       },
       "to": {
-        "groupId": "g_handoff"
+        "groupId": "g_confirm"
       }
     },
     {
       "id": "e048",
       "from": {
-        "blockId": "b067",
+        "blockId": "b068",
         "itemId": "i032"
       },
       "to": {
-        "groupId": "g_handoff"
+        "groupId": "g_retry"
       }
     },
     {
       "id": "e049",
       "from": {
-        "blockId": "b067",
-        "itemId": "i033"
-      },
-      "to": {
-        "groupId": "g_aidown"
-      }
-    },
-    {
-      "id": "e050",
-      "from": {
-        "blockId": "b069"
+        "blockId": "b071"
       },
       "to": {
         "groupId": "g_ai",
@@ -2497,9 +2715,20 @@
       }
     },
     {
+      "id": "e050",
+      "from": {
+        "blockId": "b073"
+      },
+      "to": {
+        "groupId": "g_ai",
+        "blockId": "b064"
+      }
+    },
+    {
       "id": "e051",
       "from": {
-        "blockId": "b071"
+        "blockId": "b077",
+        "itemId": "i033"
       },
       "to": {
         "groupId": "g_handoff"
@@ -2508,77 +2737,80 @@
     {
       "id": "e052",
       "from": {
-        "blockId": "b076",
+        "blockId": "b077",
         "itemId": "i034"
+      },
+      "to": {
+        "groupId": "g_ai",
+        "blockId": "b039"
+      }
+    },
+    {
+      "id": "e053",
+      "from": {
+        "blockId": "b079",
+        "itemId": "i035"
+      },
+      "to": {
+        "groupId": "g_aidown"
+      }
+    },
+    {
+      "id": "e054",
+      "from": {
+        "blockId": "b080"
+      },
+      "to": {
+        "groupId": "g_ai",
+        "blockId": "b039"
+      }
+    },
+    {
+      "id": "e055",
+      "from": {
+        "blockId": "b084",
+        "itemId": "i036"
+      },
+      "to": {
+        "groupId": "g_handoff"
+      }
+    },
+    {
+      "id": "e056",
+      "from": {
+        "blockId": "b084",
+        "itemId": "i037"
+      },
+      "to": {
+        "groupId": "g_ai",
+        "blockId": "b039"
+      }
+    },
+    {
+      "id": "e057",
+      "from": {
+        "blockId": "b089",
+        "itemId": "i038"
       },
       "to": {
         "groupId": "g_ticketfail"
       }
     },
     {
-      "id": "e053",
+      "id": "e058",
       "from": {
-        "blockId": "b078",
-        "itemId": "i035"
+        "blockId": "b091",
+        "itemId": "i039"
       },
       "to": {
         "groupId": "g_menu"
       }
     },
     {
-      "id": "e054",
-      "from": {
-        "blockId": "b078",
-        "itemId": "i036"
-      },
-      "to": {
-        "groupId": "g_end"
-      }
-    },
-    {
-      "id": "e055",
-      "from": {
-        "blockId": "b082"
-      },
-      "to": {
-        "groupId": "g_handoff",
-        "blockId": "b075"
-      }
-    },
-    {
-      "id": "e056",
-      "from": {
-        "blockId": "b087"
-      },
-      "to": {
-        "groupId": "g_handoff",
-        "blockId": "b075"
-      }
-    },
-    {
-      "id": "e057",
-      "from": {
-        "blockId": "b092"
-      },
-      "to": {
-        "groupId": "g_handoff",
-        "blockId": "b075"
-      }
-    },
-    {
-      "id": "e058",
-      "from": {
-        "blockId": "b094"
-      },
-      "to": {
-        "groupId": "g_end"
-      }
-    },
-    {
       "id": "e059",
       "from": {
-        "blockId": "b096",
-        "itemId": "i037"
+        "blockId": "b091",
+        "itemId": "i040"
       },
       "to": {
         "groupId": "g_end"
@@ -2587,25 +2819,94 @@
     {
       "id": "e060",
       "from": {
-        "blockId": "b096",
-        "itemId": "i038"
+        "blockId": "b095"
+      },
+      "to": {
+        "groupId": "g_handoff",
+        "blockId": "b088"
+      }
+    },
+    {
+      "id": "e061",
+      "from": {
+        "blockId": "b100"
+      },
+      "to": {
+        "groupId": "g_handoff",
+        "blockId": "b088"
+      }
+    },
+    {
+      "id": "e062",
+      "from": {
+        "blockId": "b105"
+      },
+      "to": {
+        "groupId": "g_handoff",
+        "blockId": "b088"
+      }
+    },
+    {
+      "id": "e063",
+      "from": {
+        "blockId": "b107"
       },
       "to": {
         "groupId": "g_end"
       }
     },
     {
-      "id": "e061",
+      "id": "e064",
       "from": {
-        "blockId": "b096",
-        "itemId": "i039"
+        "blockId": "b109",
+        "itemId": "i041"
+      },
+      "to": {
+        "groupId": "g_end"
+      }
+    },
+    {
+      "id": "e065",
+      "from": {
+        "blockId": "b109",
+        "itemId": "i042"
+      },
+      "to": {
+        "groupId": "g_end"
+      }
+    },
+    {
+      "id": "e066",
+      "from": {
+        "blockId": "b109",
+        "itemId": "i043"
+      },
+      "to": {
+        "groupId": "g_sorry"
+      }
+    },
+    {
+      "id": "e067",
+      "from": {
+        "blockId": "b111",
+        "itemId": "i044"
       },
       "to": {
         "groupId": "g_handoff"
       }
     },
     {
-      "id": "e062",
+      "id": "e068",
+      "from": {
+        "blockId": "b111",
+        "itemId": "i045"
+      },
+      "to": {
+        "groupId": "g_end"
+      }
+    },
+    {
+      "id": "e069",
       "from": {
         "eventId": "ev_start"
       },
@@ -2730,6 +3031,11 @@
     {
       "id": "v_turns",
       "name": "turns",
+      "value": "0"
+    },
+    {
+      "id": "v_fails",
+      "name": "fails",
       "value": "0"
     },
     {

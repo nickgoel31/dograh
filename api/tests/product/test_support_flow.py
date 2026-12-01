@@ -146,11 +146,15 @@ class Bot:
         if status != 200:
             return  # Typebot logs the error and carries on, leaving the variables as they were
         for m in o["responseVariableMapping"]:
-            cur = data
-            for part in m["bodyPath"].split("."):
-                cur = cur.get(part) if isinstance(cur, dict) else None
-            assert cur is not None, f"the response of {url} has no “{m['bodyPath']}”: {list(data)}"
-            self.vars[self.names[m["variableId"]]] = str(cur)
+            value = self.read_path(m["bodyPath"], status, data)
+            assert value is not None, f"Typebot would save nothing for “{m['bodyPath']}” from {url}: it runs the path as JavaScript with the body as `data`, and the body is {data}"
+            self.vars[self.names[m["variableId"]]] = str(value)
+
+    def read_path(self, expr, status, data):
+        """Typebot runs a response path as JavaScript: new Function('statusCode', 'data', 'return (' + path + ')'). So it must be written like data.message.content."""
+        code = "try { const f = new Function('statusCode', 'data', 'return (' + process.argv[1] + ')'); const v = f(Number(process.argv[2]), JSON.parse(process.argv[3])); console.log(JSON.stringify(v === undefined ? null : v)) } catch (e) { console.log('null') }"
+        out = subprocess.run(["node", "-e", code, expr, str(status), json.dumps(data)], capture_output=True, text=True, encoding="utf-8")
+        return json.loads(out.stdout or "null")
 
     @property
     def text(self):
@@ -237,8 +241,9 @@ def test_the_file_only_talks_to_endpoints_the_api_has():
 async def test_a_customer_with_a_healthy_account_asks_about_billing_then_an_ivr_question_then_a_person(client, undefined_for_empty):
     client.wallet.balance, client.wallet.minutes = 412.5, 137
     bot, model = await start(client, undefined_for_empty)
-    await bot.run(["💳 Billing & wallet", "❓ Ask a billing question", "what is my balance and how do I add money", "how do I put my IVR menu live", "menu", "🧑 Talk to a person",
+    await bot.run(["💳 Billing & wallet", "❓ Ask a billing question", "what is my balance and how do I add money", "how do I put my IVR menu live", "email support",
                    "My IVR menu does not answer", "👋 That's all"])
+    assert not any("person" in label.lower() for menu in bot.menus for label in menu)  # a person is not offered up front: the assistant tries to solve it
 
     assert bot.text.startswith("Hi Ann 👋")
     assert "heads-up" not in bot.text.lower()  # nothing is wrong, so no warning
@@ -254,7 +259,7 @@ async def test_a_customer_with_a_healthy_account_asks_about_billing_then_an_ivr_
     # the hand-off filed a real request, with the account and the chat attached
     (t,) = await tickets_in_db(client)
     assert t.source == "bot" and t.status == "open" and "IVR menu does not answer" in t.subject and "ann@x.com" in t.body and "Customer: how do I put my IVR menu live" in t.body
-    assert "request number is SUP-" in bot.text and "Thanks, Ann!" in bot.text
+    assert "reference is SUP-" in bot.text and "Thanks, Ann!" in bot.text
     assert ("kb", 200) in bot.requests and ("ticket", 200) in bot.requests
     assert bot.waiting is None  # the conversation ended
 
@@ -271,8 +276,8 @@ async def test_an_account_with_problems_is_greeted_with_them_and_a_payment_probl
     assert "I can see a recent top-up that didn't complete" in bot.text
     (t,) = await tickets_in_db(client)
     assert t.topic == "Billing" and "top-up did not complete" in t.subject and "Identity check (KYC): rejected" in t.body
-    assert bot.waiting is None or bot.waiting == "choice input"  # the next step is the Main menu / That's all choice
-    assert "request number is SUP-" in bot.text
+    assert bot.waiting == "choice input"  # the next step is the Main menu / That's all choice
+    assert "reference is SUP-" in bot.text
 
 
 @pytest.mark.asyncio
@@ -298,28 +303,41 @@ async def test_calls_with_no_history_and_the_ai_topics(client, undefined_for_emp
 
 
 @pytest.mark.asyncio
-async def test_every_way_out_to_a_person_works(client, undefined_for_empty):
-    # the customer asks for a person
+async def test_email_to_the_team_is_rare_and_always_the_customers_choice(client, undefined_for_empty):
+    # asking for it in words goes straight to the email form
     bot, _ = await start(client, undefined_for_empty)
     await bot.run(["💡 Something else", "can I talk to a Human please", "need help with a charge"])
-    assert "Happy to get our team on this" in bot.text and "request number is SUP-" in bot.text
+    assert "I'll email our team your details" in bot.text and "reference is SUP-" in bot.text and "reply by email to ann@x.com" in bot.text
 
-    # the model says it must be a person (a refund), and the customer is not made to ask again
+    # the model says it needs the team (a refund): the customer is asked first, and the marker is never shown
     bot, model = await start(client, undefined_for_empty, email="b@x.com")
-    await bot.run(["💳 Billing & wallet", "❓ Ask a billing question", "I want a refund", "charged twice"])
-    assert not any("[[HANDOFF]]" in s for s in bot.said)  # the marker is never shown to the customer
-    assert "Happy to get our team on this" in bot.text and "request number is SUP-" in bot.text
-
-    # the model is down: apologise and hand over, no blank reply
+    await bot.run(["💳 Billing & wallet", "❓ Ask a billing question", "I want a refund", "✉️ Yes, email our team", "charged twice"])
+    assert not any("[[HANDOFF]]" in s for s in bot.said) and "something I can't do from here" in bot.text and "reference is SUP-" in bot.text
+    # ...and if they say no, the chat simply carries on and nothing is sent
     bot, model = await start(client, undefined_for_empty, email="c@x.com")
-    model.down = True
-    await bot.run(["💡 Something else", "hello", "slow answers"])
-    assert "having trouble answering" in bot.text and "request number is SUP-" in bot.text
+    await bot.run(["💳 Billing & wallet", "❓ Ask a billing question", "I want a refund", "↩️ No, keep chatting", "how do I go live"])
+    assert "something I can't do from here" in bot.text and len(model.prompts) == 2 and bot.waiting == "text input"
+    assert len(await tickets_in_db(client)) == 2  # only the two earlier ones
 
-    # a long conversation hands over after ten questions
+    # the model is down: one retry, and only the second failure in a row offers email (never automatic)
     bot, model = await start(client, undefined_for_empty, email="d@x.com")
-    await bot.run(["💡 Something else"] + ["how do I go live"] * 10 + ["still stuck"])
-    assert len(model.prompts) == 10 and "Happy to get our team on this" in bot.text
+    model.down = True
+    await bot.run(["💡 Something else", "hello"])
+    assert "hit a snag" in bot.text and "still having trouble" not in bot.text and bot.waiting == "text input"
+    bot, model = await start(client, undefined_for_empty, email="e@x.com")
+    model.down = True
+    await bot.run(["💡 Something else", "hello", "hello again"])
+    assert "still having trouble" in bot.text and bot.waiting == "choice input" and len(await tickets_in_db(client)) == 2
+    bot, model = await start(client, undefined_for_empty, email="f@x.com")
+    model.down = True
+    await bot.run(["💡 Something else", "hello", "hello again", "✉️ Yes, email our team", "slow answers"])
+    assert "reference is SUP-" in bot.text and len(await tickets_in_db(client)) == 3
+
+    # a long conversation is never cut off or sent away; it gets one gentle reminder that email exists
+    bot, model = await start(client, undefined_for_empty, email="g@x.com")
+    await bot.run(["💡 Something else"] + ["how do I go live"] * 6)
+    assert len(model.prompts) == 6 and bot.text.count("Still not sorted?") == 1 and bot.waiting == "text input"
+    assert len(await tickets_in_db(client)) == 3  # no automatic escalation
 
 
 @pytest.mark.asyncio
@@ -329,8 +347,11 @@ async def test_thanks_ends_happily_and_a_bad_rating_goes_to_a_person(client, und
     assert "How was this chat?" in bot.text and "Thanks, Ann!" in bot.text and not await tickets_in_db(client)
 
     bot, _ = await start(client, undefined_for_empty, email="b@x.com")
-    await bot.run(["🔀 IVR phone menus", "how do I go live", "thanks", "🙁 Not good", "it did not help"])
-    assert "Happy to get our team on this" in bot.text and len(await tickets_in_db(client)) == 1
+    await bot.run(["🔀 IVR phone menus", "how do I go live", "thanks", "🙁 Not good", "✉️ Yes, email our team", "it did not help"])
+    assert "Would you like me to email our team" in bot.text and "reference is SUP-" in bot.text and len(await tickets_in_db(client)) == 1
+    bot, _ = await start(client, undefined_for_empty, email="c@x.com")
+    await bot.run(["🔀 IVR phone menus", "how do I go live", "thanks", "🙁 Not good", "No thanks"])
+    assert "Thanks, Ann!" in bot.text and len(await tickets_in_db(client)) == 1  # declining sends nothing
 
 
 @pytest.mark.asyncio
@@ -342,14 +363,14 @@ async def test_without_a_valid_token_the_chat_still_works_but_says_it_cannot_see
     assert bot.menus and "ACCOUNT" in model.prompts[0]
     # it cannot file a request without being signed in, and says so instead of pretending
     bot2, _ = await start(client, undefined_for_empty, email="b@x.com", token="not-a-real-token")
-    await bot2.run(["🧑 Talk to a person", "help"])
-    assert "couldn't file that" in bot2.text and not await tickets_in_db(client)
+    await bot2.run(["💡 Something else", "email support", "help"])
+    assert "couldn't send that" in bot2.text and not await tickets_in_db(client)
 
 
 @pytest.mark.asyncio
 async def test_my_requests_lists_the_status_and_what_the_team_said(client, undefined_for_empty):
     bot, _ = await start(client, undefined_for_empty)
-    await bot.run(["🧑 Talk to a person", "My payment is missing", "↩️ Main menu", "🎫 My support requests"])
+    await bot.run(["💡 Something else", "email support", "My payment is missing", "↩️ Main menu", "🎫 My support requests"])
     assert "SUP-" in bot.text and "open" in bot.text and "My payment is missing" in bot.text
     async with client.session_factory() as s:
         t = (await s.execute(select(product_models.ProductSupportMessageModel))).scalars().first()

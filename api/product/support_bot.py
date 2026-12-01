@@ -251,12 +251,33 @@ async def create_ticket(ctx: Ctx, mailer, *, topic: str, summary: str, transcrip
     row = ProductSupportMessageModel(workspace_id=ctx.workspace.id, user_id=ctx.user.id, subject=f"[{topic}] {summary}"[:160], body=body, topic=topic, status="open", source="bot")
     ctx.session.add(row)
     await ctx.session.flush()
-    ref, email, ws = ticket_ref(row.id), ctx.user.email, ctx.workspace.name
+    ref, email, ws, name = ticket_ref(row.id), ctx.user.email, ctx.workspace.name, await first_name(ctx)
     await ctx.session.commit()
-    to = os.getenv("PRODUCT_SUPPORT_EMAIL", "").strip()
-    if to and getattr(mailer, "enabled", False):
-        try:
-            await mailer.send(to, f"Support request {ref} from {ws}", f"From: {email} (workspace {ws})\nTopic: {topic}\n\n{body}")
-        except Exception:  # noqa: BLE001 - the request is saved either way
-            pass
-    return {"ticket_id": ref, "status": "open"}
+    # There is no live team: a request is only as good as the email that tells someone about it. Send it to the team, and confirm to the customer.
+    sent_to_team = await _email(mailer, support_recipient(), f"Support request {ref}: {summary[:70]}",
+                                f"Reply to this customer at {email}.\n\nFrom: {name} <{email}>, workspace \"{ws}\"\nTopic: {topic}\nReference: {ref}\n\n{body}")
+    await _email(mailer, email, f"We received your request {ref}",
+                 f"Hi {name},\n\nThanks for writing in. Our team has your request {ref} and will reply to this email address.\n\nWhat you told us:\n{summary}\n\n"
+                 f"You can check its status any time in the chat, under “My support requests”.")
+    return {"ticket_id": ref, "status": "open", "emailed": "yes" if sent_to_team else "no"}
+
+
+def support_recipient() -> str:
+    """Where new requests are emailed: PRODUCT_SUPPORT_EMAIL, otherwise the platform owner's address."""
+    explicit = os.getenv("PRODUCT_SUPPORT_EMAIL", "").strip()
+    if explicit:
+        return explicit
+    from api.product.admin_router import admin_emails
+
+    owners = sorted(admin_emails())
+    return owners[0] if owners else ""
+
+
+async def _email(mailer, to: str, subject: str, text: str) -> bool:
+    """Send one email without ever failing the request: the support request is saved either way."""
+    if not to or not getattr(mailer, "enabled", False):
+        return False
+    try:
+        return bool(await mailer.send(to, subject, text))
+    except Exception:  # noqa: BLE001
+        return False

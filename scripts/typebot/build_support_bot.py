@@ -10,6 +10,7 @@ ap.add_argument("--api", default="https://app.swarvoai.com")
 ap.add_argument("--ollama", default="http://ollama:11434/api/chat")
 ap.add_argument("--model", default="llama3.2:1b")
 ap.add_argument("--out", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "swarvo-support-bot.json"))
+ap.add_argument("--reply-time", default="", help='how fast your team replies, as it will be promised to customers, e.g. "one business day" (leave empty to promise nothing)')
 ap.add_argument("--css", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "chat.css"))
 args = ap.parse_args()
 API = args.api.rstrip("/") + "/api/v1/support-bot"
@@ -18,14 +19,18 @@ SYSTEM = """You are Swarvo AI's support assistant, chatting inside the Swarvo ap
 
 You are given three things below: ACCOUNT (live facts about this customer), HELP ARTICLES (official answers) and the conversation. Answer ONLY from them.
 
+There is no live support team, so solve the problem yourself whenever you can. Nearly every question can be solved from ACCOUNT and HELP ARTICLES: give the exact steps in the Swarvo app.
+
 How to answer:
 - Reply in 1 to 3 short sentences, plain text, no markdown. Use the customer's language (English or Hinglish). Give one clear next step.
 - Use the customer's real numbers from ACCOUNT (balance, number status, KYC status, recent calls). Never guess a number.
-- If ACCOUNT shows the cause (for example a low balance, a number that is pending, a rejected identity check, a failed call), say so first.
-- If the articles and the account do not cover the question, say you are not sure and offer to connect a person.
-- You can only look at the account. You cannot change anything, refund money, or delete data. For those, explain the steps in the app or reply with exactly [[HANDOFF]].
+- If ACCOUNT shows the cause (for example a low balance, a number that is pending, a rejected identity check, a failed call), say so first and say how to fix it.
+- If the question is unclear, ask ONE short clarifying question instead of giving up.
+- If the articles and the account do not cover it, say you are not sure, give the closest helpful step, and tell the customer they can type "email support" to send it to the team. Do NOT use the handoff marker for this.
+- If the customer is upset, apologise briefly and keep helping.
+- You can only look at the account. You cannot change anything, refund money, or delete data.
 
-Reply with exactly [[HANDOFF]] and nothing else when: the customer wants a refund, to delete their account, has a legal or security concern, is clearly angry, or asks for a person.
+Reply with exactly [[HANDOFF]] and nothing else ONLY when the customer asks for a refund, wants their account deleted, or raises a legal, privacy or security matter. Never use it for anything else.
 Never ask for passwords, OTPs or card numbers. If the question is not about Swarvo, politely say you can only help with Swarvo."""
 
 # ------------------------------------------------------------------ helpers
@@ -98,7 +103,8 @@ def http(path, body=None, mapping=(), timeout=25, url=None, headers=None, name=N
         "isCustomBody": True, "timeout": timeout,
         "webhook": {"url": url or f"{API}/{path}", "method": "POST", "headers": [{"id": nid("h"), "key": k, "value": v} for k, v in h],
                     "body": body if body is not None else "{}"},
-        "responseVariableMapping": [{"id": nid("r"), "bodyPath": p, "variableId": V[v]} for p, v in mapping],
+        # Typebot runs a response path as JavaScript with the response body in `data`, so "message.content" must be written "data.message.content"
+        "responseVariableMapping": [{"id": nid("r"), "bodyPath": "data." + p, "variableId": V[v]} for p, v in mapping],
     }}
 
 def to_next_group(block, group, target_block=None):
@@ -109,10 +115,12 @@ def to_next_group(block, group, target_block=None):
 NAMES = ["support_token", "user_name", "user_email", "workspace_name",
          "first_name", "account_summary", "balance", "low_balance", "kyc_status", "open_tickets", "alerts", "has_alerts",
          "billing_text", "payment_trouble", "numbers_text", "kyc_note", "calls_text", "failed_count", "tickets_text", "open_count",
-         "topic", "pick", "extra", "user_msg", "kb", "prompt", "ai_reply", "history", "turns", "issue", "ticket_id"]
+         "topic", "pick", "extra", "user_msg", "kb", "prompt", "ai_reply", "history", "turns", "fails", "issue", "ticket_id"]
 V = {k: f"v_{k}" for k in NAMES}
 variables = [{"id": V[k], "name": k} for k in NAMES]
 variables[NAMES.index("turns")]["value"] = "0"
+variables[NAMES.index("fails")]["value"] = "0"
+REPLY = f" within {args.reply_time}" if args.reply_time else ""
 
 # ------------------------------------------------------------------ the AI loop's prompt, built from the account, the help articles and the chat so far
 PROMPT_EXPR = r'''["ACCOUNT", {{account_summary}}, {{extra}}, "", "HELP ARTICLES", {{kb}}, "", "TOPIC: " + {{topic}}, "", "CONVERSATION SO FAR", {{history}}, "", "Customer: " + {{user_msg}}].join("\n")'''
@@ -148,7 +156,7 @@ group("g_menu", "Menu", 520, 0, [
     choice("topic", [
         ("💳 Billing & wallet", "g_billing"), ("📞 Phone numbers & KYC", "g_numbers"), ("🤖 A call or agent problem", "g_calls"),
         ("🔀 IVR phone menus", "g_ivr"), ("💬 WhatsApp follow-ups", "g_whatsapp"), ("🎫 My support requests", "g_tickets"),
-        ("💡 Something else", "g_other"), ("🧑 Talk to a person", "g_handoff"),
+        ("💡 Something else", "g_other"),
     ]),
 ])
 
@@ -230,47 +238,68 @@ group("g_tickets", "My requests", 1040, 3100, [
 # ---------- 8. the AI conversation
 group("g_ai", "Ask the assistant", 2600, 0, [
     text_input("user_msg", "Type your question, or “menu”…", name="ai_input"),
-    cond(([c("user_msg", "Contains", w) for w in ("human", "Human", "real person", "Real person", "talk to someone", "Talk to someone", "customer care", "Customer care")], "OR", "g_handoff"),
+    # only an explicit request goes straight to the email form; everything else the assistant tries to solve itself
+    cond(([c("user_msg", "Contains", w) for w in ("email support", "Email support", "contact support", "Contact support", "human", "Human", "real person", "Real person", "talk to someone", "Talk to someone", "customer care", "Customer care")], "OR", "g_handoff"),
          ([c("user_msg", "Equal to", w) for w in ("menu", "Menu", "MENU")], "OR", "g_menu"),
-         ([c("user_msg", "Contains", w) for w in ("thank you", "Thank you", "thanks", "Thanks", "that's all", "solved", "Solved")], "OR", "g_feedback"),
-         ([c("turns", "Greater than", "9")], "OR", "g_handoff")),
+         ([c("user_msg", "Contains", w) for w in ("thank you", "Thank you", "thanks", "Thanks", "that's all", "solved", "Solved")], "OR", "g_feedback")),
     set_custom("turns", "Number({{turns}}) + 1"),
-    http("kb", body='{\n  "question": "{{user_msg}}"\n}', mapping=[("kb", "kb")], timeout=15),
+    cond(([c("turns", "Equal to", "4")], "OR", "g_hint")),  # a gentle, one-time reminder that email support exists
+    http("kb", body='{\n  "question": "{{user_msg}}"\n}', mapping=[("kb", "kb")], timeout=15, name="kb_request"),
     set_empty("ai_reply"),
     set_custom("prompt", PROMPT_EXPR),
     http(None, url=args.ollama, body=OLLAMA_BODY, headers=[("Content-Type", "application/json")], timeout=90, mapping=[("message.content", "ai_reply")], name="ollama"),
-    cond(([c("ai_reply", "Contains", "[[HANDOFF]]")], "OR", "g_handoff"), ([c("ai_reply", "Is empty")], "OR", "g_aidown")),
+    cond(([c("ai_reply", "Contains", "[[HANDOFF]]")], "OR", "g_confirm"), ([c("ai_reply", "Is empty")], "OR", "g_retry")),
     text("{{ai_reply}}"),
+    set_custom("fails", "0"),
     to_next_group(set_custom("history", HISTORY_EXPR), "g_ai", bid("ai_input")),
 ])
-group("g_aidown", "Assistant unavailable", 2600, 1500, [
-    to_next_group(text("I'm having trouble answering right now. I'll bring in a person so you're not left waiting."), "g_handoff"),
+group("g_hint", "Email support hint", 2600, 1100, [
+    to_next_group(text("💡 Still not sorted? Type “email support” any time and I'll send this to our team with your account details."), "g_ai", bid("kb_request")),
+])
+# the assistant says this needs a person (a refund, deleting an account, a legal matter): ask first, never hand over silently
+group("g_confirm", "Needs the team", 2600, 1500, [
+    text("That's something I can't do from here, for example a refund, closing an account, or a legal or privacy request. I can email our team with your account details and this chat so they can take care of it. Shall I?"),
+    choice("pick", [("✉️ Yes, email our team", "g_handoff"), ("↩️ No, keep chatting", ("g_ai", bid("ai_input")))]),
+])
+# the model did not answer: try once more before suggesting email
+group("g_retry", "Retry", 2600, 1900, [
+    set_custom("fails", "Number({{fails}}) + 1"),
+    cond(([c("fails", "Greater than", "1")], "OR", "g_aidown")),
+    to_next_group(text("Sorry, I hit a snag on my side. Could you ask that again?"), "g_ai", bid("ai_input")),
+])
+group("g_aidown", "Assistant unavailable", 2600, 2300, [
+    text("I'm sorry, I'm still having trouble answering. I can email your question to our team instead, with your account details attached."),
+    choice("pick", [("✉️ Yes, email our team", "g_handoff"), ("↩️ Try again", ("g_ai", bid("ai_input")))]),
 ])
 
 # ---------- 9. hand-off to the team (files a real support request with the account and the chat attached)
-group("g_handoff", "Talk to a person", 3120, 0, [
-    text("Happy to get our team on this. I'll attach your account details and our chat, so you won't have to repeat anything."),
+group("g_handoff", "Email our team", 3120, 0, [
+    text("No problem. I'll email our team your details and this chat, so you won't have to repeat anything."),
     text_input("issue", "In a sentence or two, what should they know?", name="issue_input", long=True),
     set_empty("ticket_id"),
     http("ticket", body='{\n  "topic": "{{topic}}",\n  "summary": "{{issue}}",\n  "transcript": "{{history}}"\n}', mapping=[("ticket_id", "ticket_id")], name="file_ticket"),
     cond(([c("ticket_id", "Is empty")], "OR", "g_ticketfail")),
-    text("✅ Done! Your request number is {{ticket_id}}. Our team will reply by email to {{user_email}}. You can check its status any time under “My support requests”."),
+    text("✅ Sent! Your reference is {{ticket_id}}. Our team will reply by email to {{user_email}}" + REPLY + ". You can check its status any time under “My support requests”."),
     choice("pick", [("↩️ Main menu", "g_menu"), ("👋 That's all", "g_end")]),
 ])
 def ticket_entry(gid, title, y, topic_value, issue_text):
     group(gid, title, 2080, y, [set_custom("topic", f'"{topic_value}"'), set_custom("issue", f'"{issue_text}"'), set_empty("ticket_id"),
-                                to_next_group(text("I'll file this for the team with your account details attached."), "g_handoff", bid("file_ticket"))])
+                                to_next_group(text("I'll email this to our team with your account details attached."), "g_handoff", bid("file_ticket"))])
 ticket_entry("g_ticket_pay", "File: payment", 1560, "Billing", "A top-up did not complete or the wallet did not update. Please check my payments.")
 ticket_entry("g_ticket_numbers", "File: numbers", 1820, "Phone numbers", "A phone number or identity check problem. Please check my numbers and KYC.")
 ticket_entry("g_ticket_calls", "File: calls", 2080, "Call problems", "A call failed or did not sound right. Please check my recent calls.")
 group("g_ticketfail", "Ticket failed", 3120, 1300, [
-    to_next_group(text("I couldn't file that just now. Please email our support team from {{user_email}} and mention what happened. Sorry about that!"), "g_end"),
+    to_next_group(text("I couldn't send that just now. Please email our support team from {{user_email}} and mention what happened. Sorry about that!"), "g_end"),
 ])
 
 # ---------- 10. feedback and goodbye
 group("g_feedback", "Feedback", 3640, 0, [
     text("Glad I could help! How was this chat?"),
-    choice("pick", [("😀 Great", "g_end"), ("🙂 Okay", "g_end"), ("🙁 Not good", "g_handoff")]),
+    choice("pick", [("😀 Great", "g_end"), ("🙂 Okay", "g_end"), ("🙁 Not good", "g_sorry")]),
+])
+group("g_sorry", "Sorry", 3640, 1000, [
+    text("I'm sorry I couldn't sort it out. Would you like me to email our team about it, so someone can look into it?"),
+    choice("pick", [("✉️ Yes, email our team", "g_handoff"), ("No thanks", "g_end")]),
 ])
 group("g_end", "Goodbye", 3640, 520, [
     text("Thanks, {{first_name}}! I'm here whenever you need me 👋"),
@@ -339,6 +368,7 @@ for g in doc["groups"]:
                 problems.append(f"{b['id']}: request body is not valid JSON: {e}")
             for m in o["responseVariableMapping"]:
                 if m["variableId"] not in var_ids: problems.append(f"{b['id']}: response maps to unknown variable")
+                if not m["bodyPath"].startswith("data."): problems.append(f"{b['id']}: response path {m['bodyPath']} must start with data.")
         if b["type"] == "choice input" and not b["items"]: problems.append(f"{b['id']}: buttons without items")
 edge_ids = {e["id"] for e in edges}
 for e in edges:

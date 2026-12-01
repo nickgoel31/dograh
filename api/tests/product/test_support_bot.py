@@ -143,8 +143,11 @@ async def test_a_support_request_carries_the_account_and_the_team_can_answer_it(
 
     made = (await client.post("/support-bot/ticket", headers=bot, json={"topic": "Billing", "summary": "Paid Rs 500 but wallet did not change", "transcript": "Customer: hi\nSupport: hello"})).json()
     assert made["ticket_id"].startswith("SUP-") and made["status"] == "open"
-    sent = client.mailer.sent[-1]
-    assert sent[0] == "help@swarvoai.com" and made["ticket_id"] in sent[1] and "ann@x.com" in sent[2] and "₹80.00" in sent[2] and "Customer: hi" in sent[2]
+    assert made["emailed"] == "yes"
+    team = [m for m in client.mailer.sent if m[0] == "help@swarvoai.com"][-1]  # the team is told, with the account and the chat, and who to reply to
+    assert made["ticket_id"] in team[1] and "Reply to this customer at ann@x.com" in team[2] and "₹80.00" in team[2] and "Customer: hi" in team[2]
+    confirm = [m for m in client.mailer.sent if m[0] == "ann@x.com"][-1]  # the customer is told it arrived
+    assert made["ticket_id"] in confirm[1] and "will reply to this email address" in confirm[2] and "wallet did not change" in confirm[2]
 
     mine = (await client.post("/support-bot/tickets", headers=bot)).json()
     assert mine["open_count"] == "1" and made["ticket_id"] in mine["text"] and "wallet did not change" in mine["text"]
@@ -167,3 +170,17 @@ async def test_a_support_request_carries_the_account_and_the_team_can_answer_it(
     assert after["open_count"] == "0" and "closed" in after["text"] and "payment was credited" in after["text"]
     assert (await client.post("/support-bot/context", headers=bot)).json()["open_tickets"] == "0"
     assert (await client.patch("/product/admin/support/99999", json={"status": "closed"}, headers=admin)).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_with_no_support_address_set_requests_go_to_the_owner_and_are_kept_even_if_email_is_off(client):
+    client.mp.delenv("PRODUCT_SUPPORT_EMAIL", raising=False)
+    client.mp.setenv("PRODUCT_ADMIN_EMAILS", "owner@twjlabs.com")
+    _, bot, _ = await _bot(client)
+    made = (await client.post("/support-bot/ticket", headers=bot, json={"topic": "General", "summary": "Keys do nothing", "transcript": ""})).json()
+    assert made["emailed"] == "yes" and any(m[0] == "owner@twjlabs.com" and made["ticket_id"] in m[1] for m in client.mailer.sent)
+
+    client.mailer.enabled = False  # email is not set up: nothing is lost, it waits in Admin -> Support requests
+    again = (await client.post("/support-bot/ticket", headers=bot, json={"topic": "General", "summary": "Second one", "transcript": ""})).json()
+    assert again["emailed"] == "no" and again["status"] == "open"
+    assert (await client.post("/support-bot/tickets", headers=bot)).json()["open_count"] == "2"
