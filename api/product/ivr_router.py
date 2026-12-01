@@ -10,8 +10,9 @@ from loguru import logger
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
-from api.db.product_models import ProductAgentModel, ProductBillingSettingsModel, ProductIvrCallModel, ProductIvrModel
+from api.db.product_models import ProductAgentModel, ProductBillingSettingsModel, ProductIvrAudioModel, ProductIvrCallModel, ProductIvrModel
 from api.product import ivr as ivr_mod
+from api.product import ivr_audio
 from api.product import ivr_engine as eng
 from api.product.deps import Ctx, get_ctx, get_session, require
 from api.product.errors import product_error
@@ -146,6 +147,62 @@ async def overview(ctx: Ctx = Depends(get_ctx)):
     return {"menus": int(menus), "calls": int(total), "outcomes": {k: int(v) for k, v in by}, "spent": round(float(spent), 2)}
 
 
+# ---------------- the person's own recordings ----------------
+async def _used_by(ctx: Ctx) -> dict[str, list[str]]:
+    """Which menus play each recording."""
+    used: dict[str, list[str]] = {}
+    for name, flow in (await ctx.session.execute(select(ProductIvrModel.name, ProductIvrModel.flow).where(ProductIvrModel.workspace_id == ctx.workspace.id))).all():
+        for rid in ivr_audio.ids_in(flow):
+            used.setdefault(rid, []).append(name)
+    return used
+
+
+@router.get("/audio")
+async def list_audio(ctx: Ctx = Depends(get_ctx)):
+    """The recordings this workspace has made or uploaded, newest first, with a link to play each and the menus that use it."""
+    from api.utils.common import get_backend_endpoints
+
+    base, _ = await get_backend_endpoints()
+    rows = (await ctx.session.execute(select(ProductIvrAudioModel.public_id, ProductIvrAudioModel.name, ProductIvrAudioModel.seconds).where(ProductIvrAudioModel.workspace_id == ctx.workspace.id).order_by(ProductIvrAudioModel.id.desc()))).all()
+    used = await _used_by(ctx)
+    return [{"id": pid, "name": name, "seconds": float(sec or 0), "url": ivr_mod.audio_address(base, pid), "used_in": used.get(pid, [])} for pid, name, sec in rows]
+
+
+@router.post("/audio", status_code=201)
+async def add_audio(request: Request, name: str = Query(min_length=1, max_length=120), ctx: Ctx = Depends(require(Perm.AGENTS_WRITE))):
+    """Save a recording. The body is the WAV file itself (the browser converts what the person recorded or chose)."""
+    from api.utils.common import get_backend_endpoints
+
+    declared = request.headers.get("content-length")
+    if declared and declared.isdigit() and int(declared) > ivr_audio.MAX_BYTES + 1024:
+        raise product_error(413, "audio_too_big", "That recording is too long. Keep each one under two minutes.")
+    data = await request.body()
+    try:
+        seconds = ivr_audio.inspect(data)
+    except ivr_audio.BadAudio as e:
+        raise product_error(400, "bad_audio", str(e))
+    have = await ctx.session.scalar(select(func.count(ProductIvrAudioModel.id)).where(ProductIvrAudioModel.workspace_id == ctx.workspace.id)) or 0
+    if have >= ivr_audio.MAX_PER_WORKSPACE:
+        raise product_error(400, "too_many", f"You can keep up to {ivr_audio.MAX_PER_WORKSPACE} recordings. Delete ones you no longer use.")
+    pid, clean_name = new_public_id("rec"), name.strip()
+    ctx.session.add(ProductIvrAudioModel(public_id=pid, workspace_id=ctx.workspace.id, name=clean_name, seconds=seconds, data=data))
+    await ctx.session.commit()
+    base, _ = await get_backend_endpoints()
+    return {"id": pid, "name": clean_name, "seconds": seconds, "url": ivr_mod.audio_address(base, pid), "used_in": []}
+
+
+@router.delete("/audio/{audio_id}", status_code=204)
+async def remove_audio(audio_id: str, ctx: Ctx = Depends(require(Perm.AGENTS_WRITE))):
+    row = await ctx.session.scalar(select(ProductIvrAudioModel).where(ProductIvrAudioModel.public_id == audio_id, ProductIvrAudioModel.workspace_id == ctx.workspace.id))
+    if row is None:
+        raise product_error(404, "audio_not_found", "We couldn't find that recording.")
+    menus = (await _used_by(ctx)).get(audio_id, [])
+    if menus:
+        raise product_error(409, "audio_in_use", f"This recording is used in “{menus[0]}”. Take it out of the menu first.")
+    await ctx.session.delete(row)
+    await ctx.session.commit()
+
+
 @router.get("/{ivr_id}", response_model=IvrOut)
 async def get_one(ivr_id: str, ctx: Ctx = Depends(get_ctx)):
     return await _out(ctx, await _get(ctx, ivr_id))
@@ -158,7 +215,7 @@ async def change(ivr_id: str, body: ChangeBody, ctx: Ctx = Depends(require(Perm.
         if body.name is not None:
             row.name = body.name.strip()
         if body.flow is not None:
-            row.flow = eng.clean(body.flow)
+            row.flow = ivr_audio.keep_known(eng.clean(body.flow), set((await ctx.session.scalars(select(ProductIvrAudioModel.public_id).where(ProductIvrAudioModel.workspace_id == ctx.workspace.id))).all()))
             if row.status == "live" and eng.problems(row.flow):
                 row.status = "draft"  # a menu with a dead end never stays live
         if body.settings is not None:
@@ -255,6 +312,16 @@ async def calls_of(ivr_id: str, limit: int = Query(default=50, le=200), ctx: Ctx
 # ---------------- Plivo callbacks (signed) ----------------
 def _xml(body: str) -> Response:
     return Response(content=body, media_type="application/xml")
+
+
+@public.get("/audio/{name}")
+async def play_audio(name: str, session: AsyncSession = Depends(get_session)):
+    """Plivo fetches a recording here while a call is playing it. The address carries a long random id and nothing else."""
+    rid = name[:-4] if name.endswith(".wav") else name
+    row = await session.scalar(select(ProductIvrAudioModel).where(ProductIvrAudioModel.public_id == rid))
+    if row is None:
+        return Response(status_code=404)
+    return Response(content=row.data, media_type="audio/wav", headers={"Cache-Control": "public, max-age=3600"})
 
 
 @public.post("/plivo/{pid}/step")

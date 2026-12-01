@@ -30,6 +30,7 @@ TABLES = [
     product_models.ProductPixelSessionModel.__table__,
     product_models.ProductIvrModel.__table__,
     product_models.ProductIvrCallModel.__table__,
+    product_models.ProductIvrAudioModel.__table__,
     product_models.ProductFollowupModel.__table__,
     product_models.ProductFollowupSendModel.__table__,
     models.ModelProfileModel.__table__,

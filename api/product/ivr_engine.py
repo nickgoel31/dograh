@@ -1,6 +1,7 @@
 """Swarvo IVR engine: a phone menu as data, and the rules for walking it. Pure: no database, no network, no clock except what is passed in.
 
-A flow is {"start": "n1", "nodes": {"n1": {...}, ...}}. Each node has a "type":
+A flow is {"start": "n1", "nodes": {"n1": {...}, ...}}. Any step that speaks can carry "audio": a recording id (rec_...) the person made or uploaded;
+callers hear that recording instead of the voice reading "say". Each node has a "type":
 
     menu       say, options {"1": node}, keywords {"sales, pricing": node}, retries, invalid, on_fail (node), agent_id (AI catches what the menu does not)
     say        say, next
@@ -41,6 +42,12 @@ def _text(v, limit: int = SAY_MAX) -> str:
     return str(v or "").strip()[:limit]
 
 
+def _audio(n: dict) -> str | None:
+    """The id of the person's own recording for this step, if they added one."""
+    a = str(n.get("audio") or "").strip()
+    return a if re.fullmatch(r"rec_[a-z0-9]{6,24}", a) else None
+
+
 def _ref(nodes: dict, v) -> str | None:
     v = str(v or "").strip()
     return v if v in nodes else None
@@ -64,9 +71,9 @@ def clean(flow: dict) -> dict:
         t, out = n["type"], {"type": n["type"], "label": _text(n.get("label"), 60)}
         link = lambda name: (str(n.get(name) or "").strip() if str(n.get(name) or "").strip() in ids else None)  # noqa: E731
         if t == "menu":
-            out["say"] = _text(n.get("say"))
-            if not out["say"]:
-                raise FlowError(f"Step “{out['label'] or key}”: write what the menu should say.")
+            out["say"], out["audio"] = _text(n.get("say")), _audio(n)
+            if not out["say"] and not out["audio"]:
+                raise FlowError(f"Step “{out['label'] or key}”: write what the menu should say, or add a recording.")
             opts = {}
             for d, target in (n.get("options") or {}).items():
                 if str(d) not in list("0123456789*#") or str(target) not in ids:
@@ -82,28 +89,28 @@ def clean(flow: dict) -> dict:
             if not opts and not kws and not out["agent_id"]:
                 raise FlowError(f"Step “{out['label'] or key}”: add at least one choice, or let an AI agent take over.")
         elif t == "say":
-            out.update(say=_text(n.get("say")), next=link("next"))
-            if not out["say"]:
-                raise FlowError(f"Step “{out['label'] or key}”: write what to say.")
+            out.update(say=_text(n.get("say")), audio=_audio(n), next=link("next"))
+            if not out["say"] and not out["audio"]:
+                raise FlowError(f"Step “{out['label'] or key}”: write what to say, or add a recording.")
         elif t == "hours":
             out.update(open=link("open"), closed=link("closed"))
         elif t == "collect":
-            out.update(say=_text(n.get("say")), digits=max(1, min(int(n.get("digits", 4) or 4), 20)), var=re.sub(r"[^a-z0-9_]", "", str(n.get("var") or "code").lower())[:24] or "code", next=link("next"))
-            if not out["say"]:
-                raise FlowError(f"Step “{out['label'] or key}”: write what to ask the caller to type.")
+            out.update(say=_text(n.get("say")), audio=_audio(n), digits=max(1, min(int(n.get("digits", 4) or 4), 20)), var=re.sub(r"[^a-z0-9_]", "", str(n.get("var") or "code").lower())[:24] or "code", next=link("next"))
+            if not out["say"] and not out["audio"]:
+                raise FlowError(f"Step “{out['label'] or key}”: write what to ask the caller to type, or add a recording.")
         elif t == "transfer":
             num = re.sub(r"[\s()-]", "", str(n.get("number") or ""))
             if not _NUMBER.match(num):
                 raise FlowError(f"Step “{out['label'] or key}”: enter the number with its country code, like +919876543210.")
-            out.update(say=_text(n.get("say")), number=num, fail_say=_text(n.get("fail_say"), 300), on_fail=link("on_fail"))
+            out.update(say=_text(n.get("say")), audio=_audio(n), number=num, fail_say=_text(n.get("fail_say"), 300), on_fail=link("on_fail"))
         elif t == "voicemail":
-            out.update(say=_text(n.get("say")), seconds=max(10, min(int(n.get("seconds", 60) or 60), 180)), next=link("next"))
+            out.update(say=_text(n.get("say")), audio=_audio(n), seconds=max(10, min(int(n.get("seconds", 60) or 60), 180)), next=link("next"))
         elif t == "agent":
-            out.update(say=_text(n.get("say")), agent_id=_text(n.get("agent_id"), 40))
+            out.update(say=_text(n.get("say")), audio=_audio(n), agent_id=_text(n.get("agent_id"), 40))
             if not out["agent_id"]:
                 raise FlowError(f"Step “{out['label'] or key}”: choose which AI agent takes the call.")
         else:  # hangup
-            out["say"] = _text(n.get("say"))
+            out["say"], out["audio"] = _text(n.get("say")), _audio(n)
         nodes[key] = out
     start = str(flow.get("start") or "")
     if start not in nodes:
@@ -134,7 +141,7 @@ def problems(flow: dict) -> list[str]:
 
 @dataclass
 class Step:
-    say: list[str] = field(default_factory=list)  # played before `then` (or as part of the gather prompt)
+    say: list = field(default_factory=list)  # played before `then`: a sentence for the voice, or {"audio": id, "text": words} for the person's recording
     then: dict = field(default_factory=lambda: {"kind": "hangup"})
     trail: list[str] = field(default_factory=list)  # the steps walked, for the call log
 
@@ -142,6 +149,13 @@ class Step:
 def fill(text: str, vars: dict) -> str:
     """Put {{name}} values into a sentence; digits are spoken one by one."""
     return re.sub(r"\{\{\s*([a-z0-9_]+)\s*\}\}", lambda m: " ".join(str(vars.get(m.group(1), ""))), text or "")
+
+
+def _line(n: dict, vars: dict, default: str = ""):
+    """What a step plays: the person's own recording when they added one, otherwise the sentence the voice reads."""
+    if n.get("audio"):
+        return {"audio": n["audio"], "text": fill(n.get("say") or "", vars)}
+    return fill(n.get("say") or default, vars)
 
 
 def step(flow: dict, node_id: str, *, vars: dict | None = None, is_open=lambda _hours: True, hours: dict | None = None, prefix: list[str] | None = None, tries: int = 0) -> Step:
@@ -158,7 +172,7 @@ def step(flow: dict, node_id: str, *, vars: dict | None = None, is_open=lambda _
         out.trail.append(cur)
         t = n["type"]
         if t == "say":
-            out.say.append(fill(n["say"], vars))
+            out.say.append(_line(n, vars))
             if not n.get("next"):
                 out.then = {"kind": "hangup"}
                 return out
@@ -174,26 +188,26 @@ def step(flow: dict, node_id: str, *, vars: dict | None = None, is_open=lambda _
             prompt = fill(n["say"], vars)
             if tries:
                 out.say.append(n.get("invalid") or DEFAULT_INVALID)
-            out.then = {"kind": "gather", "node": cur, "prompt": prompt, "digits": bool(opts), "speech": bool(n.get("speech")), "num_digits": 1 if opts and not n["keywords"] and all(len(d) == 1 for d in opts) else 0, "tries": tries}
+            out.then = {"kind": "gather", "node": cur, "prompt": prompt, "audio": n.get("audio"), "digits": bool(opts), "speech": bool(n.get("speech")), "num_digits": 1 if opts and not n["keywords"] and all(len(d) == 1 for d in opts) else 0, "tries": tries}
             return out
         elif t == "collect":
-            out.then = {"kind": "gather", "node": cur, "prompt": fill(n["say"], vars), "digits": True, "speech": False, "num_digits": n["digits"], "tries": tries, "collect": n["var"]}
+            out.then = {"kind": "gather", "node": cur, "prompt": fill(n["say"], vars), "audio": n.get("audio"), "digits": True, "speech": False, "num_digits": n["digits"], "tries": tries, "collect": n["var"]}
             return out
         elif t == "transfer":
-            if n.get("say"):
-                out.say.append(fill(n["say"], vars))
+            if n.get("say") or n.get("audio"):
+                out.say.append(_line(n, vars))
             out.then = {"kind": "dial", "node": cur, "number": n["number"]}
             return out
         elif t == "voicemail":
-            out.then = {"kind": "record", "node": cur, "prompt": fill(n.get("say") or "Please leave a message after the beep.", vars), "seconds": n["seconds"]}
+            out.then = {"kind": "record", "node": cur, "prompt": fill(n.get("say") or "Please leave a message after the beep.", vars), "audio": n.get("audio"), "seconds": n["seconds"]}
             return out
         elif t == "agent":
-            if n.get("say"):
-                out.say.append(fill(n["say"], vars))
+            if n.get("say") or n.get("audio"):
+                out.say.append(_line(n, vars))
             out.then = {"kind": "agent", "node": cur, "agent_id": n["agent_id"]}
             return out
         else:  # hangup
-            out.say.append(fill(n.get("say") or DEFAULT_GOODBYE, vars))
+            out.say.append(_line(n, vars, DEFAULT_GOODBYE))
             out.then = {"kind": "hangup"}
             return out
     out.then = {"kind": "hangup"}
@@ -255,17 +269,29 @@ def _speak(text: str, voice: str, language: str) -> str:
     return f"<Speak voice={quoteattr(voice)} language={quoteattr(language)}>{escape(text)}</Speak>" if text.strip() else ""
 
 
-def to_xml(s: Step, *, voice: str, language: str, url, caller_id: str = "", left: int | None = None) -> str:
+def _play(item, voice: str, language: str, audio_url) -> str:
+    """A sentence the voice reads, or the person's own recording (played from its address; if there is none, the typed words are read instead)."""
+    if isinstance(item, dict):
+        addr = audio_url(item["audio"]) if audio_url else ""
+        return f"<Play>{escape(addr)}</Play>" if addr else _speak(item.get("text") or "", voice, language)
+    return _speak(item, voice, language)
+
+
+def _prompt(a: dict, voice: str, language: str, audio_url) -> str:
+    return _play({"audio": a["audio"], "text": a["prompt"]} if a.get("audio") else a["prompt"], voice, language, audio_url)
+
+
+def to_xml(s: Step, *, voice: str, language: str, url, caller_id: str = "", left: int | None = None, audio_url=None) -> str:
     """Plivo XML for a Step. `url(kind, node, tries)` makes the signed callback address for what happens next.
     `left` is how many seconds the call may still last (the menu's time limit): transfers and recordings never run past it."""
-    say = "".join(_speak(t, voice, language) for t in s.say)
+    say = "".join(_play(t, voice, language, audio_url) for t in s.say)
     a = s.then
     kind = a["kind"]
     if kind == "gather":
         types = " ".join(x for x, on in (("dtmf", a["digits"]), ("speech", a["speech"])) if on) or "dtmf"
         nd = f' numDigits="{a["num_digits"]}"' if a.get("num_digits") else ' finishOnKey="#"'
         body = (f'<GetInput action={quoteattr(url("input", a["node"], a["tries"]))} method="POST" inputType="{types}" executionTimeout="8" digitEndTimeout="3"'
-                f' speechEndTimeout="2" language={quoteattr(language)}{nd}>{say}{_speak(a["prompt"], voice, language)}</GetInput>')
+                f' speechEndTimeout="2" language={quoteattr(language)}{nd}>{say}{_prompt(a, voice, language, audio_url)}</GetInput>')
         # no input at all: Plivo runs the next element, which asks again
         return f'<Response>{body}<Redirect method="POST">{escape(url("noinput", a["node"], a["tries"]))}</Redirect></Response>'
     if kind == "dial":
@@ -274,7 +300,7 @@ def to_xml(s: Step, *, voice: str, language: str, url, caller_id: str = "", left
         return f'<Response>{say}<Dial action={quoteattr(url("dial", a["node"], 0))} method="POST" timeout="30"{cid}{limit}><Number>{escape(a["number"])}</Number></Dial></Response>'
     if kind == "record":
         longest = min(a["seconds"], max(left, 1)) if left is not None else a["seconds"]
-        return (f'<Response>{say}{_speak(a["prompt"], voice, language)}<Record action={quoteattr(url("record", a["node"], 0))} method="POST" maxLength="{longest}"'
+        return (f'<Response>{say}{_prompt(a, voice, language, audio_url)}<Record action={quoteattr(url("record", a["node"], 0))} method="POST" maxLength="{longest}"'
                 f' playBeep="true" finishOnKey="#" redirect="true"/></Response>')
     if kind == "agent":
         return f'<Response>{say}<Redirect method="POST">{escape(url("agent", a["node"], 0))}</Redirect></Response>'

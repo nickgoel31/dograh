@@ -83,7 +83,8 @@ function Tester({ ivr, flow, dirty }: { ivr: Ivr; flow: IvrFlow; dirty: boolean 
   const run = async (b: Parameters<typeof ivrApi.simulate>[1], youSaid?: string) => {
     try {
       const r = await ivrApi.simulate(ivr.id, { open, ...b })
-      const heard = [...r.say, ...(r.then.prompt ? [r.then.prompt] : [])]
+      const line = (x: IvrStep['say'][number]) => (typeof x === 'string' ? x : `🔊 ${x.text || 'Your recording plays'}`)
+      const heard = [...r.say.map(line), ...(r.then.audio ? [`🔊 ${r.then.prompt || 'Your recording plays'}`] : r.then.prompt ? [r.then.prompt] : [])]
       const extra = r.then.kind === 'dial' ? [`📞 Calling ${r.then.number}…`] : r.then.kind === 'agent' ? ['🤖 An AI agent takes over the call.'] : r.then.kind === 'record' ? ['🎙️ Beep. Recording a message…'] : r.then.kind === 'hangup' ? ['Call ended.'] : []
       setLog((l) => [...l, ...(youSaid ? [{ who: 'you' as const, text: youSaid }] : []), ...[...heard, ...extra].map((t) => ({ who: 'menu' as const, text: t }))])
       setCur(r.then); setTries(r.then.tries ?? 0)

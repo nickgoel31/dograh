@@ -1,6 +1,7 @@
 import * as React from 'react'
 import { Button, Dialog, Field, Input, Select, Textarea } from '@/components/ui'
 import { Bot, Clock, GitBranch, MessageCircle, Mic2, Pencil, PhoneForwarded, PhoneOff, Plus, Trash2 } from '@/components/icons'
+import { PromptField } from '@/components/StepAudio'
 import type { IvrFlow, IvrNode } from '@/lib/api/ivr'
 import { cn } from '@/lib/utils'
 
@@ -72,7 +73,7 @@ const summary = (n: IvrNode, agents: Agent[]) => {
     case 'transfer': return n.number || 'Add a phone number'
     case 'voicemail': return `Records up to ${n.seconds ?? 60} seconds`
     case 'agent': return agents.find((a) => a.id === n.agent_id)?.name ?? 'Choose an agent'
-    default: return short(n.say) || 'Add a message'
+    default: return n.audio ? '🔊 Your recording' : short(n.say) || 'Add a message'
   }
 }
 
@@ -343,9 +344,8 @@ export function StepEditor({ id, flow, agents, onChange, onRemove }: { id: strin
       <div className="flex items-center gap-3"><span className={cn('flex h-9 w-9 items-center justify-center rounded-lg', TONE[n.type].chip)}><Icon size={17} /></span>
         <div className="min-w-0 flex-1"><div className="text-[12px] text-soft">{TYPE[n.type].name}</div><Input className="h-8 border-transparent px-1 text-[15px] font-semibold hover:border-line focus:border-line" value={n.label ?? ''} onChange={(e) => set({ label: e.target.value })} placeholder={TYPE[n.type].name} aria-label="Step name" /></div></div>
       {['menu', 'say', 'collect', 'transfer', 'voicemail', 'agent', 'hangup'].includes(n.type) && (
-        <Field label={n.type === 'collect' ? 'What to ask' : n.type === 'voicemail' ? 'Before the beep' : n.type === 'transfer' ? 'Say before ringing' : n.type === 'agent' ? 'Say before the AI agent starts (optional)' : 'What callers hear'}>
-          <Textarea rows={3} value={n.say ?? ''} onChange={(e) => set({ say: e.target.value })} placeholder="Type what to say…" />
-        </Field>)}
+        <PromptField key={id} label={n.type === 'collect' ? 'What to ask' : n.type === 'voicemail' ? 'Before the beep' : n.type === 'transfer' ? 'Say before ringing' : n.type === 'agent' ? 'Say before the AI agent starts (optional)' : 'What callers hear'}
+          text={n.say ?? ''} audio={n.audio ?? null} stepName={nameOf(n)} onText={(v) => set({ say: v })} onAudio={(a) => set({ audio: a })} />)}
       {n.type === 'menu' && <>
         <div><div className="mb-1.5 text-[13px] font-medium">When they press a key</div>
           <div className="space-y-1.5">{opts.map(([k, target], i) => (

@@ -11,6 +11,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     String,
     Text,
     UniqueConstraint,
@@ -844,6 +845,20 @@ class ProductIvrModel(Base):
     settings = Column(JSON, nullable=False, default=dict)  # voice, language, pulse (30 or 60 seconds), hours
     created_at = Column(DateTime(timezone=True), default=_now)
     updated_at = Column(DateTime(timezone=True), default=_now, onupdate=_now)
+
+
+class ProductIvrAudioModel(Base):
+    """A recording a workspace made or uploaded to play in a phone menu instead of a spoken sentence. Always a WAV (the browser converts)."""
+
+    __tablename__ = "product_ivr_audio"
+
+    id = Column(Integer, primary_key=True)
+    public_id = Column(String(24), unique=True, nullable=False, index=True)
+    workspace_id = Column(Integer, ForeignKey("product_workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = Column(String(120), nullable=False)
+    seconds = Column(Float, nullable=False, default=0)
+    data = Column(LargeBinary, nullable=False)
+    created_at = Column(DateTime(timezone=True), default=_now)
 
 
 class ProductIvrCallModel(Base):

@@ -364,3 +364,92 @@ async def test_try_it_rings_the_number_the_person_typed(client):
     # someone else's menu cannot be used
     h2 = bearer((await signup(client, "other@x.com"))[1])
     assert (await client.post(url, json=good, headers=h2)).status_code == 404
+
+
+# ---------- the person's own recordings ----------
+REC = "rec_abcdefgh12345678"
+
+
+def _wav(seconds=0.5, rate=8000):
+    import io
+    import wave
+
+    b = io.BytesIO()
+    with wave.open(b, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(b"\x00\x00" * int(rate * seconds))
+    return b.getvalue()
+
+
+def test_a_step_can_play_the_persons_own_recording_instead_of_the_voice():
+    f = eng.clean({"start": "m", "nodes": {
+        "m": {"type": "menu", "say": "", "audio": REC, "options": {"1": "s"}, "retries": 0},
+        "s": {"type": "say", "say": "Typed words.", "audio": REC, "next": None},
+        "t": {"type": "say", "say": "Only text.", "audio": "not-an-id", "next": None},
+    }})
+    assert f["nodes"]["t"]["audio"] is None  # a malformed id is dropped
+    addr = lambda rid: f"https://x.test/api/v1/ivr/audio/{rid}.wav"  # noqa: E731
+    # the menu's prompt is the recording, inside the key-press gather
+    st = eng.step(f, "m")
+    assert st.then["audio"] == REC
+    gi = ET.fromstring(eng.to_xml(st, voice="v", language="en-IN", url=lambda *a: "u", audio_url=addr)).find("GetInput")
+    assert gi.find("Play").text == addr(REC) and gi.find("Speak") is None
+    # a say step plays the recording; the typed words are only the fallback if there is no address
+    st = eng.step(f, "s")
+    assert st.say == [{"audio": REC, "text": "Typed words."}]
+    assert ET.fromstring(eng.to_xml(st, voice="v", language="en-IN", url=lambda *a: "u", audio_url=addr)).find("Play").text == addr(REC)
+    fallback = ET.fromstring(eng.to_xml(st, voice="v", language="en-IN", url=lambda *a: "u"))
+    assert fallback.find("Play") is None and fallback.find("Speak").text == "Typed words."
+    # a step needs words or a recording
+    with pytest.raises(eng.FlowError):
+        eng.clean({"start": "a", "nodes": {"a": {"type": "say", "say": ""}}})
+    eng.clean({"start": "a", "nodes": {"a": {"type": "say", "say": "", "audio": REC}}})
+
+
+@pytest.mark.asyncio
+async def test_recordings_are_stored_played_to_the_phone_and_kept_private(client):
+    _, tok = await signup(client, "a@x.com")
+    h = bearer(tok)
+    pid = (await client.post("/product/ivr", json={"name": "Desk"}, headers=h)).json()["id"]
+    wav = {**h, "Content-Type": "audio/wav"}
+
+    junk = await client.post("/product/ivr/audio?name=Hello", content=b"this is not audio" * 10, headers=wav)
+    assert junk.status_code == 400 and junk.json()["detail"]["code"] == "bad_audio"
+    assert (await client.post("/product/ivr/audio?name=Hello", content=_wav(0.1), headers=wav)).status_code == 400  # too short to be a message
+
+    up = await client.post("/product/ivr/audio?name=Greeting", content=_wav(), headers=wav)
+    assert up.status_code == 201
+    rec = up.json()
+    assert rec["seconds"] == 0.5 and rec["url"] == f"https://api.test/api/v1/ivr/audio/{rec['id']}.wav"
+
+    # the phone network fetches it with no login; an unknown id is a 404
+    got = await client.get(f"/ivr/audio/{rec['id']}.wav")
+    assert got.status_code == 200 and got.headers["content-type"] == "audio/wav" and got.content == _wav()
+    assert (await client.get("/ivr/audio/rec_unknownunknown1.wav")).status_code == 404
+
+    # a menu uses it; an id that is not this workspace's is dropped on save
+    flow = {"start": "a", "nodes": {"a": {"type": "say", "say": "", "audio": rec["id"], "next": "b"}, "b": {"type": "say", "say": "Bye.", "audio": "rec_notmineabcdef1234", "next": None}}}
+    saved = (await client.patch(f"/product/ivr/{pid}", json={"flow": flow}, headers=h)).json()["flow"]["nodes"]
+    assert saved["a"]["audio"] == rec["id"] and saved["b"]["audio"] is None
+    listed = (await client.get("/product/ivr/audio", headers=h)).json()
+    assert [(r["id"], r["used_in"]) for r in listed] == [(rec["id"], ["Desk"])]
+
+    # in use: cannot be deleted; once the menu stops using it, it can
+    gone = await client.delete(f"/product/ivr/audio/{rec['id']}", headers=h)
+    assert gone.status_code == 409 and gone.json()["detail"]["code"] == "audio_in_use"
+    flow["nodes"]["a"].update(audio=None, say="Hello.")
+    assert (await client.patch(f"/product/ivr/{pid}", json={"flow": flow}, headers=h)).status_code == 200
+    assert (await client.delete(f"/product/ivr/audio/{rec['id']}", headers=h)).status_code == 204
+    assert (await client.get("/product/ivr/audio", headers=h)).json() == []
+
+    # another workspace cannot list, use or delete somebody else's recording
+    mine = (await client.post("/product/ivr/audio?name=Mine", content=_wav(), headers=wav)).json()
+    _, tok2 = await signup(client, "b@x.com")
+    h2 = bearer(tok2)
+    assert (await client.get("/product/ivr/audio", headers=h2)).json() == []
+    assert (await client.delete(f"/product/ivr/audio/{mine['id']}", headers=h2)).status_code == 404
+    pid2 = (await client.post("/product/ivr", json={"name": "Theirs"}, headers=h2)).json()["id"]
+    other = {"start": "a", "nodes": {"a": {"type": "say", "say": "Hi.", "audio": mine["id"], "next": None}}}
+    assert (await client.patch(f"/product/ivr/{pid2}", json={"flow": other}, headers=h2)).json()["flow"]["nodes"]["a"]["audio"] is None

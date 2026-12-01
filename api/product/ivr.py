@@ -116,8 +116,14 @@ def seconds_left(call: ProductIvrCallModel, settings: dict, now: datetime | None
 TIME_UP = "We've reached the time limit for this call. Thank you for calling. Goodbye."
 
 
+def audio_address(base: str, rid: str) -> str:
+    """Where Plivo fetches a recording from. The id is long and random, so only a call that plays it can know the address."""
+    return f"{base}/api/v1/ivr/audio/{rid}.wav"
+
+
 def xml(step: eng.Step, settings: dict, base: str, pid: str, caller_id: str = "", left: int | None = None) -> str:
-    return '<?xml version="1.0" encoding="UTF-8"?>' + eng.to_xml(step, voice=settings["voice"], language=settings["language"], url=make_url(base, pid), caller_id=caller_id, left=left)
+    return '<?xml version="1.0" encoding="UTF-8"?>' + eng.to_xml(step, voice=settings["voice"], language=settings["language"], url=make_url(base, pid), caller_id=caller_id, left=left,
+                                                                    audio_url=lambda rid: audio_address(base, rid))
 
 
 def say_and_hangup(text: str, settings: dict | None = None) -> str:
