@@ -4,10 +4,11 @@ import { toast } from 'sonner'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Badge, Button, Card, Dialog, Field, Input, Select, Switch, Textarea } from '@/components/ui'
 import { EmptyState, PageHeader, StatCard, TableSkeleton } from '@/components/shared'
-import { ArrowRight, Check, Phone, Plus, Trash2 } from '@/components/icons'
+import { ArrowLeft, ArrowRight, Check, Phone, Plus, Trash2 } from '@/components/icons'
 import { http } from '@/lib/api/http'
 import { ivrApi, type Ivr, type IvrFlow, type IvrNode, type IvrSettings, type IvrStep } from '@/lib/api/ivr'
 import { cn, money } from '@/lib/utils'
+import { useUI } from '@/store/ui'
 import { IvrFlowEditor, StepEditor, removeStep, TYPE, type Change } from '@/components/IvrFlowEditor'
 
 const say = (e: unknown) => toast.error(e instanceof Error ? e.message : 'Something went wrong. Please try again.')
@@ -188,7 +189,10 @@ export function IvrBuilderPage() {
   const [dirty, setDirty] = React.useState(false)
   const [busy, setBusy] = React.useState(false)
   const [selected, setSelected] = React.useState('')
-  const [tab, setTab] = React.useState<'step' | 'try' | 'settings'>('try')
+  const [tab, setTab] = React.useState<'step' | 'try' | 'settings'>('step')
+  const [panel, setPanel] = React.useState(true)
+  // The builder wants every pixel: fold the main sidebar while you build, and put it back when you leave.
+  React.useEffect(() => { const was = useUI.getState().collapsed; useUI.getState().set({ collapsed: true }); return () => useUI.getState().set({ collapsed: was }) }, [])
   React.useEffect(() => { if (q.data && !dirty) { setFlow(q.data.flow); setSettings(q.data.settings); setName(q.data.name) } }, [q.data, dirty])
   if (q.isPending || !flow || !settings || !q.data) return <TableSkeleton rows={4} />
   const ivr = q.data
@@ -207,27 +211,34 @@ export function IvrBuilderPage() {
   const issues = dirty ? [] : ivr.problems
   const TABS = [['step', 'Step'], ['try', 'Try it'], ['settings', 'Settings']] as const
   return (
-    <>
-      <PageHeader title={name || 'Menu'} subtitle={ivr.numbers.length ? `Answers ${ivr.numbers.join(', ')}` : 'Connect a number in Phone Numbers to start taking calls.'}
-        actions={<div className="flex flex-wrap items-center gap-2"><Badge>{ivr.status === 'live' ? 'Live' : ivr.status === 'paused' ? 'Paused' : 'Draft'}</Badge>
+    <div className="flex flex-col lg:h-[calc(100dvh-5.5rem)] lg:min-h-[560px]">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b bg-surface px-4 py-2.5">
+        <Link to="/ivr" className="flex items-center gap-1 rounded-lg px-2 py-1.5 text-[13px] font-medium text-soft hover:bg-muted hover:text-ink"><ArrowLeft size={14} />Menus</Link>
+        <Input aria-label="Menu name" className="h-9 w-56 border-transparent bg-transparent px-2 text-[17px] font-semibold hover:border-line focus:border-line sm:w-72" value={name} onChange={(e) => { setName(e.target.value); setDirty(true) }} />
+        <Badge>{ivr.status === 'live' ? 'Live' : ivr.status === 'paused' ? 'Paused' : 'Draft'}</Badge>
+        <span className="hidden truncate text-xs text-soft xl:inline">{ivr.numbers.length ? `Answers ${ivr.numbers.join(', ')}` : 'No number connected yet. Add one in Phone Numbers.'}</span>
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          {issues.length > 0 && <span className="rounded-full bg-bad/10 px-2.5 py-1 text-xs font-medium text-bad" title={issues.join('\n')}>{issues.length} to fix</span>}
+          {dirty && <span className="text-xs text-soft">Unsaved changes</span>}
+          <Button variant="ghost" size="sm" onClick={() => setPanel((p) => !p)} aria-pressed={panel}>{panel ? 'Hide panel' : 'Show panel'}</Button>
           <Button variant="secondary" disabled={!dirty || busy} onClick={save}>{busy ? 'Saving…' : dirty ? 'Save changes' : 'Saved'}</Button>
-          {ivr.status === 'live' ? <Button variant="secondary" onClick={() => go('paused')}>Pause</Button> : <Button variant="primary" onClick={() => go('live')}>Go live</Button>}</div>} />
-      {issues.length > 0 && <div className="mb-4 rounded-xl border border-bad/30 bg-bad/5 p-3 text-[13px] text-bad">{issues.map((m) => <div key={m}>{m}</div>)}</div>}
-      <div className="grid gap-5 xl:grid-cols-[1fr_390px]">
-        <div className="min-w-0 space-y-4">
-          <Field label="Menu name"><Input value={name} onChange={(e) => { setName(e.target.value); setDirty(true) }} /></Field>
-          <IvrFlowEditor flow={flow} agents={agents} selected={cur} onSelect={pick} onChange={change} />
-        </div>
-        <div className="space-y-3 xl:sticky xl:top-4 xl:max-h-[calc(100vh-2rem)] xl:self-start xl:overflow-y-auto">
-          <div className="grid grid-cols-3 gap-1 rounded-xl bg-muted/60 p-1" role="tablist">
-            {TABS.map(([k, label]) => <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)} className={cn('rounded-lg px-3 py-1.5 text-[13px] font-medium transition', tab === k ? 'bg-surface shadow-sm' : 'text-soft hover:text-ink')}>{label}</button>)}
-          </div>
-          {tab === 'step' && <Card className="p-4"><StepEditor id={cur} flow={flow} agents={agents} onChange={change} onRemove={(k) => { if (removeStep(change, k)) setSelected(flow.start) }} /></Card>}
-          {tab === 'try' && <Tester ivr={ivr} flow={flow} dirty={dirty} />}
-          {tab === 'settings' && <><SettingsPanel locked={ivr.pulse_locked} s={settings} onChange={(p) => { setSettings({ ...settings, ...p }); setDirty(true) }} /><Button variant="ghost" className="w-full text-bad" onClick={del}>Delete this menu</Button></>}
+          {ivr.status === 'live' ? <Button variant="secondary" onClick={() => go('paused')}>Pause</Button> : <Button variant="primary" onClick={() => go('live')}>Go live</Button>}
         </div>
       </div>
-    </>
+      {issues.length > 0 && <div className="border-b border-bad/30 bg-bad/5 px-4 py-2 text-[13px] text-bad">{issues.map((m) => <div key={m}>{m}</div>)}</div>}
+      <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
+        <IvrFlowEditor flow={flow} agents={agents} selected={cur} onSelect={pick} onChange={change} />
+        {panel && (
+          <aside className="w-full shrink-0 space-y-3 border-t bg-surface p-3 lg:w-[360px] lg:overflow-y-auto lg:border-l lg:border-t-0">
+            <div className="grid grid-cols-3 gap-1 rounded-xl bg-muted/60 p-1" role="tablist">
+              {TABS.map(([k, label]) => <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)} className={cn('rounded-lg px-3 py-1.5 text-[13px] font-medium transition', tab === k ? 'bg-surface shadow-sm' : 'text-soft hover:text-ink')}>{label}</button>)}
+            </div>
+            {tab === 'step' && <Card className="p-4"><StepEditor id={cur} flow={flow} agents={agents} onChange={change} onRemove={(k) => { if (removeStep(change, k)) setSelected(flow.start) }} /></Card>}
+            {tab === 'try' && <Tester ivr={ivr} flow={flow} dirty={dirty} />}
+            {tab === 'settings' && <><SettingsPanel locked={ivr.pulse_locked} s={settings} onChange={(p) => { setSettings({ ...settings, ...p }); setDirty(true) }} /><Button variant="ghost" className="w-full text-bad" onClick={del}>Delete this menu</Button></>}
+          </aside>)}
+      </div>
+    </div>
   )
 }
 

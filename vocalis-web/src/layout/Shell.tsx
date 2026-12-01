@@ -387,7 +387,8 @@ export default function Shell() {
   React.useEffect(() => { if (mode !== 'live') set({ mode: 'live' }) }, [mode, set])
   const { pathname, search } = useLocation()
   const seg = pathname.split('/').filter(Boolean)
-  const wide = seg[0] === 'agents' && seg.length === 2 && !['new', 'templates'].includes(seg[1]) && (new URLSearchParams(search).get('tab') ?? 'flow') === 'flow'
+  const wide = (seg[0] === 'agents' && seg.length === 2 && !['new', 'templates'].includes(seg[1]) && (new URLSearchParams(search).get('tab') ?? 'flow') === 'flow')
+    || (seg[0] === 'ivr' && seg.length === 2 && !['calls', 'pricing'].includes(seg[1])) // the IVR builder fills the whole screen
   React.useEffect(() => { document.documentElement.classList.toggle('dark', theme === 'dark') }, [theme])
   const brand = useMe().data?.branding
   React.useEffect(() => {

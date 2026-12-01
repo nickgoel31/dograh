@@ -98,7 +98,7 @@ const below = (f: IvrFlow, id: string): Set<string> => {
   return out
 }
 const scroller = (el: HTMLElement | null): HTMLElement | Window => {
-  for (let p = el?.parentElement; p; p = p.parentElement) { const o = getComputedStyle(p).overflowY; if ((o === 'auto' || o === 'scroll') && p.scrollHeight > p.clientHeight) return p }
+  for (let p = el; p; p = p.parentElement) { const st = getComputedStyle(p); if (st.overflowY === 'auto' || st.overflowY === 'scroll' || st.overflowX === 'auto') return p }
   return window
 }
 
@@ -108,6 +108,20 @@ export function IvrFlowEditor({ flow, agents, selected: sel, onSelect, onChange 
   const [drag, setDrag] = React.useState<Drag | null>(null)
   const dragRef = React.useRef<Drag | null>(null)
   const canvas = React.useRef<HTMLDivElement>(null)
+  const [zoom, setZoom] = React.useState(1)
+  /** Shrink the map just enough that the whole call fits across the screen. */
+  const fit = React.useCallback(() => {
+    setZoom(1)
+    requestAnimationFrame(() => requestAnimationFrame(() => { const c = canvas.current; if (c) setZoom(Math.max(0.7, Math.min(1, +(c.clientWidth / c.scrollWidth).toFixed(2)))) }))
+  }, [])
+  const zoomed = React.useRef(false) // once you zoom by hand, the map stops refitting itself
+  React.useEffect(() => {
+    const c = canvas.current; if (!c) return
+    let t = 0
+    const ro = new ResizeObserver(() => { window.clearTimeout(t); t = window.setTimeout(() => { if (!zoomed.current) fit() }, 120) })
+    ro.observe(c)
+    return () => { ro.disconnect(); window.clearTimeout(t) }
+  }, [fit])
   const nodes = flow.nodes
   const reachable = React.useMemo(() => below(flow, flow.start), [flow])
   const loose = Object.keys(nodes).filter((k) => !reachable.has(k))
@@ -119,8 +133,10 @@ export function IvrFlowEditor({ flow, agents, selected: sel, onSelect, onChange 
     // A drag can finish anywhere (or the dragged card can vanish mid-drag), so clean up on the window, and scroll when the pointer nears an edge.
     const edge = (e: DragEvent) => {
       if (!dragRef.current) return
-      const s = scroller(canvas.current), top = s instanceof Window ? 0 : s.getBoundingClientRect().top, h = s instanceof Window ? window.innerHeight : s.clientHeight
-      if (e.clientY < top + 90) s.scrollBy(0, -16); else if (e.clientY > top + h - 90) s.scrollBy(0, 16)
+      const s = scroller(canvas.current)
+      const r = s instanceof Window ? { top: 0, left: 0, bottom: window.innerHeight, right: window.innerWidth } : s.getBoundingClientRect()
+      if (e.clientY < r.top + 80) s.scrollBy(0, -16); else if (e.clientY > r.bottom - 80) s.scrollBy(0, 16)
+      if (e.clientX < r.left + 80) s.scrollBy(-16, 0); else if (e.clientX > r.right - 80) s.scrollBy(16, 0)
     }
     window.addEventListener('dragend', end); window.addEventListener('drop', end); window.addEventListener('dragover', edge)
     return () => { window.removeEventListener('dragend', end); window.removeEventListener('drop', end); window.removeEventListener('dragover', edge) }
@@ -181,91 +197,112 @@ export function IvrFlowEditor({ flow, agents, selected: sel, onSelect, onChange 
   const remove = (id: string) => { if (removeStep(onChange, id)) setSel(flow.start) }
 
   const seen = new Set<string>()
-  const zone = (key: string, owner: string, slot: Slot, text: React.ReactNode, tall = true) => (
-    <div onDragOver={(e) => hover(e, key, owner)} onDragLeave={() => leave(key)} onDrop={(e) => dropOn(e, owner, slot)}
-      className={cn('flex items-center justify-between gap-2 rounded-xl border-2 border-dashed px-3 text-[13px] transition-all [&>*]:pointer-events-none', tall ? 'py-3' : 'py-1',
-        over === key ? 'scale-[1.01] border-accent bg-accent-soft text-accent' : drag && okOwner(owner) ? 'animate-pulse border-accent/60 bg-surface/70 text-ink' : 'border-ink/20 bg-surface/50 text-soft')}>{text}</div>
+  const CARD_H = 72, MID = 36, LABEL = 24, GAP = 10 // every card is the same height, so branch lines can meet its middle
+  const zone = (key: string, owner: string, slot: Slot, body: React.ReactNode) => (
+    <div onDragOver={(e) => hover(e, key, owner)} onDragLeave={() => leave(key)} onDrop={(e) => dropOn(e, owner, slot)} style={{ height: CARD_H }}
+      className={cn('flex w-[236px] items-center justify-center gap-2 rounded-xl border-2 border-dashed px-3 text-center text-[13px] transition-all [&>*]:pointer-events-none',
+        over === key ? 'scale-[1.02] border-accent bg-accent-soft text-accent' : drag && okOwner(owner) ? 'animate-pulse border-accent/60 bg-surface/80 text-ink' : 'border-ink/20 bg-surface/50 text-soft')}>{body}</div>
   )
-  const renderSlot = (owner: string, slot: Slot): React.ReactNode => {
-    const to = linkOf(nodes[owner], slot)
-    const key = `${owner}:${slot.k}:${slot.key ?? ''}`
-    return (
-      <div key={key} className="relative ml-4 border-l-2 border-ink/15 pl-5 pt-3">
-        <span className="absolute -left-px top-[26px] h-0.5 w-4 bg-ink/15" aria-hidden />
-        <div className="mb-2 inline-block rounded-full border bg-surface px-2.5 py-0.5 text-[11.5px] font-medium text-soft shadow-sm">{slot.label}</div>
-        {to && nodes[to] ? renderNode(to, { owner, slot, key }) : zone(key, owner, slot, <>
-          <span>{drag ? 'Drop here' : slot.k === 'on_fail' || slot.k === 'next' ? 'Nothing here, so the call ends. Drag a step in, or' : 'Drag a step here, or'}</span>
-          {!drag && <button type="button" onClick={() => setPicker({ owner, slot })} className="pointer-events-auto flex items-center gap-1 rounded-lg border bg-surface px-2 py-1 font-medium text-ink shadow-sm hover:bg-muted"><Plus size={13} />Add</button>}
-        </>)}
-      </div>
-    )
-  }
   function renderNode(id: string, at?: { owner: string; slot: Slot; key: string }): React.ReactNode {
     const n = nodes[id]
-    if (seen.has(id)) return <button type="button" onClick={() => setSel(id)} className="rounded-xl border border-dashed bg-surface/60 px-3 py-2 text-left text-[13px] text-soft hover:bg-surface">↪ goes back to <b className="text-ink">{nameOf(n)}</b></button>
+    if (seen.has(id)) return <button type="button" onClick={() => setSel(id)} style={{ marginTop: MID - 20 }} className="h-10 rounded-xl border border-dashed bg-surface/70 px-3 text-left text-[13px] text-soft hover:bg-surface">↪ goes back to <b className="text-ink">{nameOf(n)}</b></button>
     seen.add(id)
     const Icon = ICON[n.type], on = id === selected, tone = TONE[n.type], movable = id !== flow.start
     const ik = at ? `in:${at.key}` : ''
     const targeted = !!at && over === ik
     const freeKey = n.type === 'menu' && drag && okOwner(id) ? DIGITS.find((d) => !(d in (n.options ?? {}))) : undefined
     const insertHere = at && drag && !(drag.kind === 'move' && drag.id === id)
+    const rows: { key: string; label: string; body: React.ReactNode }[] = []
+    if (freeKey) rows.push({ key: `${id}:newkey`, label: `Press ${freeKey}`, body: zone(`${id}:newkey`, id, { k: 'opt', key: freeKey, label: `Press ${freeKey}` }, <span>Drop here to add<br />“Press {freeKey}”</span>) })
+    for (const s of slotsOf(n)) {
+      const to = linkOf(n, s), key = `${id}:${s.k}:${s.key ?? ''}`
+      rows.push({ key, label: s.label, body: to && nodes[to] ? renderNode(to, { owner: id, slot: s, key }) : zone(key, id, s, <>
+        <span>{drag ? 'Drop here' : s.k === 'on_fail' || s.k === 'next' ? 'Call ends here' : 'Empty'}</span>
+        {!drag && <button type="button" onClick={() => setPicker({ owner: id, slot: s })} className="pointer-events-auto flex items-center gap-1 rounded-lg border bg-surface px-2 py-1 font-medium text-ink shadow-sm hover:bg-muted"><Plus size={13} />Add</button>}
+      </>) })
+    }
     return (
-      <div>
+      <div className="flex items-start">
         <div onDragOver={insertHere ? (e) => hover(e, ik, at!.owner) : undefined} onDragLeave={at ? () => leave(ik) : undefined} onDrop={insertHere ? (e) => dropOn(e, at!.owner, at!.slot) : undefined}
-          className={cn('group relative rounded-xl border bg-surface shadow-card transition', on ? 'border-accent ring-2 ring-accent/25' : 'hover:border-ink/30 hover:shadow-raised', targeted && 'border-accent ring-2 ring-accent/40', drag?.kind === 'move' && drag.id === id && 'opacity-40')}>
+          style={{ height: CARD_H }}
+          className={cn('group relative w-[236px] shrink-0 rounded-xl border bg-surface shadow-card transition', on ? 'border-accent ring-2 ring-accent/25' : 'hover:border-ink/30 hover:shadow-raised', targeted && 'border-accent ring-2 ring-accent/40', drag?.kind === 'move' && drag.id === id && 'opacity-40')}>
           <span className={cn('absolute inset-y-2.5 left-0 w-1 rounded-r-full', tone.bar)} aria-hidden />
-          <div className="flex items-center gap-1 pl-3 pr-2">
+          <div className="flex h-full items-center gap-1 pl-3 pr-2">
             {movable ? <span draggable onDragStart={(e) => startDrag(e, { kind: 'move', id })} onDragEnd={end} title="Drag to move this step" className="flex h-9 w-5 shrink-0 cursor-grab items-center justify-center text-soft/60 hover:text-ink active:cursor-grabbing"><Grip /></span> : <span className="w-1" />}
             <div role="button" tabIndex={0} aria-pressed={on} onClick={() => setSel(id)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSel(id) } }}
               draggable={movable} onDragStart={movable ? (e) => startDrag(e, { kind: 'move', id }) : undefined} onDragEnd={end}
-              className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 py-3 text-left">
+              className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2.5 text-left">
               <span className={cn('flex h-9 w-9 shrink-0 items-center justify-center rounded-lg', tone.chip)}><Icon size={17} /></span>
               <span className="min-w-0"><span className="block truncate text-[14px] font-semibold">{nameOf(n)}</span><span className="block truncate text-[12.5px] text-soft">{summary(n, agents)}</span></span>
-              {id === flow.start && <span className="ml-auto shrink-0 rounded-full bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent">Start</span>}
             </div>
+            {id === flow.start && <span className="shrink-0 rounded-full bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent">Start</span>}
             {movable && <button type="button" onClick={() => remove(id)} aria-label={`Delete ${nameOf(n)}`} title="Delete this step" className="rounded-md p-1.5 text-soft opacity-0 transition hover:bg-muted hover:text-bad focus:opacity-100 group-hover:opacity-100"><Trash2 size={14} /></button>}
           </div>
-          {targeted && <span className="pointer-events-none absolute -top-2.5 right-3 rounded-full bg-accent px-2 py-0.5 text-[11px] font-medium text-accent-fg shadow">Drop to put it before this step</span>}
+          {targeted && <span className="pointer-events-none absolute -top-2.5 right-3 z-10 rounded-full bg-accent px-2 py-0.5 text-[11px] font-medium text-accent-fg shadow">Drop to put it before this step</span>}
         </div>
-        {freeKey && (
-          <div className="relative ml-4 border-l-2 border-ink/15 pl-5 pt-3">
-            {zone(`${id}:newkey`, id, { k: 'opt', key: freeKey, label: `Press ${freeKey}` }, <span>Drop here to add “Press {freeKey}”</span>, false)}
-          </div>)}
-        {slotsOf(n).map((s) => renderSlot(id, s))}
+        {rows.length > 0 && (
+          <>
+            <span style={{ marginTop: MID - 1 }} className="h-0.5 w-6 shrink-0 bg-ink/20" aria-hidden />
+            {/* each branch has its label above its card, so the map stays narrow; the first branch lines up with its parent */}
+            <div className="flex flex-col" style={{ marginTop: -LABEL }}>
+              {rows.map((r, i) => {
+                const pt = LABEL + (i > 0 ? GAP : 0), c = pt + MID // where this branch's line meets its card
+                return (
+                  <div key={r.key} className="relative flex items-start pl-6" style={{ paddingTop: pt }}>
+                    {rows.length > 1 && <span aria-hidden className="absolute left-0 w-0.5 bg-ink/20" style={{ top: i === 0 ? c : 0, bottom: i === rows.length - 1 ? `calc(100% - ${c}px)` : 0 }} />}
+                    <span aria-hidden className="absolute left-0 h-0.5 w-6 bg-ink/20" style={{ top: c - 1 }} />
+                    <span style={{ top: pt - 20 }} className="absolute left-6 max-w-[236px] truncate whitespace-nowrap rounded-full border bg-surface px-2 text-[11px] font-medium leading-[18px] text-soft shadow-sm">{r.label}</span>
+                    {r.body}
+                  </div>)
+              })}
+            </div>
+          </>)}
       </div>
     )
   }
 
+  const dots = { backgroundImage: 'radial-gradient(hsl(var(--soft) / .28) 1px, transparent 1px)', backgroundSize: '18px 18px' }
   return (
-    <div className="grid gap-4 lg:grid-cols-[184px_1fr]">
-      <div className="lg:sticky lg:top-4 lg:self-start">
-        <div className="mb-2 text-[12px] font-semibold uppercase tracking-wide text-soft">Steps</div>
+    <>
+      <aside className="flex w-full shrink-0 flex-col gap-2 border-b bg-surface p-3 lg:w-[204px] lg:overflow-y-auto lg:border-b-0 lg:border-r">
+        <div className="text-[11.5px] font-semibold uppercase tracking-wide text-soft">Add a step</div>
         <div className="grid grid-cols-2 gap-2 lg:grid-cols-1">
           {ORDER.map((t) => { const Icon = ICON[t]; return (
             <div key={t} role="button" tabIndex={0} draggable onDragStart={(e) => startDrag(e, { kind: 'new', type: t })} onDragEnd={end} onClick={() => addFromPalette(t)}
-              onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); addFromPalette(t) } }} title={`${TYPE[t].hint}. Drag it into the map, or click to add it.`}
-              className="flex cursor-grab select-none items-center gap-2.5 rounded-xl border bg-surface px-2.5 py-2 text-left text-[13px] font-medium shadow-card transition hover:-translate-y-px hover:border-accent hover:shadow-raised active:cursor-grabbing">
-              <span className={cn('flex h-7 w-7 shrink-0 items-center justify-center rounded-md', TONE[t].chip)}><Icon size={14} /></span><span className="min-w-0 truncate">{TYPE[t].name}</span>
+              onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); addFromPalette(t) } }} title="Drag it into the map, or click to add it"
+              className="flex cursor-grab select-none items-center gap-2.5 rounded-xl border bg-surface px-2.5 py-2 text-left shadow-card transition hover:-translate-y-px hover:border-accent hover:shadow-raised active:cursor-grabbing">
+              <span className={cn('flex h-8 w-8 shrink-0 items-center justify-center rounded-lg', TONE[t].chip)}><Icon size={15} /></span>
+              <span className="min-w-0"><span className="block truncate text-[13px] font-medium">{TYPE[t].name}</span><span className="hidden truncate text-[11.5px] text-soft lg:block">{TYPE[t].hint}</span></span>
             </div>) })}
         </div>
-        <p className="mt-2 text-xs leading-snug text-soft">Drag a step onto a dashed spot, or just click it to add it next.</p>
-      </div>
-      <div ref={canvas} className="min-w-0 rounded-2xl border bg-muted/70 p-4 sm:p-5" style={{ backgroundImage: 'radial-gradient(hsl(var(--soft) / .28) 1px, transparent 1px)', backgroundSize: '18px 18px' }}>
-        {renderNode(flow.start)}
-        {(loose.length > 0 || (drag && reachable.size > 0)) && (
-          <div onDragOver={(e) => { if (dragRef.current) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; setOver('loose') } }} onDragLeave={() => leave('loose')} onDrop={dropLoose}
-            className={cn('mt-6 rounded-xl border-2 border-dashed p-3 transition [&_*]:pointer-events-auto', over === 'loose' ? 'border-accent bg-accent-soft' : 'border-ink/20 bg-surface/50')}>
-            <div className="mb-2 text-[13px] font-medium">Parked steps <span className="font-normal text-soft">{drag ? '· drop here to disconnect a step without deleting it' : '· not connected yet, so callers never reach them. Drag them into a dashed spot.'}</span></div>
-            <div className="space-y-2">{loose.map((k) => { const n = nodes[k], Icon = ICON[n.type]; return (
-              <div key={k} draggable onDragStart={(e) => startDrag(e, { kind: 'move', id: k })} onDragEnd={end} className={cn('group flex cursor-grab items-center gap-2 rounded-xl border bg-surface p-2 shadow-card active:cursor-grabbing', k === selected && 'border-accent ring-2 ring-accent/25', drag?.kind === 'move' && drag.id === k && 'opacity-40')}>
-                <Grip className="shrink-0 text-soft/60" />
-                <div role="button" tabIndex={0} onClick={() => setSel(k)} onKeyDown={(e) => { if (e.key === 'Enter') setSel(k) }} className="flex min-w-0 flex-1 items-center gap-3 text-left"><span className={cn('flex h-8 w-8 shrink-0 items-center justify-center rounded-lg', TONE[n.type].chip)}><Icon size={15} /></span><span className="min-w-0"><span className="block truncate text-[13.5px] font-medium">{nameOf(n)}</span><span className="block truncate text-xs text-soft">{summary(n, agents)}</span></span></div>
-                <button type="button" onClick={() => remove(k)} className="rounded-md p-1.5 text-soft hover:bg-muted hover:text-bad" aria-label="Delete step"><Trash2 size={14} /></button>
-              </div>) })}</div>
-          </div>)}
+        <p className="mt-1 rounded-xl bg-muted/70 p-2.5 text-[11.5px] leading-snug text-soft"><b className="text-ink">Tip:</b> drag a step onto a dashed spot, or onto another step to put it just before. Click a step to edit it.</p>
+      </aside>
+      <div className="relative min-h-[460px] min-w-0 flex-1 lg:min-h-0">
+        <div ref={canvas} className="absolute inset-0 overflow-auto bg-muted/60" style={dots}>
+          <div className="w-max min-w-full p-8 pb-28" style={{ zoom }}>
+            {renderNode(flow.start)}
+            {(loose.length > 0 || (drag && reachable.size > 0)) && (
+              <div onDragOver={(e) => { if (dragRef.current) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; setOver('loose') } }} onDragLeave={() => leave('loose')} onDrop={dropLoose}
+                className={cn('mt-10 w-[600px] rounded-xl border-2 border-dashed p-3 transition [&_*]:pointer-events-auto', over === 'loose' ? 'border-accent bg-accent-soft' : 'border-ink/20 bg-surface/60')}>
+                <div className="mb-2 text-[13px] font-medium">Parked steps <span className="font-normal text-soft">{drag ? '· drop here to disconnect a step without deleting it' : '· not connected, so callers never reach them. Drag them onto the map.'}</span></div>
+                <div className="grid grid-cols-2 gap-2">{loose.map((k) => { const n = nodes[k], Icon = ICON[n.type]; return (
+                  <div key={k} draggable onDragStart={(e) => startDrag(e, { kind: 'move', id: k })} onDragEnd={end} className={cn('flex cursor-grab items-center gap-2 rounded-xl border bg-surface p-2 shadow-card active:cursor-grabbing', k === selected && 'border-accent ring-2 ring-accent/25', drag?.kind === 'move' && drag.id === k && 'opacity-40')}>
+                    <Grip className="shrink-0 text-soft/60" />
+                    <div role="button" tabIndex={0} onClick={() => setSel(k)} onKeyDown={(e) => { if (e.key === 'Enter') setSel(k) }} className="flex min-w-0 flex-1 items-center gap-2.5 text-left"><span className={cn('flex h-8 w-8 shrink-0 items-center justify-center rounded-lg', TONE[n.type].chip)}><Icon size={15} /></span><span className="min-w-0"><span className="block truncate text-[13px] font-medium">{nameOf(n)}</span><span className="block truncate text-xs text-soft">{summary(n, agents)}</span></span></div>
+                    <button type="button" onClick={() => remove(k)} className="rounded-md p-1.5 text-soft hover:bg-muted hover:text-bad" aria-label="Delete step"><Trash2 size={14} /></button>
+                  </div>) })}</div>
+              </div>)}
+          </div>
+        </div>
+        <div className="absolute bottom-4 left-4 flex items-center gap-0.5 rounded-xl border bg-surface p-1 text-[13px] shadow-card" role="group" aria-label="Zoom">
+          <button type="button" onClick={() => { zoomed.current = true; setZoom((z) => Math.max(0.4, +(z - 0.1).toFixed(1))) }} className="h-7 w-7 rounded-lg font-medium hover:bg-muted" aria-label="Zoom out">−</button>
+          <button type="button" onClick={() => { zoomed.current = true; setZoom(1) }} className="h-7 min-w-[3rem] rounded-lg px-1 text-xs font-medium text-soft hover:bg-muted" title="Back to 100%">{Math.round(zoom * 100)}%</button>
+          <button type="button" onClick={() => { zoomed.current = true; setZoom((z) => Math.min(1.4, +(z + 0.1).toFixed(1))) }} className="h-7 w-7 rounded-lg font-medium hover:bg-muted" aria-label="Zoom in">+</button>
+          <button type="button" onClick={() => { zoomed.current = false; fit() }} className="h-7 rounded-lg px-2 text-xs font-medium text-soft hover:bg-muted" title="Fit the whole menu on screen">Fit</button>
+        </div>
         {drag?.kind === 'move' && (
           <div onDragOver={(e) => { if (dragRef.current) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; setOver('trash') } }} onDragLeave={() => leave('trash')} onDrop={dropTrash}
-            className={cn('mt-3 flex items-center justify-center gap-2 rounded-xl border-2 border-dashed py-3 text-[13px] font-medium transition [&>*]:pointer-events-none', over === 'trash' ? 'border-bad bg-bad/10 text-bad' : 'border-bad/40 text-bad/80')}><Trash2 size={14} />Drop here to delete this step</div>)}
+            className={cn('absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center justify-center gap-2 rounded-xl border-2 border-dashed px-8 py-3 text-[13px] font-medium shadow-card transition [&>*]:pointer-events-none', over === 'trash' ? 'border-bad bg-bad/15 text-bad' : 'border-bad/50 bg-surface text-bad/80')}><Trash2 size={14} />Drop here to delete this step</div>)}
       </div>
       <Dialog open={!!picker} onOpenChange={(o) => !o && setPicker(null)} title="Add a step" description="What should happen here?">
         <div className="grid gap-2 sm:grid-cols-2">{ORDER.map((t) => { const Icon = ICON[t]; return (
@@ -273,7 +310,7 @@ export function IvrFlowEditor({ flow, agents, selected: sel, onSelect, onChange 
             <span className={cn('flex h-9 w-9 shrink-0 items-center justify-center rounded-lg', TONE[t].chip)}><Icon size={16} /></span><span><span className="block text-[14px] font-medium">{TYPE[t].name}</span><span className="block text-xs text-soft">{TYPE[t].hint}</span></span>
           </button>) })}</div>
       </Dialog>
-    </div>
+    </>
   )
 }
 
