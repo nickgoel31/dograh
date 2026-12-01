@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 
 from api.db.models import OrganizationModel, UserModel, WorkflowModel, WorkflowRunModel
-from api.product import audit, config, phone_verify, swarvo_access
+from api.product import audit, config, emailer, phone_verify, swarvo_access
 from api.product import billing as bl
 from api.product.deps import get_user_only
 from api.product.errors import product_error
@@ -239,3 +239,44 @@ async def verify_phone(public_id: str, base=Depends(require_admin), wallet: Wall
         await bl.ensure_billing(session, wallet, ws)
         await session.commit()
     return {"phone_verified": True}
+
+# ---------------- support requests (from the help form and the chat assistant) ----------------
+class TicketChange(BaseModel):
+    status: str | None = Field(default=None, pattern="^(open|closed)$")
+    reply: str | None = Field(default=None, max_length=2000)
+
+
+@router.get("/support")
+async def support_list(status: str = Query(default="open", pattern="^(open|closed|all)$"), limit: int = Query(default=50, le=200), base=Depends(require_admin)):
+    """Support requests, newest first. Each carries the customer's account summary and the chat that led to it."""
+    from api.db.product_models import ProductSupportMessageModel as T
+    from api.product import support_bot as sb
+
+    session, _ = base
+    q = select(T, ProductWorkspaceModel.name, UserModel.email).join(ProductWorkspaceModel, ProductWorkspaceModel.id == T.workspace_id).outerjoin(UserModel, UserModel.id == T.user_id).order_by(T.id.desc()).limit(limit)
+    if status != "all":
+        q = q.where(T.status == status)
+    return [{"id": t.id, "ref": sb.ticket_ref(t.id), "workspace": ws, "email": email, "topic": t.topic, "source": t.source, "status": t.status, "subject": t.subject, "body": t.body,
+             "reply": t.reply, "created": t.created_at.isoformat() if t.created_at else None} for t, ws, email in (await session.execute(q)).all()]
+
+
+@router.patch("/support/{ticket_id}")
+async def support_change(ticket_id: int, body: TicketChange, base=Depends(require_admin), mailer=Depends(emailer.get_mailer)):
+    """Answer or close a request. A reply is emailed to the customer and shown to the chat assistant, so it can tell them."""
+    from api.db.product_models import ProductSupportMessageModel as T
+    from api.product import support_bot as sb
+
+    session, admin = base
+    t = await session.get(T, ticket_id)
+    if t is None:
+        raise product_error(404, "ticket_not_found", "We couldn't find that request.")
+    if body.status:
+        t.status = body.status
+    if body.reply is not None and body.reply.strip():
+        t.reply = body.reply.strip()
+    t.updated_at = datetime.now(UTC)
+    ref, reply, owner = sb.ticket_ref(t.id), t.reply, await session.get(UserModel, t.user_id) if t.user_id else None
+    await session.commit()
+    if body.reply and body.reply.strip() and owner and owner.email and getattr(mailer, "enabled", False):
+        await mailer.send(owner.email, f"Re: your support request {ref}", f"{reply}\n\nYour request {ref} is {body.status or 'still open'}. You can reply in the chat or write back to this email.")
+    return {"ok": True, "ref": ref}

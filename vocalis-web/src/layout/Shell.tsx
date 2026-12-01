@@ -8,7 +8,7 @@ import {
   GitBranch, MessageCircle, Mic2, Moon, Plus, Users, Wallet, PanelLeftClose, PanelLeftOpen, Phone, PhoneCall, Plug, Search, Settings, Sparkles, Sun, Check, ChevronsUpDown, Zap,
 } from '@/components/icons'
 import { Toaster, toast } from 'sonner'
-import { Bubble } from '@typebot.io/react'
+import { SupportChat } from '@/components/SupportChat'
 import { VerifyPhone, useVerify } from '@/components/VerifyPhone'
 import { BRAND } from '@/config/brand'
 import { useMe } from '@/lib/useMe'
@@ -425,11 +425,7 @@ export default function Shell() {
         </div>
       </div>
       <CommandPalette /><PlaygroundModal />{!USE_MOCKS && <GetStarted />}
-      <Bubble
-        typebot="open-ai-assistant-chat-ufibgmc"
-        apiHost="https://bot.swarvoai.com"
-        theme={{ button: { backgroundColor: "#1D1D1D" } }}
-      />
+      <SupportChat />
       <Toaster position="bottom-left" closeButton theme={theme === 'dark' ? 'dark' : 'light'}
         icons={{ success: <CheckCircle2 size={18} className="text-ok" />, error: <AlertCircle size={18} className="text-bad" />, warning: <AlertTriangle size={18} className="text-warn" />, info: <Info size={18} className="text-soft" />, loading: <Loader2 size={18} className="animate-spin text-soft" /> }} />
     </TooltipProvider>

@@ -72,6 +72,9 @@ app.include_router(ivr_router.router, prefix="/api/v1")
 app.include_router(followups_router.router, prefix="/api/v1")
 app.include_router(subaccounts_router.router, prefix="/api/v1")
 app.include_router(ivr_router.public, prefix="/api/v1")
+from api.product import support_bot_router  # noqa: E402
+app.include_router(support_bot_router.router, prefix="/api/v1")
+app.include_router(support_bot_router.bot, prefix="/api/v1")
 
 for r in (chat_agents_router.router, chat_router.router, chat_router.public, chat_router.hooks, chat_router.chat_js):
     app.include_router(r, prefix="/api/v1")

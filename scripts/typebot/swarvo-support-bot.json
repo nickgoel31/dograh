@@ -1,0 +1,2762 @@
+{
+  "version": "6",
+  "id": "swarvo-support-pro",
+  "name": "Swarvo support assistant",
+  "events": [
+    {
+      "id": "ev_start",
+      "type": "start",
+      "graphCoordinates": {
+        "x": -420,
+        "y": 0
+      },
+      "outgoingEdgeId": "e062"
+    }
+  ],
+  "groups": [
+    {
+      "id": "g_start",
+      "title": "Start",
+      "graphCoordinates": {
+        "x": 0,
+        "y": 0
+      },
+      "blocks": [
+        {
+          "id": "b001",
+          "type": "Webhook",
+          "options": {
+            "isCustomBody": true,
+            "timeout": 20,
+            "webhook": {
+              "url": "https://app.swarvoai.com/api/v1/support-bot/context",
+              "method": "POST",
+              "headers": [
+                {
+                  "id": "h001",
+                  "key": "Content-Type",
+                  "value": "application/json"
+                },
+                {
+                  "id": "h002",
+                  "key": "Authorization",
+                  "value": "Bearer {{support_token}}"
+                }
+              ],
+              "body": "{}"
+            },
+            "responseVariableMapping": [
+              {
+                "id": "r001",
+                "bodyPath": "first_name",
+                "variableId": "v_first_name"
+              },
+              {
+                "id": "r002",
+                "bodyPath": "summary",
+                "variableId": "v_account_summary"
+              },
+              {
+                "id": "r003",
+                "bodyPath": "balance",
+                "variableId": "v_balance"
+              },
+              {
+                "id": "r004",
+                "bodyPath": "low_balance",
+                "variableId": "v_low_balance"
+              },
+              {
+                "id": "r005",
+                "bodyPath": "kyc_status",
+                "variableId": "v_kyc_status"
+              },
+              {
+                "id": "r006",
+                "bodyPath": "open_tickets",
+                "variableId": "v_open_tickets"
+              },
+              {
+                "id": "r007",
+                "bodyPath": "alerts",
+                "variableId": "v_alerts"
+              },
+              {
+                "id": "r008",
+                "bodyPath": "has_alerts",
+                "variableId": "v_has_alerts"
+              }
+            ]
+          }
+        },
+        {
+          "id": "b002",
+          "type": "Condition",
+          "items": [
+            {
+              "id": "i001",
+              "content": {
+                "comparisons": [
+                  {
+                    "id": "c001",
+                    "variableId": "v_account_summary",
+                    "comparisonOperator": "Is empty",
+                    "value": ""
+                  }
+                ]
+              },
+              "outgoingEdgeId": "e001"
+            }
+          ]
+        },
+        {
+          "id": "b003",
+          "type": "text",
+          "content": {
+            "richText": [
+              {
+                "type": "p",
+                "children": [
+                  {
+                    "text": "Hi {{first_name}} 👋 I'm Swarvo's support assistant. I can see your account, so I can check your balance, numbers, calls and requests for you."
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "id": "b004",
+          "type": "Condition",
+          "items": [
+            {
+              "id": "i002",
+              "content": {
+                "comparisons": [
+                  {
+                    "id": "c002",
+                    "variableId": "v_has_alerts",
+                    "comparisonOperator": "Equal to",
+                    "value": "yes"
+                  }
+                ]
+              },
+              "outgoingEdgeId": "e002"
+            }
+          ],
+          "outgoingEdgeId": "e003"
+        }
+      ]
+    },
+    {
+      "id": "g_noaccess",
+      "title": "No account access",
+      "graphCoordinates": {
+        "x": 0,
+        "y": 520
+      },
+      "blocks": [
+        {
+          "id": "b005",
+          "type": "Set variable",
+          "options": {
+            "variableId": "v_first_name",
+            "type": "Custom",
+            "expressionToEvaluate": "{{user_name}} || \"there\""
+          }
+        },
+        {
+          "id": "b006",
+          "type": "text",
+          "content": {
+            "richText": [
+              {
+                "type": "p",
+                "children": [
+                  {
+                    "text": "Hi {{first_name}} 👋 I'm Swarvo's support assistant. I can't see your account right now, because this chat session expired. Refresh the page and open the chat again to let me look. I can still answer general questions."
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "id": "b007",
+          "type": "text",
+          "content": {
+            "richText": [
+              {
+                "type": "p",
+                "children": [
+                  {
+                    "text": "(If it keeps happening, email us and mention your account email.)"
+                  }
+                ]
+              }
+            ]
+          },
+          "outgoingEdgeId": "e004"
+        }
+      ]
+    },
+    {
+      "id": "g_alert",
+      "title": "Heads-up",
+      "graphCoordinates": {
+        "x": 0,
+        "y": 900
+      },
+      "blocks": [
+        {
+          "id": "b008",
+          "type": "text",
+          "content": {
+            "richText": [
+              {
+                "type": "p",
+                "children": [
+                  {
+                    "text": "⚠️ Quick heads-up: {{alerts}}."
+                  }
+                ]
+              }
+            ]
+          },
+          "outgoingEdgeId": "e005"
+        }
+      ]
+    },
+    {
+      "id": "g_menu",
+      "title": "Menu",
+      "graphCoordinates": {
+        "x": 520,
+        "y": 0
+      },
+      "blocks": [
+        {
+          "id": "b009",
+          "type": "text",
+          "content": {
+            "richText": [
+              {
+                "type": "p",
+                "children": [
+                  {
+                    "text": "What do you need help with?"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "id": "b010",
+          "type": "choice input",
+          "options": {
+            "variableId": "v_topic",
+            "buttonLabel": "Send"
+          },
+          "items": [
+            {
+              "id": "i003",
+              "content": "💳 Billing & wallet",
+              "outgoingEdgeId": "e006"
+            },
+            {
+              "id": "i004",
+              "content": "📞 Phone numbers & KYC",
+              "outgoingEdgeId": "e007"
+            },
+            {
+              "id": "i005",
+              "content": "🤖 A call or agent problem",
+              "outgoingEdgeId": "e008"
+            },
+            {
+              "id": "i006",
+              "content": "🔀 IVR phone menus",
+              "outgoingEdgeId": "e009"
+            },
+            {
+              "id": "i007",
+              "content": "💬 WhatsApp follow-ups",
+              "outgoingEdgeId": "e010"
+            },
+            {
+              "id": "i008",
+              "content": "🎫 My support requests",
+              "outgoingEdgeId": "e011"
+            },
+            {
+              "id": "i009",
+              "content": "💡 Something else",
+              "outgoingEdgeId": "e012"
+            },
+            {
+              "id": "i010",
+              "content": "🧑 Talk to a person",
+              "outgoingEdgeId": "e013"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "g_billing",
+      "title": "Billing",
+      "graphCoordinates": {
+        "x": 1040,
+        "y": 0
+      },
+      "blocks": [
+        {
+          "id": "b011",
+          "type": "Webhook",
+          "options": {
+            "isCustomBody": true,
+            "timeout": 25,
+            "webhook": {
+              "url": "https://app.swarvoai.com/api/v1/support-bot/billing",
+              "method": "POST",
+              "headers": [
+                {
+                  "id": "h003",
+                  "key": "Content-Type",
+                  "value": "application/json"
+                },
+                {
+                  "id": "h004",
+                  "key": "Authorization",
+                  "value": "Bearer {{support_token}}"
+                }
+              ],
+              "body": "{}"
+            },
+            "responseVariableMapping": [
+              {
+                "id": "r009",
+                "bodyPath": "text",
+                "variableId": "v_billing_text"
+              },
+              {
+                "id": "r010",
+                "bodyPath": "balance",
+                "variableId": "v_balance"
+              },
+              {
+                "id": "r011",
+                "bodyPath": "low_balance",
+                "variableId": "v_low_balance"
+              },
+              {
+                "id": "r012",
+                "bodyPath": "payment_trouble",
+                "variableId": "v_payment_trouble"
+              }
+            ]
+          }
+        },
+        {
+          "id": "b012",
+          "type": "Set variable",
+          "options": {
+            "variableId": "v_extra",
+            "type": "Custom",
+            "expressionToEvaluate": "\"RECENT BILLING:\\n\" + {{billing_text}}"
+          }
+        },
+        {
+          "id": "b013",
+          "type": "text",
+          "content": {
+            "richText": [
+              {
+                "type": "p",
+                "children": [
+                  {
+                    "text": "Here's your billing at a glance:\n{{billing_text}}"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "id": "b014",
+          "type": "Condition",
+          "items": [
+            {
+              "id": "i011",
+              "content": {
+                "comparisons": [
+                  {
+                    "id": "c003",
+                    "variableId": "v_low_balance",
+                    "comparisonOperator": "Equal to",
+                    "value": "yes"
+                  }
+                ]
+              },
+              "outgoingEdgeId": "e014"
+            }
+          ],
+          "outgoingEdgeId": "e015"
+        }
+      ]
+    },
+    {
+      "id": "g_lowbalance",
+      "title": "Low balance",
+      "graphCoordinates": {
+        "x": 1040,
+        "y": 520
+      },
+      "blocks": [
+        {
+          "id": "b015",
+          "type": "text",
+          "content": {
+            "richText": [
+              {
+                "type": "p",
+                "children": [
+                  {
+                    "text": "Your balance is low, so calls may stop soon. You can top up in "
+                  },
+                  {
+                    "type": "a",
+                    "url": "https://app.swarvoai.com/billing",
+                    "children": [
+                      {
+                        "text": "Billing"
+                      }
+                    ]
+                  },
+                  {
+                    "text": ". Top-ups show on your wallet within a minute."
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "id": "b016",
+          "type": "text",
+          "content": {
+            "richText": [
+              {
+                "type": "p",
+                "children": [
+                  {
+                    "text": "I'll also check whether a payment went through."
+                  }
+                ]
+              }
+            ]
+          },
+          "outgoingEdgeId": "e016"
+        }
+      ]
+    },
+    {
+      "id": "g_billing_pay",
+      "title": "Payment check",
+      "graphCoordinates": {
+        "x": 1300,
+        "y": 520
+      },
+      "blocks": [
+        {
+          "id": "b017",
+          "type": "Condition",
+          "items": [
+            {
+              "id": "i012",
+              "content": {
+                "comparisons": [
+                  {
+                    "id": "c004",
+                    "variableId": "v_payment_trouble",
+                    "comparisonOperator": "Greater than",
+                    "value": "0"
+                  }
+                ]
+              },
+              "outgoingEdgeId": "e017"
+            }
+          ],
+          "outgoingEdgeId": "e018"
+        }
+      ]
+    },
+    {
+      "id": "g_paytrouble",
+      "title": "Payment trouble",
+      "graphCoordinates": {
+        "x": 1040,
+        "y": 900
+      },
+      "blocks": [
+        {
+          "id": "b018",
+          "type": "text",
+          "content": {
+            "richText": [
+              {
+                "type": "p",
+                "children": [
+                  {
+                    "text": "I can see a recent top-up that didn't complete. If money left your bank, I can file it for our team to check straight away."
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "id": "b019",
+          "type": "choice input",
+          "options": {
+            "variableId": "v_pick",
+            "buttonLabel": "Send"
+          },
+          "items": [
+            {
+              "id": "i013",
+              "content": "🧾 Yes, file it",
+              "outgoingEdgeId": "e019"
+            },
+            {
+              "id": "i014",
+              "content": "↩️ No, back to menu",
+              "outgoingEdgeId": "e020"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "g_billing_next",
+      "title": "Billing: next",
+      "graphCoordinates": {
+        "x": 1560,
+        "y": 0
+      },
+      "blocks": [
+        {
+          "id": "b020",
+          "type": "text",
+          "content": {
+            "richText": [
+              {
+                "type": "p",
+                "children": [
+                  {
+                    "text": "Anything else on billing?"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "id": "b021",
+          "type": "choice input",
+          "options": {
+            "variableId": "v_pick",
+            "buttonLabel": "Send"
+          },
+          "items": [
+            {
+              "id": "i015",
+              "content": "❓ Ask a billing question",
+              "outgoingEdgeId": "e021"
+            },
+            {
+              "id": "i016",
+              "content": "🧾 Report a payment problem",
+              "outgoingEdgeId": "e022"
+            },
+            {
+              "id": "i017",
+              "content": "↩️ Main menu",
+              "outgoingEdgeId": "e023"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "g_numbers",
+      "title": "Numbers & KYC",
+      "graphCoordinates": {
+        "x": 1040,
+        "y": 1300
+      },
+      "blocks": [
+        {
+          "id": "b022",
+          "type": "Webhook",
+          "options": {
+            "isCustomBody": true,
+            "timeout": 25,
+            "webhook": {
+              "url": "https://app.swarvoai.com/api/v1/support-bot/numbers",
+              "method": "POST",
+              "headers": [
+                {
+                  "id": "h005",
+                  "key": "Content-Type",
+                  "value": "application/json"
+                },
+                {
+                  "id": "h006",
+                  "key": "Authorization",
+                  "value": "Bearer {{support_token}}"
+                }
+              ],
+              "body": "{}"
+            },
+            "responseVariableMapping": [
+              {
+                "id": "r013",
+                "bodyPath": "text",
+                "variableId": "v_numbers_text"
+              },
+              {
+                "id": "r014",
+                "bodyPath": "kyc_status",
+                "variableId": "v_kyc_status"
+              },
+              {
+                "id": "r015",
+                "bodyPath": "kyc_note",
+                "variableId": "v_kyc_note"
+              }
+            ]
+          }
+        },
+        {
+          "id": "b023",
+          "type": "Set variable",
+          "options": {
+            "variableId": "v_extra",
+            "type": "Custom",
+            "expressionToEvaluate": "\"PHONE NUMBERS:\\n\" + {{numbers_text}}"
+          }
+        },
+        {
+          "id": "b024",
+          "type": "text",
+          "content": {
+            "richText": [
+              {
+                "type": "p",
+                "children": [
+                  {
+                    "text": "Here are your numbers:\n{{numbers_text}}"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "id": "b025",
+          "type": "Condition",
+          "items": [
+            {
+              "id": "i018",
+              "content": {
+                "comparisons": [
+                  {
+                    "id": "c005",
+                    "variableId": "v_kyc_status",
+                    "comparisonOperator": "Equal to",
+                    "value": "rejected"
+                  }
+                ]
+              },
+              "outgoingEdgeId": "e024"
+            }
+          ],
+          "outgoingEdgeId": "e025"
+        }
+      ]
+    },
+    {
+      "id": "g_kycrejected",
+      "title": "KYC rejected",
+      "graphCoordinates": {
+        "x": 1040,
+        "y": 1820
+      },
+      "blocks": [
+        {
+          "id": "b026",
+          "type": "text",
+          "content": {
+            "richText": [
+              {
+                "type": "p",
+                "children": [
+                  {
+                    "text": "Your identity check was rejected. Reviewer's note: {{kyc_note}}. Send the documents again under Phone Numbers, then tell me and I'll make sure the team sees it."
+                  }
+                ]
+              }
+            ]
+          },
+          "outgoingEdgeId": "e026"
+        }
+      ]
+    },
+    {
+      "id": "g_numbers_next",
+      "title": "Numbers: next",
+      "graphCoordinates": {
+        "x": 1560,
+        "y": 1300
+      },
+      "blocks": [
+        {
+          "id": "b027",
+          "type": "text",
+          "content": {
+            "richText": [
+              {
+                "type": "p",
+                "children": [
+                  {
+                    "text": "What would you like to do?"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "id": "b028",
+          "type": "choice input",
+          "options": {
+            "variableId": "v_pick",
+            "buttonLabel": "Send"
+          },
+          "items": [
+            {
+              "id": "i019",
+              "content": "❓ Ask about numbers or KYC",
+              "outgoingEdgeId": "e027"
+            },
+            {
+              "id": "i020",
+              "content": "🎫 Report a problem to the team",
+              "outgoingEdgeId": "e028"
+            },
+            {
+              "id": "i021",
+              "content": "↩️ Main menu",
+              "outgoingEdgeId": "e029"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "g_calls",
+      "title": "Calls",
+      "graphCoordinates": {
+        "x": 1040,
+        "y": 2200
+      },
+      "blocks": [
+        {
+          "id": "b029",
+          "type": "Webhook",
+          "options": {
+            "isCustomBody": true,
+            "timeout": 25,
+            "webhook": {
+              "url": "https://app.swarvoai.com/api/v1/support-bot/calls",
+              "method": "POST",
+              "headers": [
+                {
+                  "id": "h007",
+                  "key": "Content-Type",
+                  "value": "application/json"
+                },
+                {
+                  "id": "h008",
+                  "key": "Authorization",
+                  "value": "Bearer {{support_token}}"
+                }
+              ],
+              "body": "{}"
+            },
+            "responseVariableMapping": [
+              {
+                "id": "r016",
+                "bodyPath": "text",
+                "variableId": "v_calls_text"
+              },
+              {
+                "id": "r017",
+                "bodyPath": "failed_count",
+                "variableId": "v_failed_count"
+              }
+            ]
+          }
+        },
+        {
+          "id": "b030",
+          "type": "Set variable",
+          "options": {
+            "variableId": "v_extra",
+            "type": "Custom",
+            "expressionToEvaluate": "\"RECENT CALLS:\\n\" + {{calls_text}}"
+          }
+        },
+        {
+          "id": "b031",
+          "type": "text",
+          "content": {
+            "richText": [
+              {
+                "type": "p",
+                "children": [
+                  {
+                    "text": "Your latest calls:\n{{calls_text}}"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "id": "b032",
+          "type": "Condition",
+          "items": [
+            {
+              "id": "i022",
+              "content": {
+                "comparisons": [
+                  {
+                    "id": "c006",
+                    "variableId": "v_failed_count",
+                    "comparisonOperator": "Greater than",
+                    "value": "0"
+                  }
+                ]
+              },
+              "outgoingEdgeId": "e030"
+            }
+          ],
+          "outgoingEdgeId": "e031"
+        }
+      ]
+    },
+    {
+      "id": "g_callsfailed",
+      "title": "Calls failed",
+      "graphCoordinates": {
+        "x": 1040,
+        "y": 2720
+      },
+      "blocks": [
+        {
+          "id": "b033",
+          "type": "text",
+          "content": {
+            "richText": [
+              {
+                "type": "p",
+                "children": [
+                  {
+                    "text": "I can see {{failed_count}} failed call(s) in your recent history. Tell me what you noticed and I'll help work out why."
+                  }
+                ]
+              }
+            ]
+          },
+          "outgoingEdgeId": "e032"
+        }
+      ]
+    },
+    {
+      "id": "g_calls_next",
+      "title": "Calls: next",
+      "graphCoordinates": {
+        "x": 1560,
+        "y": 2200
+      },
+      "blocks": [
+        {
+          "id": "b034",
+          "type": "text",
+          "content": {
+            "richText": [
+              {
+                "type": "p",
+                "children": [
+                  {
+                    "text": "How can I help with your calls?"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "id": "b035",
+          "type": "choice input",
+          "options": {
+            "variableId": "v_pick",
+            "buttonLabel": "Send"
+          },
+          "items": [
+            {
+              "id": "i023",
+              "content": "🔍 Find out what went wrong",
+              "outgoingEdgeId": "e033"
+            },
+            {
+              "id": "i024",
+              "content": "🎫 Report this to the team",
+              "outgoingEdgeId": "e034"
+            },
+            {
+              "id": "i025",
+              "content": "↩️ Main menu",
+              "outgoingEdgeId": "e035"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "g_ivr",
+      "title": "IVR",
+      "graphCoordinates": {
+        "x": 2080,
+        "y": 0
+      },
+      "blocks": [
+        {
+          "id": "b036",
+          "type": "Set variable",
+          "options": {
+            "variableId": "v_topic",
+            "type": "Custom",
+            "expressionToEvaluate": "\"IVR phone menus\""
+          }
+        },
+        {
+          "id": "b037",
+          "type": "Set variable",
+          "options": {
+            "variableId": "v_extra",
+            "type": "Empty"
+          }
+        },
+        {
+          "id": "b038",
+          "type": "text",
+          "content": {
+            "richText": [
+              {
+                "type": "p",
+                "children": [
+                  {
+                    "text": "I can help with IVR phone menus: building one, going live, your own recordings, test calls and pricing. What's going on?"
+                  }
+                ]
+              }
+            ]
+          },
+          "outgoingEdgeId": "e036"
+        }
+      ]
+    },
+    {
+      "id": "g_whatsapp",
+      "title": "WhatsApp",
+      "graphCoordinates": {
+        "x": 2080,
+        "y": 260
+      },
+      "blocks": [
+        {
+          "id": "b040",
+          "type": "Set variable",
+          "options": {
+            "variableId": "v_topic",
+            "type": "Custom",
+            "expressionToEvaluate": "\"WhatsApp follow-ups\""
+          }
+        },
+        {
+          "id": "b041",
+          "type": "Set variable",
+          "options": {
+            "variableId": "v_extra",
+            "type": "Empty"
+          }
+        },
+        {
+          "id": "b042",
+          "type": "text",
+          "content": {
+            "richText": [
+              {
+                "type": "p",
+                "children": [
+                  {
+                    "text": "I can help with WhatsApp follow-ups after calls: setting up, test sends and the sends log. What do you need?"
+                  }
+                ]
+              }
+            ]
+          },
+          "outgoingEdgeId": "e037"
+        }
+      ]
+    },
+    {
+      "id": "g_other",
+      "title": "Something else",
+      "graphCoordinates": {
+        "x": 2080,
+        "y": 520
+      },
+      "blocks": [
+        {
+          "id": "b044",
+          "type": "Set variable",
+          "options": {
+            "variableId": "v_topic",
+            "type": "Custom",
+            "expressionToEvaluate": "\"General\""
+          }
+        },
+        {
+          "id": "b045",
+          "type": "Set variable",
+          "options": {
+            "variableId": "v_extra",
+            "type": "Empty"
+          }
+        },
+        {
+          "id": "b046",
+          "type": "text",
+          "content": {
+            "richText": [
+              {
+                "type": "p",
+                "children": [
+                  {
+                    "text": "Sure. Tell me what's going on and I'll do my best."
+                  }
+                ]
+              }
+            ]
+          },
+          "outgoingEdgeId": "e038"
+        }
+      ]
+    },
+    {
+      "id": "g_ask_billing",
+      "title": "Ask: billing",
+      "graphCoordinates": {
+        "x": 2080,
+        "y": 780
+      },
+      "blocks": [
+        {
+          "id": "b048",
+          "type": "Set variable",
+          "options": {
+            "variableId": "v_topic",
+            "type": "Custom",
+            "expressionToEvaluate": "\"Billing and wallet\""
+          }
+        },
+        {
+          "id": "b049",
+          "type": "text",
+          "content": {
+            "richText": [
+              {
+                "type": "p",
+                "children": [
+                  {
+                    "text": "Go ahead, ask me anything about billing. I can see your balance and top-ups."
+                  }
+                ]
+              }
+            ]
+          },
+          "outgoingEdgeId": "e039"
+        }
+      ]
+    },
+    {
+      "id": "g_ask_numbers",
+      "title": "Ask: numbers",
+      "graphCoordinates": {
+        "x": 2080,
+        "y": 1040
+      },
+      "blocks": [
+        {
+          "id": "b051",
+          "type": "Set variable",
+          "options": {
+            "variableId": "v_topic",
+            "type": "Custom",
+            "expressionToEvaluate": "\"Phone numbers and KYC\""
+          }
+        },
+        {
+          "id": "b052",
+          "type": "text",
+          "content": {
+            "richText": [
+              {
+                "type": "p",
+                "children": [
+                  {
+                    "text": "Go ahead. I can see your numbers and identity check."
+                  }
+                ]
+              }
+            ]
+          },
+          "outgoingEdgeId": "e040"
+        }
+      ]
+    },
+    {
+      "id": "g_ask_calls",
+      "title": "Ask: calls",
+      "graphCoordinates": {
+        "x": 2080,
+        "y": 1300
+      },
+      "blocks": [
+        {
+          "id": "b054",
+          "type": "Set variable",
+          "options": {
+            "variableId": "v_topic",
+            "type": "Custom",
+            "expressionToEvaluate": "\"Call problems\""
+          }
+        },
+        {
+          "id": "b055",
+          "type": "text",
+          "content": {
+            "richText": [
+              {
+                "type": "p",
+                "children": [
+                  {
+                    "text": "Go ahead. What did you notice about the call? I can see your recent calls."
+                  }
+                ]
+              }
+            ]
+          },
+          "outgoingEdgeId": "e041"
+        }
+      ]
+    },
+    {
+      "id": "g_tickets",
+      "title": "My requests",
+      "graphCoordinates": {
+        "x": 1040,
+        "y": 3100
+      },
+      "blocks": [
+        {
+          "id": "b057",
+          "type": "Webhook",
+          "options": {
+            "isCustomBody": true,
+            "timeout": 25,
+            "webhook": {
+              "url": "https://app.swarvoai.com/api/v1/support-bot/tickets",
+              "method": "POST",
+              "headers": [
+                {
+                  "id": "h009",
+                  "key": "Content-Type",
+                  "value": "application/json"
+                },
+                {
+                  "id": "h010",
+                  "key": "Authorization",
+                  "value": "Bearer {{support_token}}"
+                }
+              ],
+              "body": "{}"
+            },
+            "responseVariableMapping": [
+              {
+                "id": "r018",
+                "bodyPath": "text",
+                "variableId": "v_tickets_text"
+              },
+              {
+                "id": "r019",
+                "bodyPath": "open_count",
+                "variableId": "v_open_count"
+              }
+            ]
+          }
+        },
+        {
+          "id": "b058",
+          "type": "text",
+          "content": {
+            "richText": [
+              {
+                "type": "p",
+                "children": [
+                  {
+                    "text": "Your support requests:\n{{tickets_text}}"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "id": "b059",
+          "type": "choice input",
+          "options": {
+            "variableId": "v_pick",
+            "buttonLabel": "Send"
+          },
+          "items": [
+            {
+              "id": "i026",
+              "content": "🎫 New request",
+              "outgoingEdgeId": "e042"
+            },
+            {
+              "id": "i027",
+              "content": "↩️ Main menu",
+              "outgoingEdgeId": "e043"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "g_ai",
+      "title": "Ask the assistant",
+      "graphCoordinates": {
+        "x": 2600,
+        "y": 0
+      },
+      "blocks": [
+        {
+          "id": "b039",
+          "type": "text input",
+          "options": {
+            "variableId": "v_user_msg",
+            "labels": {
+              "placeholder": "Type your question, or “menu”…",
+              "button": "Send"
+            }
+          }
+        },
+        {
+          "id": "b061",
+          "type": "Condition",
+          "items": [
+            {
+              "id": "i028",
+              "content": {
+                "comparisons": [
+                  {
+                    "id": "c007",
+                    "variableId": "v_user_msg",
+                    "comparisonOperator": "Contains",
+                    "value": "human"
+                  },
+                  {
+                    "id": "c008",
+                    "variableId": "v_user_msg",
+                    "comparisonOperator": "Contains",
+                    "value": "Human"
+                  },
+                  {
+                    "id": "c009",
+                    "variableId": "v_user_msg",
+                    "comparisonOperator": "Contains",
+                    "value": "real person"
+                  },
+                  {
+                    "id": "c010",
+                    "variableId": "v_user_msg",
+                    "comparisonOperator": "Contains",
+                    "value": "Real person"
+                  },
+                  {
+                    "id": "c011",
+                    "variableId": "v_user_msg",
+                    "comparisonOperator": "Contains",
+                    "value": "talk to someone"
+                  },
+                  {
+                    "id": "c012",
+                    "variableId": "v_user_msg",
+                    "comparisonOperator": "Contains",
+                    "value": "Talk to someone"
+                  },
+                  {
+                    "id": "c013",
+                    "variableId": "v_user_msg",
+                    "comparisonOperator": "Contains",
+                    "value": "customer care"
+                  },
+                  {
+                    "id": "c014",
+                    "variableId": "v_user_msg",
+                    "comparisonOperator": "Contains",
+                    "value": "Customer care"
+                  }
+                ],
+                "logicalOperator": "OR"
+              },
+              "outgoingEdgeId": "e044"
+            },
+            {
+              "id": "i029",
+              "content": {
+                "comparisons": [
+                  {
+                    "id": "c015",
+                    "variableId": "v_user_msg",
+                    "comparisonOperator": "Equal to",
+                    "value": "menu"
+                  },
+                  {
+                    "id": "c016",
+                    "variableId": "v_user_msg",
+                    "comparisonOperator": "Equal to",
+                    "value": "Menu"
+                  },
+                  {
+                    "id": "c017",
+                    "variableId": "v_user_msg",
+                    "comparisonOperator": "Equal to",
+                    "value": "MENU"
+                  }
+                ],
+                "logicalOperator": "OR"
+              },
+              "outgoingEdgeId": "e045"
+            },
+            {
+              "id": "i030",
+              "content": {
+                "comparisons": [
+                  {
+                    "id": "c018",
+                    "variableId": "v_user_msg",
+                    "comparisonOperator": "Contains",
+                    "value": "thank you"
+                  },
+                  {
+                    "id": "c019",
+                    "variableId": "v_user_msg",
+                    "comparisonOperator": "Contains",
+                    "value": "Thank you"
+                  },
+                  {
+                    "id": "c020",
+                    "variableId": "v_user_msg",
+                    "comparisonOperator": "Contains",
+                    "value": "thanks"
+                  },
+                  {
+                    "id": "c021",
+                    "variableId": "v_user_msg",
+                    "comparisonOperator": "Contains",
+                    "value": "Thanks"
+                  },
+                  {
+                    "id": "c022",
+                    "variableId": "v_user_msg",
+                    "comparisonOperator": "Contains",
+                    "value": "that's all"
+                  },
+                  {
+                    "id": "c023",
+                    "variableId": "v_user_msg",
+                    "comparisonOperator": "Contains",
+                    "value": "solved"
+                  },
+                  {
+                    "id": "c024",
+                    "variableId": "v_user_msg",
+                    "comparisonOperator": "Contains",
+                    "value": "Solved"
+                  }
+                ],
+                "logicalOperator": "OR"
+              },
+              "outgoingEdgeId": "e046"
+            },
+            {
+              "id": "i031",
+              "content": {
+                "comparisons": [
+                  {
+                    "id": "c025",
+                    "variableId": "v_turns",
+                    "comparisonOperator": "Greater than",
+                    "value": "9"
+                  }
+                ]
+              },
+              "outgoingEdgeId": "e047"
+            }
+          ]
+        },
+        {
+          "id": "b062",
+          "type": "Set variable",
+          "options": {
+            "variableId": "v_turns",
+            "type": "Custom",
+            "expressionToEvaluate": "Number({{turns}}) + 1"
+          }
+        },
+        {
+          "id": "b063",
+          "type": "Webhook",
+          "options": {
+            "isCustomBody": true,
+            "timeout": 15,
+            "webhook": {
+              "url": "https://app.swarvoai.com/api/v1/support-bot/kb",
+              "method": "POST",
+              "headers": [
+                {
+                  "id": "h011",
+                  "key": "Content-Type",
+                  "value": "application/json"
+                },
+                {
+                  "id": "h012",
+                  "key": "Authorization",
+                  "value": "Bearer {{support_token}}"
+                }
+              ],
+              "body": "{\n  \"question\": \"{{user_msg}}\"\n}"
+            },
+            "responseVariableMapping": [
+              {
+                "id": "r020",
+                "bodyPath": "kb",
+                "variableId": "v_kb"
+              }
+            ]
+          }
+        },
+        {
+          "id": "b064",
+          "type": "Set variable",
+          "options": {
+            "variableId": "v_ai_reply",
+            "type": "Empty"
+          }
+        },
+        {
+          "id": "b065",
+          "type": "Set variable",
+          "options": {
+            "variableId": "v_prompt",
+            "type": "Custom",
+            "expressionToEvaluate": "[\"ACCOUNT\", {{account_summary}}, {{extra}}, \"\", \"HELP ARTICLES\", {{kb}}, \"\", \"TOPIC: \" + {{topic}}, \"\", \"CONVERSATION SO FAR\", {{history}}, \"\", \"Customer: \" + {{user_msg}}].join(\"\\n\")"
+          }
+        },
+        {
+          "id": "b066",
+          "type": "Webhook",
+          "options": {
+            "isCustomBody": true,
+            "timeout": 90,
+            "webhook": {
+              "url": "http://ollama:11434/api/chat",
+              "method": "POST",
+              "headers": [
+                {
+                  "id": "h013",
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"model\": \"llama3.2:1b\",\n  \"stream\": false,\n  \"options\": {\n    \"temperature\": 0.2,\n    \"num_predict\": 160\n  },\n  \"messages\": [\n    {\n      \"role\": \"system\",\n      \"content\": \"You are Swarvo AI's support assistant, chatting inside the Swarvo app with a signed-in customer. Swarvo AI is a platform for AI voice agents, IVR phone menus and WhatsApp follow-ups.\\n\\nYou are given three things below: ACCOUNT (live facts about this customer), HELP ARTICLES (official answers) and the conversation. Answer ONLY from them.\\n\\nHow to answer:\\n- Reply in 1 to 3 short sentences, plain text, no markdown. Use the customer's language (English or Hinglish). Give one clear next step.\\n- Use the customer's real numbers from ACCOUNT (balance, number status, KYC status, recent calls). Never guess a number.\\n- If ACCOUNT shows the cause (for example a low balance, a number that is pending, a rejected identity check, a failed call), say so first.\\n- If the articles and the account do not cover the question, say you are not sure and offer to connect a person.\\n- You can only look at the account. You cannot change anything, refund money, or delete data. For those, explain the steps in the app or reply with exactly [[HANDOFF]].\\n\\nReply with exactly [[HANDOFF]] and nothing else when: the customer wants a refund, to delete their account, has a legal or security concern, is clearly angry, or asks for a person.\\nNever ask for passwords, OTPs or card numbers. If the question is not about Swarvo, politely say you can only help with Swarvo.\"\n    },\n    {\n      \"role\": \"user\",\n      \"content\": \"{{prompt}}\"\n    }\n  ]\n}"
+            },
+            "responseVariableMapping": [
+              {
+                "id": "r021",
+                "bodyPath": "message.content",
+                "variableId": "v_ai_reply"
+              }
+            ]
+          }
+        },
+        {
+          "id": "b067",
+          "type": "Condition",
+          "items": [
+            {
+              "id": "i032",
+              "content": {
+                "comparisons": [
+                  {
+                    "id": "c026",
+                    "variableId": "v_ai_reply",
+                    "comparisonOperator": "Contains",
+                    "value": "[[HANDOFF]]"
+                  }
+                ]
+              },
+              "outgoingEdgeId": "e048"
+            },
+            {
+              "id": "i033",
+              "content": {
+                "comparisons": [
+                  {
+                    "id": "c027",
+                    "variableId": "v_ai_reply",
+                    "comparisonOperator": "Is empty",
+                    "value": ""
+                  }
+                ]
+              },
+              "outgoingEdgeId": "e049"
+            }
+          ]
+        },
+        {
+          "id": "b068",
+          "type": "text",
+          "content": {
+            "richText": [
+              {
+                "type": "p",
+                "children": [
+                  {
+                    "text": "{{ai_reply}}"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "id": "b069",
+          "type": "Set variable",
+          "options": {
+            "variableId": "v_history",
+            "type": "Custom",
+            "expressionToEvaluate": "(({{history}} ? {{history}} + \"\\n\" : \"\") + \"Customer: \" + {{user_msg}} + \"\\nSupport: \" + {{ai_reply}}).slice(-1400)"
+          },
+          "outgoingEdgeId": "e050"
+        }
+      ]
+    },
+    {
+      "id": "g_aidown",
+      "title": "Assistant unavailable",
+      "graphCoordinates": {
+        "x": 2600,
+        "y": 1500
+      },
+      "blocks": [
+        {
+          "id": "b071",
+          "type": "text",
+          "content": {
+            "richText": [
+              {
+                "type": "p",
+                "children": [
+                  {
+                    "text": "I'm having trouble answering right now. I'll bring in a person so you're not left waiting."
+                  }
+                ]
+              }
+            ]
+          },
+          "outgoingEdgeId": "e051"
+        }
+      ]
+    },
+    {
+      "id": "g_handoff",
+      "title": "Talk to a person",
+      "graphCoordinates": {
+        "x": 3120,
+        "y": 0
+      },
+      "blocks": [
+        {
+          "id": "b072",
+          "type": "text",
+          "content": {
+            "richText": [
+              {
+                "type": "p",
+                "children": [
+                  {
+                    "text": "Happy to get our team on this. I'll attach your account details and our chat, so you won't have to repeat anything."
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "id": "b073",
+          "type": "text input",
+          "options": {
+            "variableId": "v_issue",
+            "labels": {
+              "placeholder": "In a sentence or two, what should they know?",
+              "button": "Send"
+            },
+            "isLong": true
+          }
+        },
+        {
+          "id": "b074",
+          "type": "Set variable",
+          "options": {
+            "variableId": "v_ticket_id",
+            "type": "Empty"
+          }
+        },
+        {
+          "id": "b075",
+          "type": "Webhook",
+          "options": {
+            "isCustomBody": true,
+            "timeout": 25,
+            "webhook": {
+              "url": "https://app.swarvoai.com/api/v1/support-bot/ticket",
+              "method": "POST",
+              "headers": [
+                {
+                  "id": "h014",
+                  "key": "Content-Type",
+                  "value": "application/json"
+                },
+                {
+                  "id": "h015",
+                  "key": "Authorization",
+                  "value": "Bearer {{support_token}}"
+                }
+              ],
+              "body": "{\n  \"topic\": \"{{topic}}\",\n  \"summary\": \"{{issue}}\",\n  \"transcript\": \"{{history}}\"\n}"
+            },
+            "responseVariableMapping": [
+              {
+                "id": "r022",
+                "bodyPath": "ticket_id",
+                "variableId": "v_ticket_id"
+              }
+            ]
+          }
+        },
+        {
+          "id": "b076",
+          "type": "Condition",
+          "items": [
+            {
+              "id": "i034",
+              "content": {
+                "comparisons": [
+                  {
+                    "id": "c028",
+                    "variableId": "v_ticket_id",
+                    "comparisonOperator": "Is empty",
+                    "value": ""
+                  }
+                ]
+              },
+              "outgoingEdgeId": "e052"
+            }
+          ]
+        },
+        {
+          "id": "b077",
+          "type": "text",
+          "content": {
+            "richText": [
+              {
+                "type": "p",
+                "children": [
+                  {
+                    "text": "✅ Done! Your request number is {{ticket_id}}. Our team will reply by email to {{user_email}}. You can check its status any time under “My support requests”."
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "id": "b078",
+          "type": "choice input",
+          "options": {
+            "variableId": "v_pick",
+            "buttonLabel": "Send"
+          },
+          "items": [
+            {
+              "id": "i035",
+              "content": "↩️ Main menu",
+              "outgoingEdgeId": "e053"
+            },
+            {
+              "id": "i036",
+              "content": "👋 That's all",
+              "outgoingEdgeId": "e054"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "g_ticket_pay",
+      "title": "File: payment",
+      "graphCoordinates": {
+        "x": 2080,
+        "y": 1560
+      },
+      "blocks": [
+        {
+          "id": "b079",
+          "type": "Set variable",
+          "options": {
+            "variableId": "v_topic",
+            "type": "Custom",
+            "expressionToEvaluate": "\"Billing\""
+          }
+        },
+        {
+          "id": "b080",
+          "type": "Set variable",
+          "options": {
+            "variableId": "v_issue",
+            "type": "Custom",
+            "expressionToEvaluate": "\"A top-up did not complete or the wallet did not update. Please check my payments.\""
+          }
+        },
+        {
+          "id": "b081",
+          "type": "Set variable",
+          "options": {
+            "variableId": "v_ticket_id",
+            "type": "Empty"
+          }
+        },
+        {
+          "id": "b082",
+          "type": "text",
+          "content": {
+            "richText": [
+              {
+                "type": "p",
+                "children": [
+                  {
+                    "text": "I'll file this for the team with your account details attached."
+                  }
+                ]
+              }
+            ]
+          },
+          "outgoingEdgeId": "e055"
+        }
+      ]
+    },
+    {
+      "id": "g_ticket_numbers",
+      "title": "File: numbers",
+      "graphCoordinates": {
+        "x": 2080,
+        "y": 1820
+      },
+      "blocks": [
+        {
+          "id": "b084",
+          "type": "Set variable",
+          "options": {
+            "variableId": "v_topic",
+            "type": "Custom",
+            "expressionToEvaluate": "\"Phone numbers\""
+          }
+        },
+        {
+          "id": "b085",
+          "type": "Set variable",
+          "options": {
+            "variableId": "v_issue",
+            "type": "Custom",
+            "expressionToEvaluate": "\"A phone number or identity check problem. Please check my numbers and KYC.\""
+          }
+        },
+        {
+          "id": "b086",
+          "type": "Set variable",
+          "options": {
+            "variableId": "v_ticket_id",
+            "type": "Empty"
+          }
+        },
+        {
+          "id": "b087",
+          "type": "text",
+          "content": {
+            "richText": [
+              {
+                "type": "p",
+                "children": [
+                  {
+                    "text": "I'll file this for the team with your account details attached."
+                  }
+                ]
+              }
+            ]
+          },
+          "outgoingEdgeId": "e056"
+        }
+      ]
+    },
+    {
+      "id": "g_ticket_calls",
+      "title": "File: calls",
+      "graphCoordinates": {
+        "x": 2080,
+        "y": 2080
+      },
+      "blocks": [
+        {
+          "id": "b089",
+          "type": "Set variable",
+          "options": {
+            "variableId": "v_topic",
+            "type": "Custom",
+            "expressionToEvaluate": "\"Call problems\""
+          }
+        },
+        {
+          "id": "b090",
+          "type": "Set variable",
+          "options": {
+            "variableId": "v_issue",
+            "type": "Custom",
+            "expressionToEvaluate": "\"A call failed or did not sound right. Please check my recent calls.\""
+          }
+        },
+        {
+          "id": "b091",
+          "type": "Set variable",
+          "options": {
+            "variableId": "v_ticket_id",
+            "type": "Empty"
+          }
+        },
+        {
+          "id": "b092",
+          "type": "text",
+          "content": {
+            "richText": [
+              {
+                "type": "p",
+                "children": [
+                  {
+                    "text": "I'll file this for the team with your account details attached."
+                  }
+                ]
+              }
+            ]
+          },
+          "outgoingEdgeId": "e057"
+        }
+      ]
+    },
+    {
+      "id": "g_ticketfail",
+      "title": "Ticket failed",
+      "graphCoordinates": {
+        "x": 3120,
+        "y": 1300
+      },
+      "blocks": [
+        {
+          "id": "b094",
+          "type": "text",
+          "content": {
+            "richText": [
+              {
+                "type": "p",
+                "children": [
+                  {
+                    "text": "I couldn't file that just now. Please email our support team from {{user_email}} and mention what happened. Sorry about that!"
+                  }
+                ]
+              }
+            ]
+          },
+          "outgoingEdgeId": "e058"
+        }
+      ]
+    },
+    {
+      "id": "g_feedback",
+      "title": "Feedback",
+      "graphCoordinates": {
+        "x": 3640,
+        "y": 0
+      },
+      "blocks": [
+        {
+          "id": "b095",
+          "type": "text",
+          "content": {
+            "richText": [
+              {
+                "type": "p",
+                "children": [
+                  {
+                    "text": "Glad I could help! How was this chat?"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "id": "b096",
+          "type": "choice input",
+          "options": {
+            "variableId": "v_pick",
+            "buttonLabel": "Send"
+          },
+          "items": [
+            {
+              "id": "i037",
+              "content": "😀 Great",
+              "outgoingEdgeId": "e059"
+            },
+            {
+              "id": "i038",
+              "content": "🙂 Okay",
+              "outgoingEdgeId": "e060"
+            },
+            {
+              "id": "i039",
+              "content": "🙁 Not good",
+              "outgoingEdgeId": "e061"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "g_end",
+      "title": "Goodbye",
+      "graphCoordinates": {
+        "x": 3640,
+        "y": 520
+      },
+      "blocks": [
+        {
+          "id": "b097",
+          "type": "text",
+          "content": {
+            "richText": [
+              {
+                "type": "p",
+                "children": [
+                  {
+                    "text": "Thanks, {{first_name}}! I'm here whenever you need me 👋"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "e001",
+      "from": {
+        "blockId": "b002",
+        "itemId": "i001"
+      },
+      "to": {
+        "groupId": "g_noaccess"
+      }
+    },
+    {
+      "id": "e002",
+      "from": {
+        "blockId": "b004",
+        "itemId": "i002"
+      },
+      "to": {
+        "groupId": "g_alert"
+      }
+    },
+    {
+      "id": "e003",
+      "from": {
+        "blockId": "b004"
+      },
+      "to": {
+        "groupId": "g_menu"
+      }
+    },
+    {
+      "id": "e004",
+      "from": {
+        "blockId": "b007"
+      },
+      "to": {
+        "groupId": "g_menu"
+      }
+    },
+    {
+      "id": "e005",
+      "from": {
+        "blockId": "b008"
+      },
+      "to": {
+        "groupId": "g_menu"
+      }
+    },
+    {
+      "id": "e006",
+      "from": {
+        "blockId": "b010",
+        "itemId": "i003"
+      },
+      "to": {
+        "groupId": "g_billing"
+      }
+    },
+    {
+      "id": "e007",
+      "from": {
+        "blockId": "b010",
+        "itemId": "i004"
+      },
+      "to": {
+        "groupId": "g_numbers"
+      }
+    },
+    {
+      "id": "e008",
+      "from": {
+        "blockId": "b010",
+        "itemId": "i005"
+      },
+      "to": {
+        "groupId": "g_calls"
+      }
+    },
+    {
+      "id": "e009",
+      "from": {
+        "blockId": "b010",
+        "itemId": "i006"
+      },
+      "to": {
+        "groupId": "g_ivr"
+      }
+    },
+    {
+      "id": "e010",
+      "from": {
+        "blockId": "b010",
+        "itemId": "i007"
+      },
+      "to": {
+        "groupId": "g_whatsapp"
+      }
+    },
+    {
+      "id": "e011",
+      "from": {
+        "blockId": "b010",
+        "itemId": "i008"
+      },
+      "to": {
+        "groupId": "g_tickets"
+      }
+    },
+    {
+      "id": "e012",
+      "from": {
+        "blockId": "b010",
+        "itemId": "i009"
+      },
+      "to": {
+        "groupId": "g_other"
+      }
+    },
+    {
+      "id": "e013",
+      "from": {
+        "blockId": "b010",
+        "itemId": "i010"
+      },
+      "to": {
+        "groupId": "g_handoff"
+      }
+    },
+    {
+      "id": "e014",
+      "from": {
+        "blockId": "b014",
+        "itemId": "i011"
+      },
+      "to": {
+        "groupId": "g_lowbalance"
+      }
+    },
+    {
+      "id": "e015",
+      "from": {
+        "blockId": "b014"
+      },
+      "to": {
+        "groupId": "g_billing_pay"
+      }
+    },
+    {
+      "id": "e016",
+      "from": {
+        "blockId": "b016"
+      },
+      "to": {
+        "groupId": "g_billing_pay"
+      }
+    },
+    {
+      "id": "e017",
+      "from": {
+        "blockId": "b017",
+        "itemId": "i012"
+      },
+      "to": {
+        "groupId": "g_paytrouble"
+      }
+    },
+    {
+      "id": "e018",
+      "from": {
+        "blockId": "b017"
+      },
+      "to": {
+        "groupId": "g_billing_next"
+      }
+    },
+    {
+      "id": "e019",
+      "from": {
+        "blockId": "b019",
+        "itemId": "i013"
+      },
+      "to": {
+        "groupId": "g_ticket_pay"
+      }
+    },
+    {
+      "id": "e020",
+      "from": {
+        "blockId": "b019",
+        "itemId": "i014"
+      },
+      "to": {
+        "groupId": "g_menu"
+      }
+    },
+    {
+      "id": "e021",
+      "from": {
+        "blockId": "b021",
+        "itemId": "i015"
+      },
+      "to": {
+        "groupId": "g_ask_billing"
+      }
+    },
+    {
+      "id": "e022",
+      "from": {
+        "blockId": "b021",
+        "itemId": "i016"
+      },
+      "to": {
+        "groupId": "g_ticket_pay"
+      }
+    },
+    {
+      "id": "e023",
+      "from": {
+        "blockId": "b021",
+        "itemId": "i017"
+      },
+      "to": {
+        "groupId": "g_menu"
+      }
+    },
+    {
+      "id": "e024",
+      "from": {
+        "blockId": "b025",
+        "itemId": "i018"
+      },
+      "to": {
+        "groupId": "g_kycrejected"
+      }
+    },
+    {
+      "id": "e025",
+      "from": {
+        "blockId": "b025"
+      },
+      "to": {
+        "groupId": "g_numbers_next"
+      }
+    },
+    {
+      "id": "e026",
+      "from": {
+        "blockId": "b026"
+      },
+      "to": {
+        "groupId": "g_numbers_next"
+      }
+    },
+    {
+      "id": "e027",
+      "from": {
+        "blockId": "b028",
+        "itemId": "i019"
+      },
+      "to": {
+        "groupId": "g_ask_numbers"
+      }
+    },
+    {
+      "id": "e028",
+      "from": {
+        "blockId": "b028",
+        "itemId": "i020"
+      },
+      "to": {
+        "groupId": "g_ticket_numbers"
+      }
+    },
+    {
+      "id": "e029",
+      "from": {
+        "blockId": "b028",
+        "itemId": "i021"
+      },
+      "to": {
+        "groupId": "g_menu"
+      }
+    },
+    {
+      "id": "e030",
+      "from": {
+        "blockId": "b032",
+        "itemId": "i022"
+      },
+      "to": {
+        "groupId": "g_callsfailed"
+      }
+    },
+    {
+      "id": "e031",
+      "from": {
+        "blockId": "b032"
+      },
+      "to": {
+        "groupId": "g_calls_next"
+      }
+    },
+    {
+      "id": "e032",
+      "from": {
+        "blockId": "b033"
+      },
+      "to": {
+        "groupId": "g_calls_next"
+      }
+    },
+    {
+      "id": "e033",
+      "from": {
+        "blockId": "b035",
+        "itemId": "i023"
+      },
+      "to": {
+        "groupId": "g_ask_calls"
+      }
+    },
+    {
+      "id": "e034",
+      "from": {
+        "blockId": "b035",
+        "itemId": "i024"
+      },
+      "to": {
+        "groupId": "g_ticket_calls"
+      }
+    },
+    {
+      "id": "e035",
+      "from": {
+        "blockId": "b035",
+        "itemId": "i025"
+      },
+      "to": {
+        "groupId": "g_menu"
+      }
+    },
+    {
+      "id": "e036",
+      "from": {
+        "blockId": "b038"
+      },
+      "to": {
+        "groupId": "g_ai",
+        "blockId": "b039"
+      }
+    },
+    {
+      "id": "e037",
+      "from": {
+        "blockId": "b042"
+      },
+      "to": {
+        "groupId": "g_ai",
+        "blockId": "b039"
+      }
+    },
+    {
+      "id": "e038",
+      "from": {
+        "blockId": "b046"
+      },
+      "to": {
+        "groupId": "g_ai",
+        "blockId": "b039"
+      }
+    },
+    {
+      "id": "e039",
+      "from": {
+        "blockId": "b049"
+      },
+      "to": {
+        "groupId": "g_ai",
+        "blockId": "b039"
+      }
+    },
+    {
+      "id": "e040",
+      "from": {
+        "blockId": "b052"
+      },
+      "to": {
+        "groupId": "g_ai",
+        "blockId": "b039"
+      }
+    },
+    {
+      "id": "e041",
+      "from": {
+        "blockId": "b055"
+      },
+      "to": {
+        "groupId": "g_ai",
+        "blockId": "b039"
+      }
+    },
+    {
+      "id": "e042",
+      "from": {
+        "blockId": "b059",
+        "itemId": "i026"
+      },
+      "to": {
+        "groupId": "g_handoff"
+      }
+    },
+    {
+      "id": "e043",
+      "from": {
+        "blockId": "b059",
+        "itemId": "i027"
+      },
+      "to": {
+        "groupId": "g_menu"
+      }
+    },
+    {
+      "id": "e044",
+      "from": {
+        "blockId": "b061",
+        "itemId": "i028"
+      },
+      "to": {
+        "groupId": "g_handoff"
+      }
+    },
+    {
+      "id": "e045",
+      "from": {
+        "blockId": "b061",
+        "itemId": "i029"
+      },
+      "to": {
+        "groupId": "g_menu"
+      }
+    },
+    {
+      "id": "e046",
+      "from": {
+        "blockId": "b061",
+        "itemId": "i030"
+      },
+      "to": {
+        "groupId": "g_feedback"
+      }
+    },
+    {
+      "id": "e047",
+      "from": {
+        "blockId": "b061",
+        "itemId": "i031"
+      },
+      "to": {
+        "groupId": "g_handoff"
+      }
+    },
+    {
+      "id": "e048",
+      "from": {
+        "blockId": "b067",
+        "itemId": "i032"
+      },
+      "to": {
+        "groupId": "g_handoff"
+      }
+    },
+    {
+      "id": "e049",
+      "from": {
+        "blockId": "b067",
+        "itemId": "i033"
+      },
+      "to": {
+        "groupId": "g_aidown"
+      }
+    },
+    {
+      "id": "e050",
+      "from": {
+        "blockId": "b069"
+      },
+      "to": {
+        "groupId": "g_ai",
+        "blockId": "b039"
+      }
+    },
+    {
+      "id": "e051",
+      "from": {
+        "blockId": "b071"
+      },
+      "to": {
+        "groupId": "g_handoff"
+      }
+    },
+    {
+      "id": "e052",
+      "from": {
+        "blockId": "b076",
+        "itemId": "i034"
+      },
+      "to": {
+        "groupId": "g_ticketfail"
+      }
+    },
+    {
+      "id": "e053",
+      "from": {
+        "blockId": "b078",
+        "itemId": "i035"
+      },
+      "to": {
+        "groupId": "g_menu"
+      }
+    },
+    {
+      "id": "e054",
+      "from": {
+        "blockId": "b078",
+        "itemId": "i036"
+      },
+      "to": {
+        "groupId": "g_end"
+      }
+    },
+    {
+      "id": "e055",
+      "from": {
+        "blockId": "b082"
+      },
+      "to": {
+        "groupId": "g_handoff",
+        "blockId": "b075"
+      }
+    },
+    {
+      "id": "e056",
+      "from": {
+        "blockId": "b087"
+      },
+      "to": {
+        "groupId": "g_handoff",
+        "blockId": "b075"
+      }
+    },
+    {
+      "id": "e057",
+      "from": {
+        "blockId": "b092"
+      },
+      "to": {
+        "groupId": "g_handoff",
+        "blockId": "b075"
+      }
+    },
+    {
+      "id": "e058",
+      "from": {
+        "blockId": "b094"
+      },
+      "to": {
+        "groupId": "g_end"
+      }
+    },
+    {
+      "id": "e059",
+      "from": {
+        "blockId": "b096",
+        "itemId": "i037"
+      },
+      "to": {
+        "groupId": "g_end"
+      }
+    },
+    {
+      "id": "e060",
+      "from": {
+        "blockId": "b096",
+        "itemId": "i038"
+      },
+      "to": {
+        "groupId": "g_end"
+      }
+    },
+    {
+      "id": "e061",
+      "from": {
+        "blockId": "b096",
+        "itemId": "i039"
+      },
+      "to": {
+        "groupId": "g_handoff"
+      }
+    },
+    {
+      "id": "e062",
+      "from": {
+        "eventId": "ev_start"
+      },
+      "to": {
+        "groupId": "g_start"
+      }
+    }
+  ],
+  "variables": [
+    {
+      "id": "v_support_token",
+      "name": "support_token"
+    },
+    {
+      "id": "v_user_name",
+      "name": "user_name"
+    },
+    {
+      "id": "v_user_email",
+      "name": "user_email"
+    },
+    {
+      "id": "v_workspace_name",
+      "name": "workspace_name"
+    },
+    {
+      "id": "v_first_name",
+      "name": "first_name"
+    },
+    {
+      "id": "v_account_summary",
+      "name": "account_summary"
+    },
+    {
+      "id": "v_balance",
+      "name": "balance"
+    },
+    {
+      "id": "v_low_balance",
+      "name": "low_balance"
+    },
+    {
+      "id": "v_kyc_status",
+      "name": "kyc_status"
+    },
+    {
+      "id": "v_open_tickets",
+      "name": "open_tickets"
+    },
+    {
+      "id": "v_alerts",
+      "name": "alerts"
+    },
+    {
+      "id": "v_has_alerts",
+      "name": "has_alerts"
+    },
+    {
+      "id": "v_billing_text",
+      "name": "billing_text"
+    },
+    {
+      "id": "v_payment_trouble",
+      "name": "payment_trouble"
+    },
+    {
+      "id": "v_numbers_text",
+      "name": "numbers_text"
+    },
+    {
+      "id": "v_kyc_note",
+      "name": "kyc_note"
+    },
+    {
+      "id": "v_calls_text",
+      "name": "calls_text"
+    },
+    {
+      "id": "v_failed_count",
+      "name": "failed_count"
+    },
+    {
+      "id": "v_tickets_text",
+      "name": "tickets_text"
+    },
+    {
+      "id": "v_open_count",
+      "name": "open_count"
+    },
+    {
+      "id": "v_topic",
+      "name": "topic"
+    },
+    {
+      "id": "v_pick",
+      "name": "pick"
+    },
+    {
+      "id": "v_extra",
+      "name": "extra"
+    },
+    {
+      "id": "v_user_msg",
+      "name": "user_msg"
+    },
+    {
+      "id": "v_kb",
+      "name": "kb"
+    },
+    {
+      "id": "v_prompt",
+      "name": "prompt"
+    },
+    {
+      "id": "v_ai_reply",
+      "name": "ai_reply"
+    },
+    {
+      "id": "v_history",
+      "name": "history"
+    },
+    {
+      "id": "v_turns",
+      "name": "turns",
+      "value": "0"
+    },
+    {
+      "id": "v_issue",
+      "name": "issue"
+    },
+    {
+      "id": "v_ticket_id",
+      "name": "ticket_id"
+    }
+  ],
+  "theme": {
+    "customCss": "/* Swarvo support chat: clean white window, soft bot bubbles, tappable choice rows, and a message box pinned to the bottom. */\n.typebot-container {\n  font-family: Inter, ui-sans-serif, system-ui, -apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", sans-serif !important;\n  background: #ffffff !important;\n  -webkit-font-smoothing: antialiased;\n}\n\n/* the conversation scrolls; the message box stays put at the bottom */\n.scrollable-container { scrollbar-width: thin; scrollbar-color: #d1d5db transparent; }\n.typebot-chat-view { min-height: 100% !important; padding-top: 14px !important; }\n\n/* a slim header that stays at the top while the conversation scrolls */\n.scrollable-container::before {\n  content: \"Swarvo Support\"; display: flex; align-items: center; box-sizing: border-box; position: sticky; top: 0; z-index: 20; height: 54px; padding: 0 20px 0 42px;\n  font-size: 15px; font-weight: 650; letter-spacing: -0.01em; color: #111827; border-bottom: 1px solid #eef0f3;\n  background: radial-gradient(circle at 23px 50%, #22c55e 0 5px, rgba(34, 197, 94, 0.18) 5.5px 9px, transparent 9.5px), #ffffff;\n}\n.typebot-chat-view > div { flex: 1 1 auto; }\n.typebot-chat-chunk:last-child { flex: 1 1 auto; }\n.typebot-bottom-spacer { display: none !important; }\n\n/* bot messages */\n.typebot-host-bubble {\n  background: #f3f4f6 !important; color: #111827 !important; border: 0 !important; box-shadow: none !important; backdrop-filter: none !important;\n  border-radius: 18px 18px 18px 6px !important; font-size: 14.5px; line-height: 1.55;\n}\n.typebot-host-bubble .bubble-typing { background: #f3f4f6 !important; }\n.typebot-host-bubble .slate-html-container { margin: 9px 15px !important; }\n.typebot-host-bubble a { color: #4f46e5 !important; font-weight: 500; text-decoration: underline; text-underline-offset: 2px; }\n\n/* the customer's messages */\n.typebot-guest-bubble {\n  background: #4f46e5 !important; color: #ffffff !important; border: 0 !important; box-shadow: none !important; backdrop-filter: none !important;\n  border-radius: 18px 18px 6px 18px !important; font-size: 14.5px; line-height: 1.5; font-weight: 500;\n}\n\n/* choices: one tappable row each, left-aligned */\n.typebot-buttons-input { align-items: stretch !important; gap: 8px !important; }\n.typebot-buttons-input > div { justify-content: flex-start !important; width: 100% !important; }\n.typebot-buttons-input > div > span, .typebot-buttons-input .typebot-button { width: 100% !important; }\n.typebot-buttons-input .typebot-button {\n  justify-content: flex-start !important; text-align: left; padding: 11px 14px !important; background: #ffffff !important; color: #111827 !important;\n  border: 1px solid #e5e7eb !important; border-radius: 12px !important; font-size: 14px; font-weight: 500 !important; filter: none !important;\n  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04) !important; backdrop-filter: none !important; transition: border-color 0.15s, background-color 0.15s, transform 0.1s;\n}\n.typebot-buttons-input .typebot-button:hover { border-color: #4f46e5 !important; background: #eef2ff !important; color: #3730a3 !important; }\n.typebot-buttons-input .typebot-button:active { transform: scale(0.99); }\n\n/* the message box: pinned to the bottom of the window, like any chat app */\n.typebot-input-container:has(.typebot-input-form) {\n  position: sticky; bottom: 0; z-index: 10; margin: auto -20px 0 !important; padding: 12px 20px 14px;\n  justify-content: stretch !important; background: linear-gradient(to top, #ffffff 86%, rgba(255, 255, 255, 0));\n}\n.typebot-input-form { max-width: none !important; width: 100% !important; align-items: center !important; gap: 8px !important; }\n.typebot-input {\n  background: #f3f4f6 !important; border: 1px solid transparent !important; border-radius: 24px !important; box-shadow: none !important; backdrop-filter: none !important;\n  transition: border-color 0.15s, background-color 0.15s, box-shadow 0.15s;\n}\n.typebot-input:focus-within { background: #ffffff !important; border-color: #4f46e5 !important; box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.14) !important; }\n.typebot-input input, .typebot-input textarea { color: #111827 !important; font-size: 14.5px; padding: 12px 6px 12px 16px !important; }\n.typebot-input input::placeholder, .typebot-input textarea::placeholder { color: #9ca3af !important; opacity: 1; }\n/* the send button: a round arrow */\n.typebot-input-form .typebot-button {\n  flex: none; width: 42px; height: 42px; padding: 0 !important; border-radius: 999px !important; border: 0 !important; font-size: 0 !important; color: transparent !important;\n  background: #4f46e5 url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 19V5M5 12l7-7 7 7'/%3E%3C/svg%3E\") center / 20px no-repeat !important;\n  box-shadow: 0 2px 6px rgba(79, 70, 229, 0.35) !important; filter: none !important;\n}\n.typebot-input-form .typebot-button:hover { background-color: #4338ca !important; }\n.typebot-input-form .typebot-button:disabled { opacity: 0.5 !important; }\n.typebot-input-form .typebot-button svg { display: none !important; }\n"
+  },
+  "selectedThemeTemplateId": null,
+  "settings": {},
+  "createdAt": "2026-12-01T00:00:00.000Z",
+  "updatedAt": "2026-12-01T00:00:00.000Z",
+  "icon": null,
+  "folderId": null,
+  "publicId": null,
+  "customDomain": null,
+  "workspaceId": "import",
+  "resultsTablePreferences": null,
+  "isArchived": false,
+  "isClosed": false,
+  "whatsAppCredentialsId": null,
+  "riskLevel": null,
+  "spaceId": null
+}

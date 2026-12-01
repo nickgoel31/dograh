@@ -1,7 +1,7 @@
 import * as React from 'react'
 import { toast } from 'sonner'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Badge, Button, Card, Dialog, Field, Input, Switch } from '@/components/ui'
+import { Badge, Button, Card, Dialog, Field, Input, Switch, Textarea } from '@/components/ui'
 import { EmptyState, PageHeader, SearchPill, StatCard, TableSkeleton } from '@/components/shared'
 import { http } from '@/lib/api/http'
 import { useMe } from '@/lib/useMe'
@@ -66,6 +66,50 @@ function PixelAdmin() {
   )
 }
 
+/** Support requests from the help form and the chat assistant. Each one carries the customer's account summary and the chat; a reply is emailed to them and shown to the assistant. */
+interface Ticket { id: number; ref: string; workspace: string; email: string | null; topic: string | null; source: string; status: string; subject: string; body: string; reply: string | null; created: string | null }
+function SupportAdmin() {
+  const qc = useQueryClient()
+  const [which, setWhich] = React.useState<'open' | 'all'>('open')
+  const [open, setOpen] = React.useState<number | null>(null)
+  const [reply, setReply] = React.useState('')
+  const list = useQuery({ queryKey: ['admin', 'support', which], queryFn: () => http<Ticket[]>(`/admin/support?status=${which}`) })
+  const answer = useMutation({
+    mutationFn: (b: { id: number; status?: 'open' | 'closed'; reply?: string }) => http(`/admin/support/${b.id}`, { method: 'PATCH', json: { status: b.status, reply: b.reply } }),
+    onSuccess: () => { toast.success('Saved'); setReply(''); setOpen(null); qc.invalidateQueries({ queryKey: ['admin', 'support'] }) }, onError: say,
+  })
+  const rows = list.data ?? []
+  return (
+    <div className="mt-8">
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="text-[15px] font-semibold">Support requests{which === 'open' && rows.length > 0 && <Badge tone="accent">{rows.length} open</Badge>}</h2>
+        <div className="flex gap-1 rounded-xl bg-muted/60 p-1 text-[13px]" role="tablist">
+          {(['open', 'all'] as const).map((w) => <button key={w} type="button" role="tab" aria-selected={which === w} onClick={() => setWhich(w)} className={`rounded-lg px-3 py-1 font-medium transition ${which === w ? 'bg-surface shadow-sm' : 'text-soft hover:text-ink'}`}>{w === 'open' ? 'Open' : 'All'}</button>)}
+        </div>
+      </div>
+      <Card className="mt-3 divide-y overflow-hidden p-0">
+        {list.isLoading ? <TableSkeleton rows={3} /> : rows.length === 0 ? <div className="p-6 text-center text-sm text-soft">{which === 'open' ? 'No open requests. 🎉' : 'No requests yet.'}</div> : rows.map((t) => (
+          <div key={t.id}>
+            <button type="button" onClick={() => { setOpen(open === t.id ? null : t.id); setReply(t.reply ?? '') }} className="flex w-full items-start justify-between gap-3 px-4 py-3 text-left transition hover:bg-muted/50">
+              <div className="min-w-0"><div className="truncate text-sm font-medium">{t.subject}</div><div className="mt-0.5 truncate text-xs text-soft">{t.ref} · {t.workspace} · {t.email ?? 'unknown'} · {day(t.created)}</div></div>
+              <div className="flex shrink-0 gap-1.5">{t.source === 'bot' && <Badge>Chat</Badge>}<Badge tone={t.status === 'open' ? 'accent' : undefined}>{t.status}</Badge></div>
+            </button>
+            {open === t.id && (
+              <div className="space-y-3 border-t bg-muted/30 px-4 py-3">
+                <pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded-xl border bg-surface p-3 font-sans text-[12.5px] leading-relaxed">{t.body}</pre>
+                <Field label="Reply to the customer (emailed to them)"><Textarea rows={3} value={reply} onChange={(e) => setReply(e.target.value)} placeholder="What we did, or what we need from them…" maxLength={2000} /></Field>
+                <div className="flex flex-wrap gap-2">
+                  <Button variant="primary" disabled={answer.isPending || !reply.trim()} onClick={() => answer.mutate({ id: t.id, reply, status: 'closed' })}>Send reply and close</Button>
+                  <Button variant="secondary" disabled={answer.isPending || !reply.trim()} onClick={() => answer.mutate({ id: t.id, reply })}>Send reply, keep open</Button>
+                  {t.status === 'open' ? <Button variant="ghost" disabled={answer.isPending} onClick={() => answer.mutate({ id: t.id, status: 'closed' })}>Close without reply</Button> : <Button variant="ghost" disabled={answer.isPending} onClick={() => answer.mutate({ id: t.id, status: 'open' })}>Reopen</Button>}
+                </div>
+              </div>)}
+          </div>))}
+      </Card>
+    </div>
+  )
+}
+
 export default function AdminPage() {
   const me = useMe()
   const qc = useQueryClient()
@@ -117,6 +161,7 @@ export default function AdminPage() {
       </Card>
 
       <PixelAdmin />
+      <SupportAdmin />
 
       <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <h2 className="text-[15px] font-semibold">Customers</h2>

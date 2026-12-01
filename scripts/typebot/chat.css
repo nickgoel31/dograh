@@ -1,0 +1,70 @@
+/* Swarvo support chat: clean white window, soft bot bubbles, tappable choice rows, and a message box pinned to the bottom. */
+.typebot-container {
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif !important;
+  background: #ffffff !important;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* the conversation scrolls; the message box stays put at the bottom */
+.scrollable-container { scrollbar-width: thin; scrollbar-color: #d1d5db transparent; }
+.typebot-chat-view { min-height: 100% !important; padding-top: 14px !important; }
+
+/* a slim header that stays at the top while the conversation scrolls */
+.scrollable-container::before {
+  content: "Swarvo Support"; display: flex; align-items: center; box-sizing: border-box; position: sticky; top: 0; z-index: 20; height: 54px; padding: 0 20px 0 42px;
+  font-size: 15px; font-weight: 650; letter-spacing: -0.01em; color: #111827; border-bottom: 1px solid #eef0f3;
+  background: radial-gradient(circle at 23px 50%, #22c55e 0 5px, rgba(34, 197, 94, 0.18) 5.5px 9px, transparent 9.5px), #ffffff;
+}
+.typebot-chat-view > div { flex: 1 1 auto; }
+.typebot-chat-chunk:last-child { flex: 1 1 auto; }
+.typebot-bottom-spacer { display: none !important; }
+
+/* bot messages */
+.typebot-host-bubble {
+  background: #f3f4f6 !important; color: #111827 !important; border: 0 !important; box-shadow: none !important; backdrop-filter: none !important;
+  border-radius: 18px 18px 18px 6px !important; font-size: 14.5px; line-height: 1.55;
+}
+.typebot-host-bubble .bubble-typing { background: #f3f4f6 !important; }
+.typebot-host-bubble .slate-html-container { margin: 9px 15px !important; }
+.typebot-host-bubble a { color: #4f46e5 !important; font-weight: 500; text-decoration: underline; text-underline-offset: 2px; }
+
+/* the customer's messages */
+.typebot-guest-bubble {
+  background: #4f46e5 !important; color: #ffffff !important; border: 0 !important; box-shadow: none !important; backdrop-filter: none !important;
+  border-radius: 18px 18px 6px 18px !important; font-size: 14.5px; line-height: 1.5; font-weight: 500;
+}
+
+/* choices: one tappable row each, left-aligned */
+.typebot-buttons-input { align-items: stretch !important; gap: 8px !important; }
+.typebot-buttons-input > div { justify-content: flex-start !important; width: 100% !important; }
+.typebot-buttons-input > div > span, .typebot-buttons-input .typebot-button { width: 100% !important; }
+.typebot-buttons-input .typebot-button {
+  justify-content: flex-start !important; text-align: left; padding: 11px 14px !important; background: #ffffff !important; color: #111827 !important;
+  border: 1px solid #e5e7eb !important; border-radius: 12px !important; font-size: 14px; font-weight: 500 !important; filter: none !important;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04) !important; backdrop-filter: none !important; transition: border-color 0.15s, background-color 0.15s, transform 0.1s;
+}
+.typebot-buttons-input .typebot-button:hover { border-color: #4f46e5 !important; background: #eef2ff !important; color: #3730a3 !important; }
+.typebot-buttons-input .typebot-button:active { transform: scale(0.99); }
+
+/* the message box: pinned to the bottom of the window, like any chat app */
+.typebot-input-container:has(.typebot-input-form) {
+  position: sticky; bottom: 0; z-index: 10; margin: auto -20px 0 !important; padding: 12px 20px 14px;
+  justify-content: stretch !important; background: linear-gradient(to top, #ffffff 86%, rgba(255, 255, 255, 0));
+}
+.typebot-input-form { max-width: none !important; width: 100% !important; align-items: center !important; gap: 8px !important; }
+.typebot-input {
+  background: #f3f4f6 !important; border: 1px solid transparent !important; border-radius: 24px !important; box-shadow: none !important; backdrop-filter: none !important;
+  transition: border-color 0.15s, background-color 0.15s, box-shadow 0.15s;
+}
+.typebot-input:focus-within { background: #ffffff !important; border-color: #4f46e5 !important; box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.14) !important; }
+.typebot-input input, .typebot-input textarea { color: #111827 !important; font-size: 14.5px; padding: 12px 6px 12px 16px !important; }
+.typebot-input input::placeholder, .typebot-input textarea::placeholder { color: #9ca3af !important; opacity: 1; }
+/* the send button: a round arrow */
+.typebot-input-form .typebot-button {
+  flex: none; width: 42px; height: 42px; padding: 0 !important; border-radius: 999px !important; border: 0 !important; font-size: 0 !important; color: transparent !important;
+  background: #4f46e5 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 19V5M5 12l7-7 7 7'/%3E%3C/svg%3E") center / 20px no-repeat !important;
+  box-shadow: 0 2px 6px rgba(79, 70, 229, 0.35) !important; filter: none !important;
+}
+.typebot-input-form .typebot-button:hover { background-color: #4338ca !important; }
+.typebot-input-form .typebot-button:disabled { opacity: 0.5 !important; }
+.typebot-input-form .typebot-button svg { display: none !important; }

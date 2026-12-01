@@ -53,6 +53,8 @@ from api.product.subaccounts_router import router as product_subaccounts_router
 from api.product.ivr_router import public as ivr_callbacks_router
 from api.product.ivr_router import router as product_ivr_router
 from api.product.swarvo_tts_router import router as product_swarvo_tts_router
+from api.product.support_bot_router import bot as support_bot_router
+from api.product.support_bot_router import router as product_support_router
 from api.product.router import router as product_router
 from api.services.integrations import all_routers
 
@@ -98,6 +100,8 @@ router.include_router(product_ivr_router)
 router.include_router(product_followups_router)
 router.include_router(product_subaccounts_router)
 router.include_router(ivr_callbacks_router)
+router.include_router(product_support_router)
+router.include_router(support_bot_router)
 router.include_router(product_pixels_admin_router)
 router.include_router(product_swarvo_tts_router)
 router.include_router(product_calls_router)

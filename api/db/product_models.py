@@ -485,6 +485,12 @@ class ProductSupportMessageModel(Base):
     subject = Column(String(160), nullable=False)
     body = Column(String(4000), nullable=False)
     created_at = Column(DateTime(timezone=True), default=_now)
+    # A support request: from the help form or the chat assistant. The team answers it and closes it.
+    topic = Column(String(24), nullable=True)
+    status = Column(String(8), nullable=False, default="open")  # open | closed
+    source = Column(String(8), nullable=False, default="form")  # form | bot
+    reply = Column(String(2000), nullable=True)  # what the team wrote back
+    updated_at = Column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (Index("ix_product_support_messages_ws", "workspace_id", "id"),)
 
