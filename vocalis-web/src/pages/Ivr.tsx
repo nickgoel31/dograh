@@ -4,7 +4,7 @@ import { toast } from 'sonner'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Badge, Button, Card, Dialog, Field, Input, Select, Switch, Textarea } from '@/components/ui'
 import { EmptyState, PageHeader, StatCard, TableSkeleton } from '@/components/shared'
-import { ArrowLeft, ArrowRight, Check, Phone, Plus, Trash2 } from '@/components/icons'
+import { ArrowLeft, ArrowRight, Check, Download, Phone, Plus, Trash2 } from '@/components/icons'
 import { http } from '@/lib/api/http'
 import { ivrApi, type Ivr, type IvrFlow, type IvrNode, type IvrSettings, type IvrStep } from '@/lib/api/ivr'
 import { cn, money } from '@/lib/utils'
@@ -244,21 +244,83 @@ export function IvrBuilderPage() {
 }
 
 /* ---------------- calls ---------------- */
+const EVENT: Record<string, string> = { start: 'Call reached this step', input: 'Caller answered', no_input: 'Caller said nothing', next: 'Moved on', voicemail: 'Left a voicemail', time_limit: 'Cut at the time limit', dial_ended: 'Transfer ended' }
+const fullTime = (iso: string | null) => (iso ? new Date(iso).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' }) : '')
+
 export function IvrCallsPage() {
-  const q = useQuery({ queryKey: ['ivr-calls'], queryFn: () => ivrApi.calls() })
+  const [f, setF] = React.useState({ ivr: '', outcome: '', search: '', start: '', end: '' })
+  const [openId, setOpenId] = React.useState<number | null>(null)
+  const [exporting, setExporting] = React.useState(false)
+  const menus = useQuery({ queryKey: ['ivrs'], queryFn: ivrApi.list })
+  const q = useQuery({ queryKey: ['ivr-calls', f], queryFn: () => ivrApi.callList(f) })
+  const filtered = Object.values(f).some(Boolean)
+  const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.value })
+  async function exportCsv() {
+    setExporting(true)
+    try {
+      const blob = await ivrApi.exportCalls(f)
+      const a = document.createElement('a')
+      a.href = URL.createObjectURL(blob); a.download = 'ivr-calls.csv'; document.body.appendChild(a); a.click(); a.remove()
+      setTimeout(() => URL.revokeObjectURL(a.href), 2000)
+    } catch (e) { say(e) } finally { setExporting(false) }
+  }
   return (
     <>
-      <PageHeader title="IVR calls" subtitle="Every call into your menus: the path the caller took, voicemails and what it cost." />
-      {q.isPending ? <TableSkeleton rows={4} /> : !q.data?.length ? <EmptyState emoji="📞" title="No calls yet" text="When a number connected to a menu gets a call, it shows up here." /> : (
+      <PageHeader title="IVR calls" subtitle="Every call into your menus: the path the caller took, what they pressed, voicemails and what it cost. Click a call for the full story."
+        actions={<Button onClick={exportCsv} disabled={exporting || !q.data?.length}><Download size={14} />{exporting ? 'Preparing…' : 'Export to spreadsheet'}</Button>} />
+      <div className="mb-4 grid grid-cols-2 gap-2 md:grid-cols-5">
+        <Input placeholder="Search a number" value={f.search} onChange={set('search')} aria-label="Search a number" />
+        <Select value={f.ivr} onChange={set('ivr')} aria-label="Menu"><option value="">All menus</option>{menus.data?.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</Select>
+        <Select value={f.outcome} onChange={set('outcome')} aria-label="Outcome"><option value="">Any outcome</option>{Object.entries(OUTCOME).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</Select>
+        <Input type="date" value={f.start} onChange={set('start')} aria-label="From date" />
+        <Input type="date" value={f.end} onChange={set('end')} aria-label="To date" />
+      </div>
+      {q.isPending ? <TableSkeleton rows={4} /> : !q.data?.length ? <EmptyState emoji="📞" title={filtered ? 'No calls match' : 'No calls yet'} text={filtered ? 'Try clearing a filter.' : 'When a number connected to a menu gets a call, it shows up here.'} /> : (
         <Card className="divide-y">
           {q.data.map((c) => (
-            <div key={c.id} className="flex flex-wrap items-center justify-between gap-3 p-4 text-sm">
+            <button key={c.id} onClick={() => setOpenId(c.id)} className="flex w-full flex-wrap items-center justify-between gap-3 p-4 text-left text-sm transition hover:bg-muted/50">
               <div className="min-w-0"><div className="font-medium">{c.from || 'Unknown caller'} <span className="text-soft">→ {c.ivr}</span></div>
-                <div className="text-xs text-soft">{when(c.started)} · {mins(c.seconds)} · {OUTCOME[c.outcome] ?? c.outcome}</div></div>
-              <div className="flex items-center gap-3">{c.voicemail_url && <audio controls preload="none" src={c.voicemail_url} className="h-8 max-w-[220px]" />}<span className="num text-soft">{c.billed ? money(c.cost) : 'Not billed yet'}</span></div>
-            </div>))}
+                <div className="text-xs text-soft">{when(c.started)} · {mins(c.seconds)} · {OUTCOME[c.outcome] ?? c.outcome}{c.pressed.length ? ` · Pressed ${c.pressed.join(', ')}` : ''}{c.voicemail_url ? ' · 🎙️ Voicemail' : ''}</div></div>
+              <span className="num text-soft">{c.billed ? money(c.cost) : 'Not billed yet'}</span>
+            </button>))}
         </Card>)}
+      <CallDetail id={openId} onClose={() => setOpenId(null)} />
     </>
+  )
+}
+
+function CallDetail({ id, onClose }: { id: number | null; onClose: () => void }) {
+  const q = useQuery({ queryKey: ['ivr-call', id], queryFn: () => ivrApi.call(id!), enabled: id != null })
+  const c = q.data
+  const answers = Object.entries(c?.answers ?? {})
+  return (
+    <Dialog open={id != null} onOpenChange={(o) => !o && onClose()} side title={c ? `${c.from || 'Unknown caller'} → ${c.ivr}` : 'Call details'} description={c ? `${fullTime(c.started)} · ${mins(c.seconds)} · ${OUTCOME[c.outcome] ?? c.outcome}` : undefined}>
+      <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-5 text-sm">
+        {q.isPending || !c ? <TableSkeleton rows={3} /> : (<>
+          <div className="grid grid-cols-2 gap-3">
+            <div><div className="text-xs text-soft">Caller</div><div className="num">{c.from || 'Unknown'}</div></div>
+            <div><div className="text-xs text-soft">Number called</div><div className="num">{c.to || '—'}</div></div>
+            <div><div className="text-xs text-soft">Length</div><div>{mins(c.seconds)}</div></div>
+            <div><div className="text-xs text-soft">Cost</div><div className="num">{c.billed ? money(c.cost) : 'Not billed yet'}</div></div>
+          </div>
+          {c.voicemail_url && <div><div className="mb-1.5 text-xs font-medium text-soft">Voicemail</div><audio controls preload="none" src={c.voicemail_url} className="w-full" /><a href={c.voicemail_url} target="_blank" rel="noreferrer" className="mt-1 inline-block text-xs text-primary underline">Open or download the recording</a></div>}
+          {answers.length > 0 && <div><div className="mb-1.5 text-xs font-medium text-soft">Answers the caller gave</div><div className="rounded-xl border p-3">{answers.map(([k, v]) => <div key={k} className="flex justify-between gap-3"><span className="text-soft">{k}</span><span className="num">{v}</span></div>)}</div></div>}
+          <div><div className="mb-2 text-xs font-medium text-soft">What happened, step by step</div>
+            {!c.steps.length ? <p className="text-soft">No steps were recorded for this call.</p> : (
+              <ol className="space-y-3 border-l pl-4">
+                {c.steps.map((s, i) => (
+                  <li key={i} className="relative">
+                    <span className="absolute -left-[21px] top-1.5 h-2 w-2 rounded-full bg-primary" />
+                    <div className="font-medium">{s.label}</div>
+                    <div className="text-xs text-soft">{s.at ? new Date(s.at).toLocaleTimeString('en-IN') : ''}{s.at ? ' · ' : ''}{EVENT[s.event ?? ''] ?? s.event}</div>
+                    {s.digits && <div className="mt-1"><Badge>Pressed {s.digits}</Badge></div>}
+                    {s.speech && <div className="mt-1 text-xs">Said: “{s.speech}”</div>}
+                  </li>))}
+              </ol>)}
+          </div>
+        </>)}
+      </div>
+    </Dialog>
   )
 }
 

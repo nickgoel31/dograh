@@ -11,7 +11,11 @@ export type IvrFlow = { start: string; nodes: Record<string, IvrNode> }
 export type IvrSettings = { voice: string; language: string; pulse: 30 | 60; max_seconds: number | null; hours: { enabled: boolean; tz: string; windows: { days: number[]; start: string; end: string }[]; closed_message: string } | null; paused_message: string }
 export type Ivr = { id: string; name: string; status: 'draft' | 'live' | 'paused'; flow: IvrFlow; settings: IvrSettings; problems: string[]; numbers: string[]; calls: number; pulse_locked?: boolean; updated: string | null }
 export type IvrOptions = { voices: { id: string; label: string; languages: string[] }[]; languages: Record<string, string>; types: string[]; pricing: { pulse: number; per_minute: number }[] }
-export type IvrCall = { id: number; ivr: string; ivr_id: string; from: string; to: string; started: string | null; seconds: number; outcome: string; path: string[]; voicemail_url: string | null; cost: number; billed: boolean }
+export type IvrCall = { id: number; ivr: string; ivr_id: string; from: string; to: string; started: string | null; seconds: number; outcome: string; path: string[]; pressed: string[]; voicemail_url: string | null; cost: number; billed: boolean }
+export type IvrCallStep = { at: string | null; node: string; label: string; type: string | null; event: string | null; digits: string; speech: string }
+export type IvrCallDetail = IvrCall & { steps: IvrCallStep[]; answers: Record<string, string>; minutes: number; agent_run: number | null }
+export type IvrCallFilter = { ivr?: string; outcome?: string; search?: string; start?: string; end?: string }
+const qs = (f: IvrCallFilter) => { const p = new URLSearchParams(); Object.entries(f).forEach(([k, v]) => v && p.set(k, v)); const s = p.toString(); return s ? `?${s}` : '' }
 export type IvrAudio = { id: string; name: string; seconds: number; url: string; used_in: string[] }
 export type IvrStep = { say: (string | { audio: string; text: string })[]; then: { kind: string; node?: string; prompt?: string; audio?: string | null; digits?: boolean; speech?: boolean; number?: string; agent_id?: string; tries?: number }; trail: string[] }
 export type IvrOverview = { menus: number; calls: number; outcomes: Record<string, number>; spent: number }
@@ -28,6 +32,9 @@ export const ivrApi = {
   simulate: (id: string, b: { node?: string; digits?: string; speech?: string; tries?: number; vars?: Record<string, string>; open?: boolean }) => http<IvrStep>(`/ivr/${id}/simulate`, { method: 'POST', json: b }),
   testCall: (id: string, number: string, mine: boolean) => http<{ ok: boolean; from: string }>(`/ivr/${id}/test-call`, { method: 'POST', json: { number, mine } }),
   calls: (id?: string) => http<IvrCall[]>(id ? `/ivr/${id}/calls` : '/ivr/calls'),
+  callList: (f: IvrCallFilter, offset = 0) => http<IvrCall[]>(`/ivr/calls${qs(f)}${qs(f) ? '&' : '?'}limit=200&offset=${offset}`),
+  call: (id: number) => http<IvrCallDetail>(`/ivr/calls/${id}`),
+  exportCalls: (f: IvrCallFilter) => http<Blob>(`/ivr/calls/export${qs(f)}`, { blob: true }),
   audio: () => http<IvrAudio[]>('/ivr/audio'),
   addAudio: (name: string, wav: Blob) => http<IvrAudio>(`/ivr/audio?name=${encodeURIComponent(name)}`, { method: 'POST', body: wav, headers: { 'Content-Type': 'audio/wav' }, timeoutMs: 120000 }),
   removeAudio: (id: string) => http<void>(`/ivr/audio/${id}`, { method: 'DELETE' }),

@@ -223,6 +223,20 @@ async def test_build_publish_attach_and_take_a_call(client):
     calls = (await client.get(f"/product/ivr/{pid}/calls", headers=h)).json()
     assert len(calls) == 1 and calls[0]["outcome"] == "voicemail" and calls[0]["voicemail_url"] == "https://rec.test/a.mp3"
     assert calls[0]["from"] == "+919800000001" and calls[0]["path"][:2] == ["hours", "main"]
+    assert calls[0]["pressed"] == ["3"]
+
+    # the full story of one call, filters, and the spreadsheet
+    d = (await client.get(f"/product/ivr/calls/{calls[0]['id']}", headers=h)).json()
+    assert d["voicemail_url"] == "https://rec.test/a.mp3" and d["steps"][1]["label"] == "Main menu"
+    assert any(s["digits"] == "3" and s["event"] == "input" for s in d["steps"])
+    assert (await client.get("/product/ivr/calls/99999", headers=h)).status_code == 404
+    assert len((await client.get("/product/ivr/calls?outcome=voicemail&search=9800", headers=h)).json()) == 1
+    assert (await client.get("/product/ivr/calls?outcome=hangup", headers=h)).json() == []
+    assert (await client.get("/product/ivr/calls?start=2999-01-01", headers=h)).json() == []
+    assert (await client.get("/product/ivr/calls?start=nope", headers=h)).status_code == 400
+    csv_ = await client.get("/product/ivr/calls/export?outcome=voicemail", headers=h)
+    assert csv_.status_code == 200 and "attachment" in csv_.headers["content-disposition"]
+    assert "Keys pressed" in csv_.text and "+919800000001" in csv_.text and "https://rec.test/a.mp3" in csv_.text and "Main menu" in csv_.text
 
     # billed once, in 30-second blocks, and only after the call has been quiet for a while
     client.wallet.balance = 100.0
