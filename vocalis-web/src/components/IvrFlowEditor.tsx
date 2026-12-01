@@ -110,19 +110,20 @@ export function IvrFlowEditor({ flow, agents, selected: sel, onSelect, onChange 
   const dragRef = React.useRef<Drag | null>(null)
   const canvas = React.useRef<HTMLDivElement>(null)
   const [zoom, setZoom] = React.useState(1)
-  /** Shrink the map just enough that the whole call fits across the screen. */
-  const fit = React.useCallback(() => {
-    setZoom(1)
-    requestAnimationFrame(() => requestAnimationFrame(() => { const c = canvas.current; if (c) setZoom(Math.max(0.7, Math.min(1, +(c.clientWidth / c.scrollWidth).toFixed(2)))) }))
-  }, [])
+  // The map is scaled with a transform, so its own size never depends on the zoom: fitting it cannot change what it measures, and so cannot loop.
+  const inner = React.useRef<HTMLDivElement>(null)
+  const [box, setBox] = React.useState({ w: 0, h: 0, avail: 0 })
   const zoomed = React.useRef(false) // once you zoom by hand, the map stops refitting itself
+  const fitTo = (w: number, avail: number) => (w > 0 && avail > 0 ? Math.max(0.7, Math.min(1, Math.floor((avail / w) * 20) / 20)) : 1) // whole 5% steps, so it settles
   React.useEffect(() => {
-    const c = canvas.current; if (!c) return
-    let t = 0
-    const ro = new ResizeObserver(() => { window.clearTimeout(t); t = window.setTimeout(() => { if (!zoomed.current) fit() }, 120) })
-    ro.observe(c)
-    return () => { ro.disconnect(); window.clearTimeout(t) }
-  }, [fit])
+    const el = inner.current, c = canvas.current; if (!el || !c) return
+    const read = () => setBox((b) => { const w = el.offsetWidth, h = el.offsetHeight, avail = c.clientWidth; return Math.abs(b.w - w) < 2 && Math.abs(b.h - h) < 2 && Math.abs(b.avail - avail) < 8 ? b : { w, h, avail } })
+    read()
+    const ro = new ResizeObserver(read); ro.observe(el); ro.observe(c)
+    return () => ro.disconnect()
+  }, [])
+  React.useEffect(() => { if (!zoomed.current) setZoom(fitTo(box.w, box.avail)) }, [box.w, box.avail])
+  const fit = () => { zoomed.current = false; setZoom(fitTo(box.w, box.avail)) }
   const nodes = flow.nodes
   const reachable = React.useMemo(() => below(flow, flow.start), [flow])
   const loose = Object.keys(nodes).filter((k) => !reachable.has(k))
@@ -279,8 +280,9 @@ export function IvrFlowEditor({ flow, agents, selected: sel, onSelect, onChange 
         <p className="mt-1 rounded-xl bg-muted/70 p-2.5 text-[11.5px] leading-snug text-soft"><b className="text-ink">Tip:</b> drag a step onto a dashed spot, or onto another step to put it just before. Click a step to edit it.</p>
       </aside>
       <div className="relative min-h-[460px] min-w-0 flex-1 lg:min-h-0">
-        <div ref={canvas} className="absolute inset-0 overflow-auto bg-muted/60" style={dots}>
-          <div className="w-max min-w-full p-8 pb-28" style={{ zoom }}>
+        <div ref={canvas} className="absolute inset-0 overflow-auto bg-muted/60 [scrollbar-gutter:stable]" style={dots}>
+          <div style={box.w ? { width: box.w * zoom, height: box.h * zoom } : undefined}>
+          <div ref={inner} className="w-max p-8 pb-28" style={{ transform: `scale(${zoom})`, transformOrigin: '0 0' }}>
             {renderNode(flow.start)}
             {(loose.length > 0 || (drag && reachable.size > 0)) && (
               <div onDragOver={(e) => { if (dragRef.current) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; setOver('loose') } }} onDragLeave={() => leave('loose')} onDrop={dropLoose}
@@ -294,12 +296,13 @@ export function IvrFlowEditor({ flow, agents, selected: sel, onSelect, onChange 
                   </div>) })}</div>
               </div>)}
           </div>
+          </div>
         </div>
         <div className="absolute bottom-4 left-4 flex items-center gap-0.5 rounded-xl border bg-surface p-1 text-[13px] shadow-card" role="group" aria-label="Zoom">
           <button type="button" onClick={() => { zoomed.current = true; setZoom((z) => Math.max(0.4, +(z - 0.1).toFixed(1))) }} className="h-7 w-7 rounded-lg font-medium hover:bg-muted" aria-label="Zoom out">−</button>
           <button type="button" onClick={() => { zoomed.current = true; setZoom(1) }} className="h-7 min-w-[3rem] rounded-lg px-1 text-xs font-medium text-soft hover:bg-muted" title="Back to 100%">{Math.round(zoom * 100)}%</button>
           <button type="button" onClick={() => { zoomed.current = true; setZoom((z) => Math.min(1.4, +(z + 0.1).toFixed(1))) }} className="h-7 w-7 rounded-lg font-medium hover:bg-muted" aria-label="Zoom in">+</button>
-          <button type="button" onClick={() => { zoomed.current = false; fit() }} className="h-7 rounded-lg px-2 text-xs font-medium text-soft hover:bg-muted" title="Fit the whole menu on screen">Fit</button>
+          <button type="button" onClick={fit} className="h-7 rounded-lg px-2 text-xs font-medium text-soft hover:bg-muted" title="Fit the whole menu on screen">Fit</button>
         </div>
         {drag?.kind === 'move' && (
           <div onDragOver={(e) => { if (dragRef.current) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; setOver('trash') } }} onDragLeave={() => leave('trash')} onDrop={dropTrash}
