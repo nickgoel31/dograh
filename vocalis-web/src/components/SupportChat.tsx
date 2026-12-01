@@ -5,8 +5,8 @@ import { USE_MOCKS } from '@/lib/api'
 import { useUI } from '@/store/ui'
 
 /** The Typebot flow behind the chat bubble, and the server it runs on. Point these at another flow without a code change. */
-const BOT: string = import.meta.env.VITE_SUPPORT_BOT ?? 'open-ai-assistant-chat-ufibgmc'
-const HOST: string = import.meta.env.VITE_SUPPORT_BOT_HOST ?? 'https://bot.swarvoai.com'
+const BOT: string = import.meta.env.VITE_SUPPORT_BOT || 'open-ai-assistant-chat-ufibgmc'
+const HOST: string = import.meta.env.VITE_SUPPORT_BOT_HOST || 'https://bot.swarvoai.com'
 const HOURS = 3600 * 1000
 
 type Session = { token: string; name: string; email: string; workspace: string }

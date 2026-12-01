@@ -18,8 +18,8 @@ answers questions from the help articles, and files a real support request (with
    `python scripts/typebot/build_support_bot.py --api https://app.swarvoai.com --ollama http://ollama:11434/api/chat --model llama3.2:1b`
    - `--api` is where the Swarvo API lives (Typebot's server calls it, so it must be reachable from there).
    - `--ollama` and `--model` are your own model. A 3B model such as `llama3.2:3b` follows the rules and Hinglish much better than 1B, if your server can run it.
-4. **Publish** the typebot, copy its public id (the last part of its link), and put it in the web app's environment:
-   `VITE_SUPPORT_BOT=<public id>` (and `VITE_SUPPORT_BOT_HOST=https://bot.swarvoai.com` if your Typebot lives elsewhere). Rebuild the web app.
+4. **Publish** the typebot, then find its public id: in Typebot click **Share**; the link looks like `https://bot.swarvoai.com/<public-id>`, and the public id is the last part (you can edit it there). On the server that builds the web app, add it to the `.env` next to `docker-compose.yaml`:
+   `SUPPORT_BOT_ID=<public-id>` (and `SUPPORT_BOT_HOST=https://bot.swarvoai.com` only if your Typebot lives somewhere else). Then rebuild: `~/deploy.sh vocalis`. Left empty, the web app uses its built-in default bot.
 5. **Optional:** set `PRODUCT_SUPPORT_EMAIL=help@yourdomain.com` on the API so every new request is also emailed to your team (needs the SMTP settings the platform already uses for other emails).
 
 ## How it knows who is chatting
