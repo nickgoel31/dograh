@@ -80,6 +80,10 @@ class PixelSession:
 
         self.conn, self.run_id, self.row_id, self.workflow_id, self.owner_id = conn, run_id, row_id, workflow_id, owner_id
         self.socket = PixelSocket(conn.real)
+        self.socket.timings.label = f"pixel {conn.device_id} run {run_id}"
+        self.socket.timings.others = lambda: (len(_LIVE), sum(1 for c in list(_LIVE.values()) if c.session is not None))
+        self.socket.timings.mark_trigger("touch")
+        self.monitor_task: asyncio.Task | None = None
         self.started = time.monotonic()
         self.last_activity = self.started
         self.accepting_audio = False  # the microphone is ignored until the greeting has been spoken
@@ -95,13 +99,36 @@ class PixelSession:
         if kind == "rtf-bot-started-speaking":
             await self.conn.set_state("speaking")
         elif kind == "rtf-bot-stopped-speaking":
+            self.socket.timings.flush("reply finished")
             self.accepting_audio = True
             await self.conn.set_state("listening")
+        elif kind == "rtf-ttfb-metric":
+            seconds = (message.get("payload") or {}).get("ttfb_seconds")
+            if isinstance(seconds, (int, float)):
+                self.socket.timings.set_llm_ttfb(float(seconds))
 
     async def on_turn(self, what: str) -> None:
         self.last_activity = time.monotonic()
+        if what == "user_stopped":
+            self.socket.timings.mark_trigger("the end of the person's turn")
         if what == "user_stopped" and self.conn.state == "listening":
             await self.conn.set_state("thinking")
+
+    async def monitor_loop(self) -> None:
+        """Measures how late this server runs a 50 ms timer during a conversation: a late timer means something held up the event loop (the model, the voice, or
+        a heavy task on the same worker), which also delays the device's pings."""
+        from api.services.pipecat.pixel_transport import LOOP_LAG_WARN_SECONDS
+
+        last = time.monotonic()
+        while not self.ended.is_set():
+            await asyncio.sleep(0.05)
+            now = time.monotonic()
+            lag = max(0.0, now - last - 0.05)
+            last = now
+            t = self.socket.timings
+            t.loop_lag_max = max(t.loop_lag_max, lag)
+            if lag > LOOP_LAG_WARN_SECONDS:
+                logger.warning(f"[pixel {self.conn.device_id}] the server was held up for {lag * 1000:.0f} ms (the event loop was blocked)")
 
     def request_end(self, reason: str) -> None:
         if not self.reason:
@@ -135,6 +162,7 @@ class PixelSession:
         finally:
             unregister_ws_sender(self.run_id)
             unregister_turn_hook(self.run_id)
+            self.socket.timings.flush("conversation ended")
             self.ended.set()
             await self.conn.session_over(self)
 
@@ -199,6 +227,7 @@ class PixelConnection:
 
     # ---- conversations
     async def start_session(self) -> None:
+        touched = time.monotonic()
         if self.session is not None:  # a new touch while one is running: the old one ends first
             old = self.session
             old.request_end("restart")
@@ -213,11 +242,16 @@ class PixelConnection:
             self.state = "idle"
             return
         self.session = why
+        why.socket.timings.trigger_at = touched  # the touch itself, not when the checks and the run were done
         self.end_sent = False
         self.state = "idle"
         await self.set_state("listening")
         why.task = asyncio.create_task(why.run())
         why.watch_task = asyncio.create_task(why.watch())
+        why.monitor_task = asyncio.create_task(why.monitor_loop())
+        live = len(_LIVE)
+        running = sum(1 for c in list(_LIVE.values()) if c.session is not None)
+        logger.info(f"[pixel {self.device_id}] touch received, conversation opened in {time.monotonic() - touched:.2f}s (checks and run, before any audio) (run {why.run_id}); devices connected {live}, conversations running {running}")
 
     async def _open(self) -> "PixelSession | str":
         """Checks, then the run. A short reason code when the device can't talk (not activated, no agent, no money)."""
@@ -253,6 +287,8 @@ class PixelConnection:
         """The pipeline finished (the person left, a cap was hit, or the agent hung up): record it and tell the device."""
         if session.watch_task:
             session.watch_task.cancel()
+        if session.monitor_task:
+            session.monitor_task.cancel()
         seconds = int(time.monotonic() - session.started)
         try:
             async with D().session_factory() as s:

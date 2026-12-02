@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import time
 
 from loguru import logger
@@ -37,6 +38,7 @@ class PixelSocket:
         self._in: asyncio.Queue = asyncio.Queue(maxsize=queue_limit)  # ~16 s of 20 ms packets: a stalled pipeline cannot grow without limit
         self.headers: dict = {}
         self._closed = False
+        self.timings = ReplyTimings()  # filled in by the transport and the conversation, written to the log once per reply
 
     # --- what the transport reads
     @property
@@ -108,39 +110,179 @@ class PixelFrameSerializer(FrameSerializer):
         return None
 
 
-HEAD_START_SECONDS = 1.0  # audio sent in one burst at the start of each reply, so the device has a buffer before playback
-NEW_REPLY_GAP = 0.3  # a pause this long in the audio stream means a new reply (or a stall) begins
-PACE_FACTOR = 2.0  # after the head start, send at least this much faster than real time
+def _ms(name: str, default: float) -> float:
+    try:
+        return max(0.0, float(os.getenv(name, default))) / 1000.0
+    except ValueError:
+        return default / 1000.0
 
 
-def _install_pacing(transport: FastAPIWebsocketTransport) -> None:
-    """Replace the transport's 'simulate playback' sleep: a 1 s head start per reply, then faster than real time, never slower."""
-    out = transport.output()
-    state = {"credit": 0.0, "last": 0.0}
+LEAD_SECONDS = _ms("PRODUCT_PIXEL_LEAD_MS", 350)  # audio kept ahead of what the device has played: sent at once at the start of a reply, then held at this
+PREBUFFER_SECONDS = _ms("PRODUCT_PIXEL_PREBUFFER_MS", 500)  # the first byte of a reply waits until this much speech is ready (a slow voice provider)
+PREBUFFER_WAIT_SECONDS = _ms("PRODUCT_PIXEL_PREBUFFER_WAIT_MS", 800)  # ...but never longer than this
+SLOW_GAP_SECONDS = 0.25  # a gap between two sends longer than this is worth a warning
+LOOP_LAG_WARN_SECONDS = 0.25  # the server did nothing else for this long: something blocked the event loop
 
-    async def pace() -> None:
-        now = time.monotonic()
-        if now - state["last"] > NEW_REPLY_GAP or out._next_send_time == 0:
-            state["credit"] = HEAD_START_SECONDS
-            out._next_send_time = 0
-        state["last"] = now
-        chunk_s = out.audio_chunk_size / out.sample_rate / 2  # seconds of audio in the chunk just sent (16-bit samples)
-        if state["credit"] > 0:
-            state["credit"] -= chunk_s
-            return  # head start: no sleep
-        wait = max(0.0, out._next_send_time - time.monotonic())
-        if wait:
-            await asyncio.sleep(wait)
-            out._next_send_time += chunk_s / PACE_FACTOR
+
+class AudioPacer:
+    """Keeps the device's buffer about ``lead`` seconds ahead of what it has played: the first ``lead`` of a reply goes out at once, the rest at the
+    speed of playback, so audio is never sent in one burst followed by silence. If the device has played everything it was given, the next
+    chunk starts a new lead."""
+
+    def __init__(self, lead: float):
+        self.lead = lead
+        self.reset()
+
+    def reset(self) -> None:
+        self.t0: float | None = None  # when the device started playing this stretch of audio
+        self.sent = 0.0  # seconds of audio given to the device since then
+
+    def starting(self, now: float) -> bool:
+        """True when the device has nothing left to play: a new reply, or it ran dry."""
+        return self.t0 is None or now - self.t0 >= self.sent
+
+    def begin(self, now: float) -> None:
+        if self.starting(now):
+            self.t0, self.sent = now, 0.0
+
+    def after_send(self, now: float, seconds: float) -> float:
+        """Seconds to wait before the next chunk so the device is not given more than ``lead`` of audio ahead of its playback."""
+        self.sent += seconds
+        ahead = self.sent - (now - (self.t0 if self.t0 is not None else now))
+        return max(0.0, ahead - self.lead)
+
+
+class ReplyTimings:
+    """What happened to each reply, for the server log: the trigger (touch or the end of the person's turn), when the model and the voice answered,
+    when the first audio went out, and how even the sending was."""
+
+    def __init__(self):
+        self.label = "pixel"
+        self.others = lambda: (0, 0)  # (devices connected to this server, conversations running)
+        self.loop_lag_max = 0.0
+        self.trigger: str | None = None
+        self.trigger_at = 0.0
+        self.llm_ttfb: float | None = None
+        self._clear()
+
+    def _clear(self) -> None:
+        self.arrived_at: float | None = None  # the first speech chunk reached the transport (the voice's first byte)
+        self.first_sent_at: float | None = None
+        self.last_before = 0.0
+        self.chunks = 0
+        self.audio_s = 0.0
+        self.max_gap = 0.0
+        self.gap_sum = 0.0
+        self.slow_gaps = 0
+        self.max_send = 0.0
+        self.held = 0.0  # seconds the first byte was held to build a buffer
+        self.underruns = 0
+        self.wall0 = time.monotonic()
+        self.cpu0 = time.process_time()
+        self.loop_lag_max = 0.0
+
+    def mark_trigger(self, what: str) -> None:
+        self.trigger, self.trigger_at = what, time.monotonic()
+
+    def set_llm_ttfb(self, seconds: float) -> None:
+        self.llm_ttfb = seconds
+
+    def audio_arrived(self, now: float) -> None:
+        if self.arrived_at is None:
+            self.arrived_at = now
+
+    def sent(self, before: float, took: float, seconds: float) -> None:
+        if self.first_sent_at is None:
+            self.first_sent_at = before
         else:
-            out._next_send_time = time.monotonic() + chunk_s / PACE_FACTOR
+            gap = before - self.last_before
+            self.gap_sum += gap
+            self.max_gap = max(self.max_gap, gap)
+            if gap > SLOW_GAP_SECONDS:
+                self.slow_gaps += 1
+        self.last_before = before
+        self.max_send = max(self.max_send, took)
+        self.chunks += 1
+        self.audio_s += seconds
 
-    out._write_audio_sleep = pace
+    def flush(self, why: str = "done") -> None:
+        """Write the line for the reply that just ended, then start counting the next one."""
+        if self.chunks == 0:
+            self._clear()
+            return
+        rel = lambda t: f"{(t - self.trigger_at):.2f}s" if (t is not None and self.trigger) else "?"  # noqa: E731
+        wall = max(time.monotonic() - self.wall0, 1e-3)
+        cpu = (time.process_time() - self.cpu0) / wall * 100
+        live, running = self.others()
+        avg = (self.gap_sum / (self.chunks - 1) * 1000) if self.chunks > 1 else 0.0
+        line = (f"[{self.label}] reply after {self.trigger or 'start'}: model first token {self.llm_ttfb:.2f}s, " if self.llm_ttfb is not None else f"[{self.label}] reply after {self.trigger or 'start'}: model first token ?, ")
+        line += (f"voice first byte at {rel(self.arrived_at)}, first audio sent at {rel(self.first_sent_at)} (held {self.held:.2f}s to build a buffer) | "
+                 f"{self.chunks} chunks, {self.audio_s:.1f}s of speech, average gap {avg:.0f} ms, largest gap {self.max_gap * 1000:.0f} ms, "
+                 f"gaps over {int(SLOW_GAP_SECONDS * 1000)} ms: {self.slow_gaps}, slowest send {self.max_send * 1000:.0f} ms, ran dry: {self.underruns} | "
+                 f"server: loop lag {self.loop_lag_max * 1000:.0f} ms, process cpu {cpu:.0f}%, devices connected {live}, conversations running {running} ({why})")
+        (logger.warning if (self.max_gap > SLOW_GAP_SECONDS or self.loop_lag_max > LOOP_LAG_WARN_SECONDS or self.max_send > SLOW_GAP_SECONDS) else logger.info)(line)
+        self.llm_ttfb = None
+        self._clear()
+
+
+async def _prebuffer(out, first_chunk_seconds: float) -> float:
+    """Hold the first byte of a reply until PREBUFFER_SECONDS of speech is waiting (or the reply is already all here, or the wait is up), so a
+    slow voice provider does not make the device play, run dry and wait. Returns how long it waited."""
+    if PREBUFFER_SECONDS <= 0:
+        return 0.0
+    started = time.monotonic()
+    while True:
+        queue = getattr(out._media_senders.get(None), "_audio_queue", None)  # replaced after an interruption: always read it fresh
+        if queue is None:
+            break
+        waiting = list(getattr(queue, "_queue", ()))
+        ready = first_chunk_seconds + sum(len(f.audio) for f in waiting if isinstance(f, OutputAudioRawFrame)) / (RATE * 2)
+        reply_is_whole = any(not isinstance(f, OutputAudioRawFrame) for f in waiting)  # something after the speech is already queued
+        if ready >= PREBUFFER_SECONDS or reply_is_whole or time.monotonic() - started >= PREBUFFER_WAIT_SECONDS:
+            break
+        await asyncio.sleep(0.01)
+    return time.monotonic() - started
+
+
+def _install_pacing(transport: FastAPIWebsocketTransport, timings: ReplyTimings | None = None) -> None:
+    """Replace the transport's 'simulate playback' sleep: build a small buffer first, then send at the speed of playback, keeping that lead."""
+    out = transport.output()
+    pacer = AudioPacer(LEAD_SECONDS)
+    timings = timings or ReplyTimings()
+    original = out.write_audio_frame
+
+    async def no_sleep() -> None:
+        return None
+
+    out._write_audio_sleep = no_sleep  # pacing happens below, after each chunk is sent
+
+    async def write_audio_frame(frame) -> bool:
+        now = time.monotonic()
+        if out._next_send_time == 0:  # the transport zeroes this on an interruption (and it starts at 0): the device flushed what it had
+            pacer.reset()
+            out._next_send_time = now
+        seconds = len(frame.audio) / (RATE * 2)
+        timings.audio_arrived(now)
+        if pacer.starting(now):
+            if timings.chunks > 0:
+                timings.underruns += 1  # the device played everything and had to wait for more
+            timings.held += await _prebuffer(out, seconds)
+        before = time.monotonic()
+        pacer.begin(before)
+        ok = await original(frame)
+        after = time.monotonic()
+        timings.sent(before, after - before, seconds)
+        delay = pacer.after_send(after, seconds)
+        if delay > 0:
+            await asyncio.sleep(delay)
+        return ok
+
+    out.write_audio_frame = write_audio_frame
 
 
 def create_pixel_transport(socket: PixelSocket) -> FastAPIWebsocketTransport:
     transport = _make_pixel_transport(socket)
-    _install_pacing(transport)
+    _install_pacing(transport, socket.timings)
     return transport
 
 

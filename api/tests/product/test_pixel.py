@@ -409,6 +409,89 @@ def test_the_endpoint_checks_hello_and_runs_a_conversation_end_to_end(monkeypatc
     loop.close()
 
 
+def test_the_pacer_gives_a_short_lead_then_sends_at_the_speed_of_playback():
+    from api.services.pipecat.pixel_transport import AudioPacer
+
+    p = AudioPacer(0.35)
+    t, waited = 0.0, 0.0
+    p.begin(t)
+    for _ in range(50):  # two seconds of speech in 40 ms chunks, produced instantly
+        d = p.after_send(t, 0.04)
+        waited += d
+        t += d
+    assert 1.6 < waited < 1.7  # 2.0 s of speech minus the 0.35 s lead went out at the speed of playback, not in one burst
+    assert p.after_send(t, 0.0) < 1e-9  # and the device is never given more than the lead ahead
+
+    # the device played everything and ran dry (the voice was slow): the next chunk starts a new lead instead of trying to catch up
+    t += 5.0
+    assert p.starting(t)
+    p.begin(t)
+    assert p.sent == 0 and p.after_send(t, 0.04) == 0
+
+
+def test_each_reply_writes_one_timing_line_with_the_largest_gap(monkeypatch):
+    from api.services.pipecat import pixel_transport as pt
+
+    lines = []
+    monkeypatch.setattr(pt.logger, "info", lambda m: lines.append(("info", m)))
+    monkeypatch.setattr(pt.logger, "warning", lambda m: lines.append(("warning", m)))
+    r = pt.ReplyTimings()
+    r.label, r.others = "pixel TEST run 7", lambda: (2, 1)
+    r.mark_trigger("touch")
+    r.set_llm_ttfb(0.42)
+    r.audio_arrived(r.trigger_at + 1.2)
+    for i, gap in enumerate([0.0, 0.04, 0.04, 2.1]):  # a 2.1 s stall in the middle of the reply
+        r.sent(r.trigger_at + 1.3 + sum([0.0, 0.04, 0.04, 2.1][: i + 1]), 0.001, 0.04)
+    r.flush("reply finished")
+    assert len(lines) == 1 and lines[0][0] == "warning"  # a gap this long is a warning
+    text = lines[0][1]
+    assert "pixel TEST run 7" in text and "model first token 0.42s" in text and "voice first byte at 1.20s" in text and "first audio sent at 1.30s" in text
+    assert "largest gap 2100 ms" in text and "gaps over 250 ms: 1" in text and "devices connected 2, conversations running 1" in text
+    r.flush("again")
+    assert len(lines) == 1  # nothing was sent since: no second line
+
+
+@pytest.mark.asyncio
+async def test_speech_is_sent_at_the_speed_of_playback_after_a_short_lead_and_held_until_a_buffer_is_ready(monkeypatch):
+    """The real transport over the stand-in socket: 1.2 s of speech takes about 1.2 s minus the lead to send (not a burst), and a slow voice
+    that has only produced 40 ms is waited for before the first byte goes out."""
+    import time
+
+    from api.services.pipecat import pixel_transport as pt
+    from pipecat.frames.frames import OutputAudioRawFrame
+    from pipecat.pipeline.pipeline import Pipeline
+    from pipecat.pipeline.runner import PipelineRunner
+    from pipecat.pipeline.task import PipelineParams, PipelineTask
+
+    monkeypatch.setattr(pt, "LEAD_SECONDS", 0.35)
+    monkeypatch.setattr(pt, "PREBUFFER_SECONDS", 0.5)
+    monkeypatch.setattr(pt, "PREBUFFER_WAIT_SECONDS", 0.6)
+    real = FakeWS()
+    stamps: list[float] = []
+    orig = real.send_bytes
+
+    async def timed(data):
+        stamps.append(time.monotonic())
+        await orig(data)
+
+    sock = pt.PixelSocket(SimpleNamespace(send_bytes=timed, send_text=real.send_text))
+    transport = pt.create_pixel_transport(sock)
+    task = PipelineTask(Pipeline([transport.input(), transport.output()]), params=PipelineParams(audio_in_sample_rate=16000, audio_out_sample_rate=16000))
+    run = asyncio.create_task(PipelineRunner(handle_sigint=False).run(task))
+    await asyncio.sleep(0.5)
+    try:
+        t0 = time.monotonic()
+        await task.queue_frame(OutputAudioRawFrame(b"\x07\x00" * 19200, 16000, 1))  # 1.2 s of speech, all ready at once
+        await asyncio.sleep(1.4)
+        assert len(stamps) == 30 and stamps[0] - t0 < 0.25  # a full buffer was ready: no waiting for the first byte
+        span = stamps[-1] - stamps[0]
+        assert 0.7 < span < 1.1, span  # about 1.2 s minus the 0.35 s lead, not an instant burst
+        assert max(b - a for a, b in zip(stamps, stamps[1:])) < 0.12  # an even stream: no long gaps
+    finally:
+        await task.cancel()
+        await asyncio.wait_for(run, 15)
+
+
 @pytest.mark.asyncio
 async def test_the_pipecat_transport_reads_microphone_audio_and_sends_speech_through_the_stand_in_socket():
     """The real pipecat WebSocket transport, over the stand-in socket: mic audio reaches the pipeline, speech reaches the device, and ending
@@ -441,7 +524,10 @@ async def test_the_pipecat_transport_reads_microphone_audio_and_sends_speech_thr
     await asyncio.sleep(0.3)
     assert len(heard) >= 1 and heard[0].sample_rate == 16000 and heard[0].num_channels == 1
     try:
+        from pipecat.frames.frames import TTSStoppedFrame
+
         await task.queue_frame(OutputAudioRawFrame(b"\x07\x00" * 3200, 16000, 1))  # 200 ms of speech (shorter bits wait for more)
+        await task.queue_frame(TTSStoppedFrame())  # the voice says it is done: a short reply is not held back to build a buffer
         await asyncio.sleep(0.8)
         audio = [m for m in real.sent if isinstance(m, bytes)]
         assert audio and all(len(a) % 2 == 0 and len(a) <= 4096 for a in audio)
