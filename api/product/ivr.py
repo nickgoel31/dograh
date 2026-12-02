@@ -47,8 +47,10 @@ async def rate_for(session, ws: ProductWorkspaceModel, pulse: int) -> float:
     if ws.billing_mode == "shared" and ws.parent_workspace_id:
         payer = await session.get(ProductWorkspaceModel, ws.parent_workspace_id) or ws
     owner = await session.get(ProductBillingSettingsModel, payer.id)
-    if owner is not None and owner.ivr_rate is not None and owner.ivr_rate >= 0:
-        return float(owner.ivr_rate)
+    if owner is not None:
+        own = owner.ivr_rate_30 if pulse == 30 else owner.ivr_rate
+        if own is not None and own >= 0:
+            return float(own)
     return rate_per_minute(pulse)
 
 

@@ -202,7 +202,13 @@ async def test_the_owner_sets_a_price_per_minute_for_one_account(client):
         assert await rates.workspace_rate(s, ws) == 3.25
         assert (await s.get(models.OrganizationModel, porg)).billing_rate == 3.25  # the wallet bills at it
         assert await rates.workspace_rate(s, child) == 3.25  # a sub-account on the shared wallet pays the main account's price
-        assert await ivr_mod.rate_for(s, ws, 60) == 0.4 and await ivr_mod.rate_for(s, child, 30) == 0.4
+        assert await ivr_mod.rate_for(s, ws, 60) == 0.4 and await ivr_mod.rate_for(s, child, 60) == 0.4
+        assert await ivr_mod.rate_for(s, ws, 30) == ivr_mod.rate_per_minute(30)  # the 30-second price is its own setting
+    out30 = (await client.put(f"/product/admin/workspaces/{pub}/rates", json={"ivr_rate_30": 0.7, "set_ivr_30": True}, headers=admin)).json()
+    assert out30["ivr_rate_30"] == 0.7 and out30["ivr_rate"] == 0.4
+    async with client.session_factory() as s:
+        ws, child = await s.get(PW, pid), (await s.execute(select(PW).where(PW.public_id == sub))).scalar_one()
+        assert await ivr_mod.rate_for(s, ws, 30) == 0.7 and await ivr_mod.rate_for(s, child, 30) == 0.7 and await ivr_mod.rate_for(s, ws, 60) == 0.4
     summary = (await client.get("/product/billing/summary", headers=_as(h, pub))).json()
     assert summary["price_per_min"] == 3.25
 

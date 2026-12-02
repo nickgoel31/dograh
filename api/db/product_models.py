@@ -152,7 +152,8 @@ class ProductBillingSettingsModel(Base):
     voice_pulse = Column(Integer, nullable=True)  # set by the platform owner: bill AI voice calls every 30 or 60 seconds (empty = 60)
     ivr_pulse = Column(Integer, nullable=True)  # set by the platform owner: bill IVR every 30 or 60 seconds (empty = the customer chooses per menu)
     voice_rate = Column(Float, nullable=True)  # set by the platform owner: this account's price per minute for AI voice calls (empty = the usual wallet slabs)
-    ivr_rate = Column(Float, nullable=True)  # set by the platform owner: this account's price per minute for IVR (empty = the standard IVR price)
+    ivr_rate = Column(Float, nullable=True)  # set by the platform owner: this account's price per minute for IVR billed every 60 seconds (empty = the standard IVR price)
+    ivr_rate_30 = Column(Float, nullable=True)  # the same for IVR billed every 30 seconds
     human_cost_per_min = Column(Float, nullable=True)  # what a person would cost per minute, for the 'money saved' estimate
     # WhatsApp number check: a number can belong to one workspace only (unique), so one person cannot claim the sign-up bonus many times.
     verified_phone = Column(String(20), nullable=True, unique=True)

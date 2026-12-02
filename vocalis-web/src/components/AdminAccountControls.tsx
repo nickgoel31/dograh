@@ -9,7 +9,7 @@ export interface AccountInfo {
   is_sub: boolean; parent: { id: string; name: string } | null; billing: string; suspended: boolean
   show_pricing: boolean; show_wallet: boolean; use_parent_numbers: boolean
   concurrency: number | null; concurrency_default: number
-  voice_rate: number | null; ivr_rate: number | null; standard_voice_rate: number; standard_ivr_rate: number
+  voice_rate: number | null; ivr_rate: number | null; ivr_rate_30: number | null; standard_voice_rate: number; standard_ivr_rate: number; standard_ivr_rate_30: number
   subaccounts: SubRow[]
 }
 
@@ -25,15 +25,16 @@ export function AccountControls({ id, a, onChanged, onOpen }: { id: string; a: A
   const sub = useMutation({ mutationFn: (b: { billing?: string; paused?: boolean }) => http(`/admin/workspaces/${id}/sub-account`, { method: 'PATCH', json: b }), onSuccess: done('Saved'), onError: say })
   const conc = useMutation({ mutationFn: (limit: number | null) => http<{ sub_accounts_lowered: number }>(`/admin/workspaces/${id}/concurrency`, { method: 'PUT', json: { limit } }),
     onSuccess: (r) => { toast.success(r.sub_accounts_lowered ? `Saved. ${r.sub_accounts_lowered} sub-account${r.sub_accounts_lowered === 1 ? ' was' : 's were'} lowered to match.` : 'Saved'); onChanged() }, onError: say })
-  const rate = useMutation({ mutationFn: (b: { voice_rate?: number | null; set_voice?: boolean; ivr_rate?: number | null; set_ivr?: boolean }) => http(`/admin/workspaces/${id}/rates`, { method: 'PUT', json: b }), onSuccess: done('Price saved'), onError: say })
+  const rate = useMutation({ mutationFn: (b: { voice_rate?: number | null; set_voice?: boolean; ivr_rate?: number | null; set_ivr?: boolean; ivr_rate_30?: number | null; set_ivr_30?: boolean }) => http(`/admin/workspaces/${id}/rates`, { method: 'PUT', json: b }), onSuccess: done('Price saved'), onError: say })
   const add = useMutation({ mutationFn: (b: { name: string; max_concurrent: number | null }) => http(`/admin/workspaces/${id}/sub-accounts`, { method: 'POST', json: b }), onSuccess: done('Sub-account added'), onError: say })
 
   const [limit, setLimit] = React.useState(a.concurrency?.toString() ?? '')
   const [voice, setVoice] = React.useState(a.voice_rate?.toString() ?? '')
   const [ivr, setIvr] = React.useState(a.ivr_rate?.toString() ?? '')
+  const [ivr30, setIvr30] = React.useState(a.ivr_rate_30?.toString() ?? '')
   const [name, setName] = React.useState('')
   const [subLimit, setSubLimit] = React.useState('')
-  React.useEffect(() => { setLimit(a.concurrency?.toString() ?? ''); setVoice(a.voice_rate?.toString() ?? ''); setIvr(a.ivr_rate?.toString() ?? '') }, [id, a.concurrency, a.voice_rate, a.ivr_rate])
+  React.useEffect(() => { setLimit(a.concurrency?.toString() ?? ''); setVoice(a.voice_rate?.toString() ?? ''); setIvr(a.ivr_rate?.toString() ?? ''); setIvr30(a.ivr_rate_30?.toString() ?? '') }, [id, a.concurrency, a.voice_rate, a.ivr_rate, a.ivr_rate_30])
   const sharedWallet = a.is_sub && a.billing === 'shared'
 
   return (
@@ -74,11 +75,13 @@ export function AccountControls({ id, a, onChanged, onOpen }: { id: string; a: A
         <div className="text-[13px] font-medium">Price per minute</div>
         {sharedWallet ? <p className="mt-1 text-xs text-soft">This sub-account pays from its main account’s wallet, so it is charged the main account’s price. Set the price on the main account.</p> : (<>
           <p className="mb-3 text-xs text-soft">A price set here replaces the usual wallet-size slabs for this account{!a.is_sub ? ' and for its sub-accounts on the shared wallet' : ''}. Leave empty to use the standard price.</p>
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid gap-3 sm:grid-cols-3">
             <div><Field label={`AI voice calls (standard ${inr(a.standard_voice_rate)} / min)`}><Input type="number" min={0} step="0.01" inputMode="decimal" placeholder="Standard slabs" value={voice} onChange={(e) => setVoice(e.target.value)} /></Field>
               <Button className="mt-2" disabled={rate.isPending || (voice !== '' && !(Number(voice) >= 0))} onClick={() => rate.mutate({ voice_rate: num(voice), set_voice: true })}>{voice === '' ? 'Use standard price' : 'Save voice price'}</Button></div>
-            <div><Field label={`IVR (standard ${inr(a.standard_ivr_rate)} / min)`}><Input type="number" min={0} step="0.01" inputMode="decimal" placeholder="Standard price" value={ivr} onChange={(e) => setIvr(e.target.value)} /></Field>
-              <Button className="mt-2" disabled={rate.isPending || (ivr !== '' && !(Number(ivr) >= 0))} onClick={() => rate.mutate({ ivr_rate: num(ivr), set_ivr: true })}>{ivr === '' ? 'Use standard price' : 'Save IVR price'}</Button></div>
+            <div><Field label={`IVR, billed every 30 sec (standard ${inr(a.standard_ivr_rate_30)} / min)`}><Input type="number" min={0} step="0.01" inputMode="decimal" placeholder="Standard price" value={ivr30} onChange={(e) => setIvr30(e.target.value)} /></Field>
+              <Button className="mt-2" disabled={rate.isPending || (ivr30 !== '' && !(Number(ivr30) >= 0))} onClick={() => rate.mutate({ ivr_rate_30: num(ivr30), set_ivr_30: true })}>{ivr30 === '' ? 'Use standard price' : 'Save 30-sec price'}</Button></div>
+            <div><Field label={`IVR, billed every 60 sec (standard ${inr(a.standard_ivr_rate)} / min)`}><Input type="number" min={0} step="0.01" inputMode="decimal" placeholder="Standard price" value={ivr} onChange={(e) => setIvr(e.target.value)} /></Field>
+              <Button className="mt-2" disabled={rate.isPending || (ivr !== '' && !(Number(ivr) >= 0))} onClick={() => rate.mutate({ ivr_rate: num(ivr), set_ivr: true })}>{ivr === '' ? 'Use standard price' : 'Save 60-sec price'}</Button></div>
           </div>
           <p className="mt-2 text-xs text-soft">New prices apply to calls from now on. Calls already billed keep the price they were charged at.</p>
         </>)}

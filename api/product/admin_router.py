@@ -161,7 +161,7 @@ async def _account(session, ws: ProductWorkspaceModel, s: ProductBillingSettings
         "is_sub": parent is not None, "parent": {"id": parent.public_id, "name": parent.name} if parent else None, "billing": ws.billing_mode, "suspended": bool(ws.suspended),
         "show_pricing": bool(ws.show_pricing), "show_wallet": bool(ws.show_wallet), "use_parent_numbers": bool(ws.use_parent_numbers),
         "concurrency": org.concurrency_limit if org else None, "concurrency_default": int(DEFAULT_ORG_CONCURRENCY_LIMIT),
-        "voice_rate": s.voice_rate, "ivr_rate": s.ivr_rate, "standard_voice_rate": config.PRICE_PER_MIN, "standard_ivr_rate": ivr_mod.rate_per_minute(60),
+        "voice_rate": s.voice_rate, "ivr_rate": s.ivr_rate, "ivr_rate_30": s.ivr_rate_30, "standard_voice_rate": config.PRICE_PER_MIN, "standard_ivr_rate": ivr_mod.rate_per_minute(60), "standard_ivr_rate_30": ivr_mod.rate_per_minute(30),
         "subaccounts": subs,
     }
 
@@ -268,8 +268,10 @@ async def verify_phone(public_id: str, base=Depends(require_admin), wallet: Wall
 class RatesIn(BaseModel):
     voice_rate: float | None = Field(default=None, ge=0, le=10000)  # price per minute for AI voice calls; None with set_voice clears it
     ivr_rate: float | None = Field(default=None, ge=0, le=10000)
+    ivr_rate_30: float | None = Field(default=None, ge=0, le=10000)  # IVR billed every 30 seconds; ivr_rate is the 60-second price
     set_voice: bool = False
     set_ivr: bool = False
+    set_ivr_30: bool = False
 
 
 @router.put("/workspaces/{public_id}/rates")
@@ -279,18 +281,20 @@ async def set_rates(public_id: str, body: RatesIn, base=Depends(require_admin)):
     ws = await _workspace(session, public_id)
     if ws.parent_workspace_id and ws.billing_mode == "shared":
         raise product_error(400, "shared_wallet", "This sub-account pays from its main account's wallet, at the main account's price. Set the price on the main account.")
-    if not (body.set_voice or body.set_ivr):
+    if not (body.set_voice or body.set_ivr or body.set_ivr_30):
         raise product_error(400, "nothing_to_change", "Say which price to change.")
     s = await bl.get_settings(session, ws)
     if body.set_voice:
         s.voice_rate = body.voice_rate
     if body.set_ivr:
         s.ivr_rate = body.ivr_rate
-    await audit.record(session, ws.id, admin.id, "admin.rates", None, {"voice": body.voice_rate if body.set_voice else "unchanged", "ivr": body.ivr_rate if body.set_ivr else "unchanged", "by": admin.email})
+    if body.set_ivr_30:
+        s.ivr_rate_30 = body.ivr_rate_30
+    await audit.record(session, ws.id, admin.id, "admin.rates", None, {"voice": body.voice_rate if body.set_voice else "unchanged", "ivr": body.ivr_rate if body.set_ivr else "unchanged", "ivr_30": body.ivr_rate_30 if body.set_ivr_30 else "unchanged", "by": admin.email})
     await session.flush()
     await rates.sync_org_rate(session, ws)
     await session.commit()
-    return {"voice_rate": s.voice_rate, "ivr_rate": s.ivr_rate, "standard_voice_rate": config.PRICE_PER_MIN, "standard_ivr_rate": ivr_mod.rate_per_minute(60)}
+    return {"voice_rate": s.voice_rate, "ivr_rate": s.ivr_rate, "ivr_rate_30": s.ivr_rate_30, "standard_voice_rate": config.PRICE_PER_MIN, "standard_ivr_rate": ivr_mod.rate_per_minute(60), "standard_ivr_rate_30": ivr_mod.rate_per_minute(30)}
 
 
 class ConcurrencyIn(BaseModel):
