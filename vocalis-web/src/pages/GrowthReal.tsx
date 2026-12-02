@@ -14,7 +14,7 @@ import { ConnectorGrid } from '@/components/ConnectorCards'
 import { useData } from '@/store/data'
 import { useUI } from '@/store/ui'
 import { cn } from '@/lib/utils'
-import { useMe } from '@/lib/useMe'
+import { useMe, useSees } from '@/lib/useMe'
 import { money } from '@/lib/utils'
 import type { components } from '@/lib/api/schema'
 
@@ -28,6 +28,7 @@ export function HomeReal() {
   const agents = useData((s) => s.agents)
   const me = useMe().data
   const { data: h, isPending } = useQuery({ queryKey: ['home', mode], queryFn: () => http<S['HomeOut']>('/home/summary?range=7d') })
+  const sees = useSees()
   const today = useQuery({ queryKey: ['home', mode, 'today'], queryFn: () => http<S['HomeOut']>('/home/summary?range=today') })
   const first = me?.user.name?.split(' ')[0]
   const steps = h?.onboarding ?? []
@@ -47,7 +48,7 @@ export function HomeReal() {
         <Card className="mb-6 p-6"><div className="mb-3 flex items-center justify-between"><h3 className="font-semibold">Getting started</h3><span className="text-sm text-soft">{doneCount} of {steps.length} done</span></div>
           <ul className="space-y-2">{steps.map((s) => <li key={s.id} className="flex items-center gap-3 text-sm">{s.done ? <Check size={18} className="text-ok" /> : <Circle size={18} className="text-soft" />}<span className={s.done ? 'text-soft line-through' : 'font-medium'}>{s.label}</span></li>)}</ul></Card>)}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        {[['Calls today', today.data?.kpis.calls], ['Success rate', today.data?.kpis.success_rate == null ? '—' : `${today.data.kpis.success_rate}%`], ['Minutes today', today.data?.kpis.minutes], ['Spend today', today.data ? (mode === 'test' ? 'Free' : money(today.data.kpis.spend)) : undefined]].map(([l, v]) => (
+        {[['Calls today', today.data?.kpis.calls], ['Success rate', today.data?.kpis.success_rate == null ? '—' : `${today.data.kpis.success_rate}%`], ['Minutes today', today.data?.kpis.minutes], ...(sees.pricing ? [['Spend today', today.data ? (mode === 'test' ? 'Free' : today.data.kpis.spend == null ? '—' : money(today.data.kpis.spend)) : undefined]] : [])].map(([l, v]) => (
           <Card key={String(l)} className="p-5"><div className="text-sm text-soft">{l}</div><div className="num mt-1 text-2xl font-semibold">{v ?? '…'}</div></Card>))}
       </div>
       <div className="mt-6 grid gap-6 lg:grid-cols-[2fr_1fr]">

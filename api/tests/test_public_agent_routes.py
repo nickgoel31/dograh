@@ -83,6 +83,7 @@ def test_trigger_route_executes_as_workflow_owner():
         mock_db.get_default_telephony_configuration = AsyncMock(
             return_value=SimpleNamespace(id=55)
         )
+        mock_db.get_outbound_default_configuration = mock_db.get_default_telephony_configuration  # dialing paths use the lookup that can borrow the main account's numbers
         mock_db.create_workflow_run = AsyncMock(return_value=SimpleNamespace(id=501))
 
         response = client.post(
@@ -143,6 +144,7 @@ def test_workflow_uuid_route_uses_scoped_lookup_and_shared_execution():
         mock_db.get_default_telephony_configuration = AsyncMock(
             return_value=SimpleNamespace(id=55)
         )
+        mock_db.get_outbound_default_configuration = mock_db.get_default_telephony_configuration  # dialing paths use the lookup that can borrow the main account's numbers
         mock_db.create_workflow_run = AsyncMock(return_value=SimpleNamespace(id=601))
 
         response = client.post(

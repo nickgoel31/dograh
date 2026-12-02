@@ -43,7 +43,7 @@ async def _get_from_numbers_count(organization_id: int) -> int:
     """Active phone-number count from the org's default telephony config.
     Used to validate ``max_concurrency`` against caller-id supply."""
     try:
-        default_cfg = await db_client.get_default_telephony_configuration(
+        default_cfg = await db_client.get_outbound_default_configuration(
             organization_id
         )
         if default_cfg:
@@ -344,7 +344,7 @@ async def _get_telephony_configuration_name(
     """
     if config_id is None:
         return None
-    cfg = await db_client.get_telephony_configuration_for_org(
+    cfg = await db_client.get_outbound_configuration(
         config_id, organization_id
     )
     return cfg.name if cfg else None
@@ -418,7 +418,7 @@ async def create_campaign(
     # working through the migration window.
     telephony_configuration_id = request.telephony_configuration_id
     if telephony_configuration_id:
-        cfg = await db_client.get_telephony_configuration_for_org(
+        cfg = await db_client.get_outbound_configuration(
             telephony_configuration_id, user.selected_organization_id
         )
         if not cfg:
@@ -426,7 +426,7 @@ async def create_campaign(
                 status_code=400, detail="telephony_configuration_not_found"
             )
     else:
-        default_cfg = await db_client.get_default_telephony_configuration(
+        default_cfg = await db_client.get_outbound_default_configuration(
             user.selected_organization_id
         )
         if default_cfg:

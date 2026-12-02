@@ -14,3 +14,9 @@ export function useMe() {
   })
   return { ...q, signedOut: q.error instanceof ApiError && q.error.status === 401 }
 }
+
+/** What this account may see. A sub-account has no wallet or prices unless the platform owner allowed it; everything else sees everything. */
+export function useSees() {
+  const w = useMe().data?.current_workspace
+  return { wallet: w?.sees_wallet !== false, pricing: w?.sees_pricing !== false, sub: !!w?.sub_account }
+}

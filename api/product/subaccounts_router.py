@@ -86,6 +86,7 @@ async def create(body: CreateIn, ctx: Ctx = Depends(require(Perm.WORKSPACE_CREAT
         raise product_error(400, "bad_billing", "Choose the shared wallet or the sub-account's own wallet.")
     if len(await sa.children(ctx.session, ctx.workspace)) >= sa.max_sub_accounts():
         raise product_error(400, "too_many", f"You can have up to {sa.max_sub_accounts()} sub-accounts.")
+    await sa.check_concurrency(ctx.session, ctx.workspace, body.max_concurrent)
     ws = await sa.create(ctx.session, ctx.workspace, ctx.user, body.name.strip(), mode=body.billing, cap_value=body.cap_value, cap_minutes=body.cap_minutes, max_concurrent=body.max_concurrent)
     await ctx.session.commit()
     return await _out(ctx, ws)
@@ -108,6 +109,7 @@ async def change(sub_id: str, body: ChangeIn, ctx: Ctx = Depends(require(Perm.WO
     org = await ctx.session.get(OrganizationModel, w.live_org_id)
     if body.billing is not None and body.billing not in sa.MODES:
         raise product_error(400, "bad_billing", "Choose the shared wallet or the sub-account's own wallet.")
+    await sa.check_concurrency(ctx.session, ctx.workspace, body.max_concurrent)
     if body.name is not None:
         w.name = body.name.strip()
     sa.apply(

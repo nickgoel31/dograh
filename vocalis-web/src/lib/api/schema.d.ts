@@ -2185,6 +2185,8 @@ export interface components {
         };
         /** NumberOut */
         NumberOut: {
+            /** Shared */
+            shared?: boolean;
             /** Carrier */
             carrier?: string | null;
             /** Setup */
@@ -2695,6 +2697,10 @@ export interface components {
         WorkspaceOut: {
             /** Sub Account */
             sub_account?: boolean;
+            /** Sees Wallet */
+            sees_wallet?: boolean;
+            /** Sees Pricing */
+            sees_pricing?: boolean;
             /** Id */
             id: string;
             /** Name */

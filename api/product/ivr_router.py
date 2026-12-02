@@ -105,7 +105,7 @@ async def _out(ctx: Ctx, r: ProductIvrModel) -> IvrOut:
 async def options(ctx: Ctx = Depends(get_ctx)):
     """What the builder offers: voices, languages, billing choices and today's prices."""
     return {"voices": ivr_mod.VOICES, "languages": ivr_mod.LANGUAGES, "types": list(eng.TYPES),
-            "pricing": [{"pulse": p, "per_minute": ivr_mod.rate_per_minute(p)} for p in (60, 30)]}
+            "pricing": [{"pulse": p, "per_minute": await ivr_mod.rate_for(ctx.session, ctx.workspace, p)} for p in (60, 30)] if ctx.sees_pricing else []}
 
 
 @router.get("", response_model=list[IvrOut])
@@ -161,17 +161,17 @@ def _keys(c: ProductIvrCallModel) -> list[str]:
     return out
 
 
-def _row(c: ProductIvrCallModel, ivr: ProductIvrModel) -> dict:
+def _row(c: ProductIvrCallModel, ivr: ProductIvrModel, price: bool = True) -> dict:
     return {"id": c.id, "ivr": ivr.name, "ivr_id": ivr.public_id, "from": c.from_number, "to": c.to_number, "started": c.started_at.isoformat() if c.started_at else None,
             "seconds": ivr_mod.duration_seconds(c), "outcome": c.outcome, "path": [t["node"] for t in (c.trail or [])], "pressed": _keys(c),
-            "voicemail_url": c.voicemail_url, "cost": c.amount, "billed": c.billed}
+            "voicemail_url": c.voicemail_url, "cost": c.amount if price else None, "billed": c.billed if price else None}
 
 
 @router.get("/calls")
 async def all_calls(ivr: str | None = None, outcome: str | None = None, search: str | None = None, start: str | None = None, end: str | None = None,
                     limit: int = Query(default=50, le=200), offset: int = Query(default=0, ge=0), ctx: Ctx = Depends(get_ctx)):
     rows = (await ctx.session.execute(_call_query(ctx, ivr, outcome, search, start, end).limit(limit).offset(offset))).all()
-    return [_row(c, m) for c, m in rows]
+    return [_row(c, m, ctx.sees_pricing) for c, m in rows]
 
 
 @router.get("/calls/export")
@@ -184,13 +184,13 @@ async def export_calls(ivr: str | None = None, outcome: str | None = None, searc
     rows = (await ctx.session.execute(_call_query(ctx, ivr, outcome, search, start, end).limit(5000))).all()
     buf = io.StringIO()
     w = csv.writer(buf)
-    w.writerow(["Call ID", "Started (UTC)", "Menu", "From", "To", "Length (seconds)", "Outcome", "Steps", "Keys pressed", "Answers collected", "Voicemail link", "Billed", "Cost (INR)"])
+    w.writerow(["Call ID", "Started (UTC)", "Menu", "From", "To", "Length (seconds)", "Outcome", "Steps", "Keys pressed", "Answers collected", "Voicemail link", *(["Billed", "Cost (INR)"] if ctx.sees_pricing else [])])
     for c, m in rows:
         lab = _labels(m.flow)
         steps = " > ".join(lab.get(t["node"], t["node"]) for t in (c.trail or []))
         answers = "; ".join(f"{k}={v}" for k, v in (c.vars or {}).items() if k != "caller")
         w.writerow([c.id, c.started_at.isoformat(timespec="seconds") if c.started_at else "", m.name, _cell(c.from_number), _cell(c.to_number), ivr_mod.duration_seconds(c), c.outcome,
-                    steps, ", ".join(_keys(c)), answers, c.voicemail_url or "", "yes" if c.billed else "no", f"{c.amount:.2f}"])
+                    steps, ", ".join(_keys(c)), answers, c.voicemail_url or "", *(["yes" if c.billed else "no", f"{c.amount:.2f}"] if ctx.sees_pricing else [])])
     return Response("﻿" + buf.getvalue(), media_type="text/csv; charset=utf-8", headers={"Content-Disposition": 'attachment; filename="ivr-calls.csv"'})
 
 
@@ -211,7 +211,7 @@ async def call_detail(call_id: int, ctx: Ctx = Depends(get_ctx)):
     lab, nodes = _labels(m.flow), (m.flow or {}).get("nodes") or {}
     steps = [{"at": t.get("at"), "node": t["node"], "label": lab.get(t["node"], t["node"]), "type": (nodes.get(t["node"]) or {}).get("type"), "event": t.get("event"),
               "digits": t.get("digits") or "", "speech": t.get("speech") or ""} for t in (c.trail or [])]
-    return {**_row(c, m), "steps": steps, "answers": {k: v for k, v in (c.vars or {}).items() if k != "caller"}, "minutes": c.minutes, "agent_run": c.run_id}
+    return {**_row(c, m, ctx.sees_pricing), "steps": steps, "answers": {k: v for k, v in (c.vars or {}).items() if k != "caller"}, "minutes": c.minutes if ctx.sees_pricing else None, "agent_run": c.run_id}
 
 
 @router.get("/overview")

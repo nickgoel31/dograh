@@ -17,12 +17,23 @@ from sqlalchemy import select
 from api.db.models import OrganizationModel
 from api.db.product_models import ProductWorkspaceModel
 from api.product import audit
+from api.product.errors import product_error
 from api.product import billing as bl
 from api.product.notifications import notify
 from api.product.service import create_workspace
 from api.services.billing import wallet_service
 
 MODES = ("shared", "own")
+
+
+def sees_wallet(ws: ProductWorkspaceModel) -> bool:
+    """A main account always sees its wallet. A sub-account sees one only if the platform owner switched it on."""
+    return ws.parent_workspace_id is None or bool(ws.show_wallet)
+
+
+def sees_pricing(ws: ProductWorkspaceModel) -> bool:
+    """Prices per call and per minute: always for a main account, for a sub-account only when switched on."""
+    return ws.parent_workspace_id is None or bool(ws.show_pricing)
 
 
 def max_sub_accounts() -> int:
@@ -54,12 +65,40 @@ def apply(org: OrganizationModel, parent: ProductWorkspaceModel, ws: ProductWork
 
 async def create(session, parent: ProductWorkspaceModel, user, name: str, *, mode: str = "shared", cap_value=None, cap_minutes=None, max_concurrent=None) -> ProductWorkspaceModel:
     ws = await create_workspace(session, user, name, parent_id=parent.id)
+    ws.show_pricing, ws.show_wallet, ws.use_parent_numbers = False, False, True  # the safe starting point; the platform owner can change it
     org = await session.get(OrganizationModel, ws.live_org_id)
-    apply(org, parent, ws, mode=mode, cap_value=cap_value, cap_minutes=cap_minutes, max_concurrent=max_concurrent)
+    top = await parent_limit(session, parent)
+    apply(org, parent, ws, mode=mode, cap_value=cap_value, cap_minutes=cap_minutes, max_concurrent=max_concurrent if max_concurrent is not None else top)
     await audit.record(session, parent.id, user.id, "sub_account.created", ws.public_id, {"name": ws.name, "billing": mode})
     await audit.record(session, ws.id, user.id, "sub_account.created", parent.public_id, {"parent": parent.name})
     await session.flush()
     return ws
+
+
+async def parent_limit(session, parent: ProductWorkspaceModel) -> int | None:
+    """How many calls the main account may run at once, as set by the platform owner (None = the platform default)."""
+    org = await session.get(OrganizationModel, parent.live_org_id)
+    return org.concurrency_limit if org is not None else None
+
+
+async def check_concurrency(session, parent: ProductWorkspaceModel, value: int | None) -> None:
+    """A sub-account may not be given more simultaneous calls than its main account has."""
+    top = await parent_limit(session, parent)
+    if top is not None and value is not None and value > top:
+        raise product_error(400, "over_parent_limit", f"The main account can run {top} calls at once, so a sub-account can't have more than that.")
+
+
+async def clamp_children(session, parent: ProductWorkspaceModel, limit: int | None) -> int:
+    """When the main account's limit is set or lowered, no sub-account keeps a bigger one (an unset one becomes the main account's limit). Returns how many changed."""
+    if limit is None:
+        return 0
+    n = 0
+    for w in await children(session, parent):
+        org = await session.get(OrganizationModel, w.live_org_id)
+        if org is not None and (org.concurrency_limit is None or org.concurrency_limit > limit):
+            org.concurrency_limit = limit
+            n += 1
+    return n
 
 
 async def set_paused(session, ws: ProductWorkspaceModel, paused: bool) -> None:

@@ -43,6 +43,10 @@ class ProductWorkspaceModel(Base):
     adopted = Column(Boolean, nullable=False, default=False)
     billing_mode = Column(String(8), nullable=False, default="own")  # sub-accounts: "shared" (pays from the parent's wallet) or "own"
     suspended = Column(Boolean, nullable=False, default=False)  # a suspended sub-account takes no new calls
+    # What a sub-account may see and use. Only read for sub-accounts; a main account always sees its own wallet, prices and numbers.
+    show_pricing = Column(Boolean, nullable=False, default=True)  # per-call and per-minute prices
+    show_wallet = Column(Boolean, nullable=False, default=True)  # balance, top-ups, payments, invoices and billing settings
+    use_parent_numbers = Column(Boolean, nullable=False, default=False)  # place outbound calls from the main account's numbers (never inbound)
     created_at = Column(DateTime(timezone=True), default=_now)
 
 
@@ -147,6 +151,8 @@ class ProductBillingSettingsModel(Base):
     signup_bonus_at = Column(DateTime(timezone=True), nullable=True)  # set when the sign-up bonus was given
     voice_pulse = Column(Integer, nullable=True)  # set by the platform owner: bill AI voice calls every 30 or 60 seconds (empty = 60)
     ivr_pulse = Column(Integer, nullable=True)  # set by the platform owner: bill IVR every 30 or 60 seconds (empty = the customer chooses per menu)
+    voice_rate = Column(Float, nullable=True)  # set by the platform owner: this account's price per minute for AI voice calls (empty = the usual wallet slabs)
+    ivr_rate = Column(Float, nullable=True)  # set by the platform owner: this account's price per minute for IVR (empty = the standard IVR price)
     human_cost_per_min = Column(Float, nullable=True)  # what a person would cost per minute, for the 'money saved' estimate
     # WhatsApp number check: a number can belong to one workspace only (unique), so one person cannot claim the sign-up bonus many times.
     verified_phone = Column(String(20), nullable=True, unique=True)

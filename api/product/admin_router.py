@@ -13,7 +13,11 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 
 from api.db.models import OrganizationModel, UserModel, WorkflowModel, WorkflowRunModel
-from api.product import audit, config, emailer, phone_verify, swarvo_access
+from api.constants import DEFAULT_ORG_CONCURRENCY_LIMIT
+from api.product import audit, config, emailer, phone_verify, rates, swarvo_access
+from api.product import ivr as ivr_mod
+from api.product import subaccounts as sa
+from api.product.roles import Role
 from api.product import billing as bl
 from api.product.deps import get_user_only
 from api.product.errors import product_error
@@ -139,6 +143,26 @@ async def workspace_detail(public_id: str, base=Depends(require_admin), wallet: 
         "agents": [{"id": a.public_id, "name": a.name, "status": a.status, "voice": a.voice_id} for a in agents],
         "swarvo_tts": ws.public_id in await swarvo_access.workspace_ids_with_access(session),
         "voice_pulse": s.voice_pulse if s.voice_pulse in (30, 60) else 60, "ivr_pulse": s.ivr_pulse if s.ivr_pulse in (30, 60) else None,
+        "account": await _account(session, ws, s),
+    }
+
+
+async def _account(session, ws: ProductWorkspaceModel, s: ProductBillingSettingsModel) -> dict:
+    """Everything the owner controls about one account: its place in the tree, what a sub-account may see, calls at once and prices."""
+    org = await session.get(OrganizationModel, ws.live_org_id)
+    parent = await session.get(ProductWorkspaceModel, ws.parent_workspace_id) if ws.parent_workspace_id else None
+    subs = []
+    for w in await sa.children(session, ws):
+        o = await session.get(OrganizationModel, w.live_org_id)
+        subs.append({"id": w.public_id, "name": w.name, "billing": w.billing_mode, "suspended": bool(w.suspended), "show_pricing": bool(w.show_pricing), "show_wallet": bool(w.show_wallet),
+                     "use_parent_numbers": bool(w.use_parent_numbers), "concurrency": o.concurrency_limit if o else None,
+                     "cap_value": o.wallet_cap_value if o else None, "cap_minutes": o.wallet_cap_minutes if o else None})
+    return {
+        "is_sub": parent is not None, "parent": {"id": parent.public_id, "name": parent.name} if parent else None, "billing": ws.billing_mode, "suspended": bool(ws.suspended),
+        "show_pricing": bool(ws.show_pricing), "show_wallet": bool(ws.show_wallet), "use_parent_numbers": bool(ws.use_parent_numbers),
+        "concurrency": org.concurrency_limit if org else None, "concurrency_default": int(DEFAULT_ORG_CONCURRENCY_LIMIT),
+        "voice_rate": s.voice_rate, "ivr_rate": s.ivr_rate, "standard_voice_rate": config.PRICE_PER_MIN, "standard_ivr_rate": ivr_mod.rate_per_minute(60),
+        "subaccounts": subs,
     }
 
 
@@ -239,6 +263,163 @@ async def verify_phone(public_id: str, base=Depends(require_admin), wallet: Wall
         await bl.ensure_billing(session, wallet, ws)
         await session.commit()
     return {"phone_verified": True}
+
+# ---------------- accounts and sub-accounts: access, calls at once, prices, members ----------------
+class RatesIn(BaseModel):
+    voice_rate: float | None = Field(default=None, ge=0, le=10000)  # price per minute for AI voice calls; None with set_voice clears it
+    ivr_rate: float | None = Field(default=None, ge=0, le=10000)
+    set_voice: bool = False
+    set_ivr: bool = False
+
+
+@router.put("/workspaces/{public_id}/rates")
+async def set_rates(public_id: str, body: RatesIn, base=Depends(require_admin)):
+    """Set this account's own price per minute (AI voice calls, IVR). A sub-account on a shared wallet pays its main account's price, so set it on the main account."""
+    session, admin = base
+    ws = await _workspace(session, public_id)
+    if ws.parent_workspace_id and ws.billing_mode == "shared":
+        raise product_error(400, "shared_wallet", "This sub-account pays from its main account's wallet, at the main account's price. Set the price on the main account.")
+    if not (body.set_voice or body.set_ivr):
+        raise product_error(400, "nothing_to_change", "Say which price to change.")
+    s = await bl.get_settings(session, ws)
+    if body.set_voice:
+        s.voice_rate = body.voice_rate
+    if body.set_ivr:
+        s.ivr_rate = body.ivr_rate
+    await audit.record(session, ws.id, admin.id, "admin.rates", None, {"voice": body.voice_rate if body.set_voice else "unchanged", "ivr": body.ivr_rate if body.set_ivr else "unchanged", "by": admin.email})
+    await session.flush()
+    await rates.sync_org_rate(session, ws)
+    await session.commit()
+    return {"voice_rate": s.voice_rate, "ivr_rate": s.ivr_rate, "standard_voice_rate": config.PRICE_PER_MIN, "standard_ivr_rate": ivr_mod.rate_per_minute(60)}
+
+
+class ConcurrencyIn(BaseModel):
+    limit: int | None = Field(default=None, ge=1, le=1000)  # None goes back to the platform default
+
+
+@router.put("/workspaces/{public_id}/concurrency")
+async def set_concurrency(public_id: str, body: ConcurrencyIn, base=Depends(require_admin)):
+    """How many calls this account can have running at the same moment. For a main account, its sub-accounts are held to the same ceiling."""
+    session, admin = base
+    ws = await _workspace(session, public_id)
+    org = await session.get(OrganizationModel, ws.live_org_id)
+    changed = 0
+    if ws.parent_workspace_id:
+        parent = await session.get(ProductWorkspaceModel, ws.parent_workspace_id)
+        await sa.check_concurrency(session, parent, body.limit)
+    org.concurrency_limit = body.limit
+    if not ws.parent_workspace_id:
+        changed = await sa.clamp_children(session, ws, body.limit)
+    await audit.record(session, ws.id, admin.id, "admin.concurrency", None, {"limit": body.limit, "sub_accounts_lowered": changed, "by": admin.email})
+    await session.commit()
+    return {"concurrency": body.limit, "default": int(DEFAULT_ORG_CONCURRENCY_LIMIT), "sub_accounts_lowered": changed}
+
+
+class AccessIn(BaseModel):
+    show_pricing: bool | None = None
+    show_wallet: bool | None = None
+    use_parent_numbers: bool | None = None
+
+
+@router.put("/workspaces/{public_id}/access")
+async def set_access(public_id: str, body: AccessIn, base=Depends(require_admin)):
+    """What a sub-account may see (prices, wallet) and use (the main account's numbers, for outbound calls only)."""
+    session, admin = base
+    ws = await _workspace(session, public_id)
+    if not ws.parent_workspace_id:
+        raise product_error(400, "not_a_sub_account", "These switches are for sub-accounts. A main account always has its wallet, prices and numbers.")
+    for f in ("show_pricing", "show_wallet", "use_parent_numbers"):
+        v = getattr(body, f)
+        if v is not None:
+            setattr(ws, f, v)
+    await audit.record(session, ws.id, admin.id, "admin.access", None, {**body.model_dump(exclude_none=True), "by": admin.email})
+    await session.commit()
+    return {"show_pricing": bool(ws.show_pricing), "show_wallet": bool(ws.show_wallet), "use_parent_numbers": bool(ws.use_parent_numbers)}
+
+
+class SubCreateIn(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    billing: str = "shared"
+    cap_value: float | None = Field(default=None, gt=0, le=10_000_000)
+    cap_minutes: float | None = Field(default=None, gt=0, le=10_000_000)
+    max_concurrent: int | None = Field(default=None, ge=1, le=1000)
+
+
+@router.post("/workspaces/{public_id}/sub-accounts", status_code=201)
+async def create_sub(public_id: str, body: SubCreateIn, base=Depends(require_admin)):
+    """Add a sub-account under a main account (the main account's owner becomes its owner)."""
+    session, admin = base
+    parent = await _workspace(session, public_id)
+    if parent.parent_workspace_id:
+        raise product_error(400, "not_a_parent", "Sub-accounts can only be added to a main account.")
+    if body.billing not in sa.MODES:
+        raise product_error(400, "bad_billing", "Choose the shared wallet or the sub-account's own wallet.")
+    if len(await sa.children(session, parent)) >= sa.max_sub_accounts():
+        raise product_error(400, "too_many", f"A main account can have up to {sa.max_sub_accounts()} sub-accounts.")
+    await sa.check_concurrency(session, parent, body.max_concurrent)
+    owner = await session.get(UserModel, parent.owner_user_id)
+    ws = await sa.create(session, parent, owner, body.name.strip(), mode=body.billing, cap_value=body.cap_value, cap_minutes=body.cap_minutes, max_concurrent=body.max_concurrent)
+    await audit.record(session, parent.id, admin.id, "admin.sub_account_created", ws.public_id, {"name": ws.name, "by": admin.email})
+    await session.commit()
+    return {"id": ws.public_id, "name": ws.name}
+
+
+class SubChangeIn(BaseModel):
+    billing: str | None = None
+    cap_value: float | None = Field(default=None, gt=0, le=10_000_000)
+    cap_minutes: float | None = Field(default=None, gt=0, le=10_000_000)
+    clear_cap_value: bool = False
+    clear_cap_minutes: bool = False
+    paused: bool | None = None
+
+
+@router.patch("/workspaces/{public_id}/sub-account")
+async def change_sub(public_id: str, body: SubChangeIn, base=Depends(require_admin)):
+    """Billing mode, monthly caps and pause/resume for a sub-account."""
+    session, admin = base
+    ws = await _workspace(session, public_id)
+    if not ws.parent_workspace_id:
+        raise product_error(400, "not_a_sub_account", "This is a main account.")
+    if body.billing is not None and body.billing not in sa.MODES:
+        raise product_error(400, "bad_billing", "Choose the shared wallet or the sub-account's own wallet.")
+    parent = await session.get(ProductWorkspaceModel, ws.parent_workspace_id)
+    org = await session.get(OrganizationModel, ws.live_org_id)
+    sa.apply(org, parent, ws, mode=body.billing if body.billing != ws.billing_mode else None,
+             cap_value=None if body.clear_cap_value else (body.cap_value if body.cap_value is not None else ...),
+             cap_minutes=None if body.clear_cap_minutes else (body.cap_minutes if body.cap_minutes is not None else ...))
+    if body.paused is not None:
+        await sa.set_paused(session, ws, body.paused)
+    await audit.record(session, ws.id, admin.id, "admin.sub_account_changed", None, {**body.model_dump(exclude_none=True, exclude_defaults=True), "by": admin.email})
+    await session.commit()
+    return {"billing": ws.billing_mode, "suspended": bool(ws.suspended)}
+
+
+class MemberRoleIn(BaseModel):
+    email: str = Field(max_length=200)
+    role: str
+
+
+@router.put("/workspaces/{public_id}/members")
+async def set_member_role(public_id: str, body: MemberRoleIn, base=Depends(require_admin)):
+    """Change what one person can do in an account (owner, admin, developer or viewer). An account always keeps at least one owner."""
+    session, admin = base
+    ws = await _workspace(session, public_id)
+    if body.role not in {r.value for r in Role}:
+        raise product_error(400, "bad_role", "Choose owner, admin, developer or viewer.")
+    row = (await session.execute(select(ProductMembershipModel).join(UserModel, UserModel.id == ProductMembershipModel.user_id).where(
+        ProductMembershipModel.workspace_id == ws.id, func.lower(UserModel.email) == body.email.strip().lower()))).scalars().first()
+    if row is None:
+        raise product_error(404, "member_not_found", "That person is not in this account.")
+    if row.role == Role.OWNER.value and body.role != Role.OWNER.value:
+        owners = await session.scalar(select(func.count(ProductMembershipModel.id)).where(ProductMembershipModel.workspace_id == ws.id, ProductMembershipModel.role == Role.OWNER.value)) or 0
+        if owners <= 1:
+            raise product_error(400, "last_owner", "An account needs at least one owner. Make someone else an owner first.")
+    old = row.role
+    row.role = body.role
+    await audit.record(session, ws.id, admin.id, "admin.member_role", body.email.strip().lower(), {"from": old, "to": body.role, "by": admin.email})
+    await session.commit()
+    return {"email": body.email.strip().lower(), "role": body.role}
+
 
 # ---------------- support requests (from the help form and the chat assistant) ----------------
 class TicketChange(BaseModel):

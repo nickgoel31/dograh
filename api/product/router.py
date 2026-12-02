@@ -61,6 +61,11 @@ def _is_admin(user: UserModel) -> bool:
     return is_admin(user)
 
 
+def _ws_out(w, role: str) -> WorkspaceOut:
+    sub = w.parent_workspace_id is not None
+    return WorkspaceOut(id=w.public_id, name=w.name, role=role, sub_account=sub, sees_wallet=not sub or bool(w.show_wallet), sees_pricing=not sub or bool(w.show_pricing))
+
+
 async def _me(session: AsyncSession, user: UserModel, workspace_id: str | None, env: str) -> MeOut:
     views = await list_workspaces(session, user.id)
     cur = next((v for v in views if v.workspace.public_id == workspace_id), None) or default_view(views)
@@ -76,11 +81,9 @@ async def _me(session: AsyncSession, user: UserModel, workspace_id: str | None, 
             name=await get_display_name(session, user.id),
         ),
         workspaces=[
-            WorkspaceOut(id=v.workspace.public_id, name=v.workspace.name, role=v.role, sub_account=v.workspace.parent_workspace_id is not None) for v in views
+            _ws_out(v.workspace, v.role) for v in views
         ],
-        current_workspace=WorkspaceOut(
-            id=cur.workspace.public_id, name=cur.workspace.name, role=cur.role, sub_account=cur.workspace.parent_workspace_id is not None
-        ),
+        current_workspace=_ws_out(cur.workspace, cur.role),
         environment=env,
         permissions=sorted(p.value for p in MATRIX[Role(cur.role)]),
         plan="free",

@@ -106,7 +106,7 @@ async def initiate_call(
             )
         except ValueError:
             raise HTTPException(status_code=400, detail="telephony_not_configured")
-        default_cfg = await db_client.get_default_telephony_configuration(
+        default_cfg = await db_client.get_outbound_default_configuration(
             user.selected_organization_id
         )
         telephony_configuration_id = default_cfg.id if default_cfg else None

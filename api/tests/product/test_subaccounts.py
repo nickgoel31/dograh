@@ -115,7 +115,7 @@ async def test_the_product_wallet_follows_the_parent_and_topups_are_refused(clie
     money = await gw.charge(child_org, 2, 3.0, "practice", "k3")  # the parent's wallet pays
     assert money == pytest.approx(6.0) or money >= 0
     r = await client.post("/product/billing/topups", json={"amount": 500}, headers=_as(h, sub["id"]))
-    assert r.status_code == 400 and r.json()["detail"]["code"] == "shared_wallet"
+    assert r.status_code == 403 and r.json()["detail"]["code"] == "wallet_hidden"  # a sub-account has no billing pages; the wallet itself still refuses top-ups (checked above)
 
 
 @pytest.mark.asyncio

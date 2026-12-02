@@ -12,6 +12,7 @@ import { VoicePlayground } from '@/components/Playground'
 import { http } from '@/lib/api/http'
 import { useData } from '@/store/data'
 import { useUI } from '@/store/ui'
+import { useSees } from '@/lib/useMe'
 import type { components } from '@/lib/api/schema'
 
 type S = components['schemas']
@@ -29,6 +30,7 @@ function Delta({ now, before }: { now: number; before?: number }) {
 
 export function AnalyticsReal() {
   const mode = useUI((s) => s.mode)
+  const sees = useSees()
   const qc = useQueryClient()
   const agents = useData((s) => s.agents)
   const [days, setDays] = React.useState(30)
@@ -54,7 +56,7 @@ export function AnalyticsReal() {
       {(ins.data?.length ?? 0) > 0 && (
         <Card className="mb-4 p-5"><div className="mb-2 flex items-center gap-2 font-semibold"><Lightbulb size={16} className="text-accent" />This week's insights</div>
           <ul className="space-y-1.5 text-sm">{ins.data!.map((i) => <li key={i.id}>• {i.text}</li>)}</ul></Card>)}
-      <Tabs defaultValue="business"><TabsList><Tab value="business">Business</Tab><Tab value="quality">Quality</Tab><Tab value="cost">Cost</Tab></TabsList>
+      <Tabs defaultValue="business"><TabsList><Tab value="business">Business</Tab><Tab value="quality">Quality</Tab>{sees.pricing && <Tab value="cost">Cost</Tab>}</TabsList>
         {q.isPending || !a || !cur ? <div className="mt-4"><TableSkeleton rows={3} /></div> : <>
           <TabPanel value="business">
             <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">

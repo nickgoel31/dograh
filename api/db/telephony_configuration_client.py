@@ -50,6 +50,48 @@ class TelephonyConfigurationClient(BaseDBClient):
             )
             return result.scalars().first()
 
+    async def get_numbers_lender_org(self, organization_id: int) -> Optional[int]:
+        """For a sub-account that may use its main account's phone numbers, the main account's Live organization.
+
+        Used only on the paths that place outbound calls. Inbound calls are matched by the organization that owns the number,
+        and the settings pages never use this, so a sub-account can dial from these numbers but cannot change or receive on them.
+        """
+        from api.db.product_models import ProductWorkspaceModel
+
+        async with self.async_session() as session:
+            parent_id = await session.scalar(
+                select(ProductWorkspaceModel.parent_workspace_id).where(
+                    ProductWorkspaceModel.live_org_id == organization_id,
+                    ProductWorkspaceModel.parent_workspace_id.is_not(None),
+                    ProductWorkspaceModel.use_parent_numbers.is_(True),
+                )
+            )
+            if parent_id is None:
+                return None
+            return await session.scalar(
+                select(ProductWorkspaceModel.live_org_id).where(ProductWorkspaceModel.id == parent_id)
+            )
+
+    async def get_outbound_default_configuration(
+        self, organization_id: int
+    ) -> Optional[TelephonyConfigurationModel]:
+        """The default outbound config, or the main account's when this is a sub-account allowed to use its numbers."""
+        row = await self.get_default_telephony_configuration(organization_id)
+        if row is not None:
+            return row
+        lender = await self.get_numbers_lender_org(organization_id)
+        return await self.get_default_telephony_configuration(lender) if lender else None
+
+    async def get_outbound_configuration(
+        self, config_id: int, organization_id: int
+    ) -> Optional[TelephonyConfigurationModel]:
+        """A config by id for dialing: the organization's own, or the main account's for a sub-account allowed to use its numbers."""
+        row = await self.get_telephony_configuration_for_org(config_id, organization_id)
+        if row is not None:
+            return row
+        lender = await self.get_numbers_lender_org(organization_id)
+        return await self.get_telephony_configuration_for_org(config_id, lender) if lender else None
+
     async def get_default_telephony_configuration(
         self, organization_id: int
     ) -> Optional[TelephonyConfigurationModel]:

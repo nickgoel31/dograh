@@ -985,7 +985,7 @@ async def get_campaign_defaults(user: UserModel = Depends(require_role([UserRole
     # campaign UI to validate max_concurrency against caller-id supply).
     from_numbers_count = 0
     try:
-        default_cfg = await db_client.get_default_telephony_configuration(
+        default_cfg = await db_client.get_outbound_default_configuration(
             user.selected_organization_id
         )
         if default_cfg:

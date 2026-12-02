@@ -10,7 +10,7 @@ from sqlalchemy import select
 from api.db.product_models import ProductAgentModel, ProductInvoiceModel, ProductPaymentModel, ProductWorkspaceModel
 from api.product import billing as bl
 from api.product import config, emailer, pricing, rates
-from api.product.deps import Ctx, get_ctx, get_session, require
+from api.product.deps import Ctx, get_ctx, get_session, pricing_visible, require, wallet_visible
 from api.product.notifications import notify
 from api.product.errors import product_error
 from api.product.payments import PaymentError, PaymentProvider, WalletGateway, get_payments, get_wallet
@@ -106,7 +106,7 @@ class WalletOut(BaseModel):
     low_balance: bool
 
 
-@router.get("/wallet", response_model=WalletOut)
+@router.get("/wallet", response_model=WalletOut, dependencies=[Depends(wallet_visible)])
 async def wallet_chip(ctx: Ctx = Depends(get_ctx), wallet: WalletGateway = Depends(get_wallet)):
     """A small balance readout for the page header. Any member may see it."""
     await bl.ensure_billing(ctx.session, wallet, ctx.workspace)
@@ -140,7 +140,7 @@ async def _voice_discounts(ctx: Ctx) -> list[dict]:
     return out
 
 
-@router.get("/pricing", response_model=PriceOut)
+@router.get("/pricing", response_model=PriceOut, dependencies=[Depends(pricing_visible)])
 async def price_list(ctx: Ctx = Depends(get_ctx)):
     """The public price list, for the pricing page. Any member may see it."""
     from api.product import pricing
@@ -159,7 +159,7 @@ class WelcomeOut(BaseModel):
     minutes_available: float
 
 
-@router.get("/welcome", response_model=WelcomeOut)
+@router.get("/welcome", response_model=WelcomeOut, dependencies=[Depends(wallet_visible)])
 async def welcome(ctx: Ctx = Depends(get_ctx), wallet: WalletGateway = Depends(get_wallet)):
     """What the first-visit welcome shows: the sign-up bonus this workspace was given. Any member may see it."""
     await bl.ensure_billing(ctx.session, wallet, ctx.workspace)
@@ -169,7 +169,7 @@ async def welcome(ctx: Ctx = Depends(get_ctx), wallet: WalletGateway = Depends(g
     return WelcomeOut(bonus=bl.signup_bonus() if s.signup_bonus_at else 0.0, currency=config.CURRENCY, minutes_available=float(w.get("minutes_available", 0)))
 
 
-@router.get("/summary", response_model=SummaryOut)
+@router.get("/summary", response_model=SummaryOut, dependencies=[Depends(wallet_visible)])
 async def summary(ctx: Ctx = Depends(require(Perm.BILLING_MANAGE)), wallet: WalletGateway = Depends(get_wallet)):
     await bl.ensure_billing(ctx.session, wallet, ctx.workspace)
     await ctx.session.commit()
@@ -203,7 +203,7 @@ async def summary(ctx: Ctx = Depends(require(Perm.BILLING_MANAGE)), wallet: Wall
     )
 
 
-@router.get("/usage")
+@router.get("/usage", dependencies=[Depends(wallet_visible)])
 async def usage(days: int = Query(default=30, ge=1, le=365), ctx: Ctx = Depends(require(Perm.BILLING_MANAGE))):
     end = datetime.now(UTC) + timedelta(days=1)
     since = end - timedelta(days=days + 1)
@@ -233,7 +233,7 @@ async def usage(days: int = Query(default=30, ge=1, le=365), ctx: Ctx = Depends(
     return {"currency": config.CURRENCY, "by_day": rnd(sorted(by_day.values(), key=lambda r: r["day"])), "by_agent": rnd(by_agent.values()), "practice": rnd([practice])[0]}
 
 
-@router.patch("/settings", response_model=SettingsOut)
+@router.patch("/settings", response_model=SettingsOut, dependencies=[Depends(wallet_visible)])
 async def update_settings(body: SettingsBody, ctx: Ctx = Depends(require(Perm.BILLING_MANAGE))):
     s = await bl.get_settings(ctx.session, ctx.workspace)
     for f in ("auto_topup_enabled", "auto_topup_threshold", "auto_topup_amount", "billing_name", "billing_gstin", "billing_state", "billing_address"):
@@ -255,7 +255,7 @@ def _provider() -> PaymentProvider:
     return p
 
 
-@router.post("/topups", response_model=TopupOut)
+@router.post("/topups", response_model=TopupOut, dependencies=[Depends(wallet_visible)])
 async def start_topup(body: TopupBody, ctx: Ctx = Depends(require(Perm.BILLING_MANAGE))):
     if ctx.workspace.billing_mode == "shared":
         raise product_error(400, "shared_wallet", "This account uses its parent account's wallet. Ask your account owner to add money.")
@@ -287,7 +287,7 @@ async def _settle(session, wallet: WalletGateway, pay: ProductPaymentModel, paym
     return True
 
 
-@router.post("/topups/confirm")
+@router.post("/topups/confirm", dependencies=[Depends(wallet_visible)])
 async def confirm_topup(body: ConfirmBody, ctx: Ctx = Depends(require(Perm.BILLING_MANAGE)), wallet: WalletGateway = Depends(get_wallet), mailer: emailer.Mailer = Depends(emailer.get_mailer)):
     pay = await ctx.session.scalar(select(ProductPaymentModel).where(
         ProductPaymentModel.order_id == body.order_id, ProductPaymentModel.workspace_id == ctx.workspace.id))
@@ -305,7 +305,7 @@ class CancelBody(BaseModel):
     order_id: str
 
 
-@router.post("/topups/cancel")
+@router.post("/topups/cancel", dependencies=[Depends(wallet_visible)])
 async def cancel_topup(body: CancelBody, ctx: Ctx = Depends(require(Perm.BILLING_MANAGE))):
     """The customer closed the payment window without paying."""
     pay = await ctx.session.scalar(select(ProductPaymentModel).where(
@@ -342,7 +342,7 @@ async def razorpay_webhook(request: Request, x_razorpay_signature: str | None = 
     return {"ok": True}
 
 
-@router.get("/payments")
+@router.get("/payments", dependencies=[Depends(wallet_visible)])
 async def payments(ctx: Ctx = Depends(require(Perm.BILLING_MANAGE))):
     rows = (await ctx.session.scalars(select(ProductPaymentModel).where(ProductPaymentModel.workspace_id == ctx.workspace.id).order_by(ProductPaymentModel.id.desc()).limit(50))).all()
     now = datetime.now(UTC)
@@ -355,7 +355,7 @@ async def payments(ctx: Ctx = Depends(require(Perm.BILLING_MANAGE))):
     return [{"order_id": r.order_id, "amount": r.amount, "currency": r.currency, "status": shown(r), "at": r.created_at.isoformat() if r.created_at else None} for r in rows]
 
 
-@router.get("/invoices", response_model=list[InvoiceOut])
+@router.get("/invoices", response_model=list[InvoiceOut], dependencies=[Depends(wallet_visible)])
 async def invoices(ctx: Ctx = Depends(require(Perm.BILLING_MANAGE))):
     await bl.issue_missing_invoices(ctx.session, ctx.workspace)
     await ctx.session.commit()
@@ -364,7 +364,7 @@ async def invoices(ctx: Ctx = Depends(require(Perm.BILLING_MANAGE))):
                        tax=round(r.total - r.taxable, 2), total=r.total, currency=r.currency) for r in rows]
 
 
-@router.get("/invoices/{number}/pdf")
+@router.get("/invoices/{number}/pdf", dependencies=[Depends(wallet_visible)])
 async def invoice_pdf(number: str, ctx: Ctx = Depends(require(Perm.BILLING_MANAGE))):
     inv = await ctx.session.scalar(select(ProductInvoiceModel).where(
         ProductInvoiceModel.number == number, ProductInvoiceModel.workspace_id == ctx.workspace.id))

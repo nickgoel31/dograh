@@ -6,11 +6,12 @@ import { EmptyState, PageHeader, SearchPill, StatCard, TableSkeleton } from '@/c
 import { http } from '@/lib/api/http'
 import { useMe } from '@/lib/useMe'
 import { pixelsApi, type MadePixel } from '@/lib/api/pixels'
+import { AccountControls, TeamRoles, type AccountInfo } from '@/components/AdminAccountControls'
 
 /** The owner's view of every customer. Only the platform owner account sees this; the server checks it again on every request. */
 interface Overview { users: number; workspaces: number; new_workspaces_7d: number; agents: number; live_agents: number; calls_24h: number; calls_7d: number; bonus_given: number; bonus_limit: number; phone_verified: number; currency: string }
 interface Row { id: string; name: string; owner: string | null; created: string | null; balance: number | null; agents: number; calls: number; phone_verified: boolean; bonus: boolean; adopted: boolean; child: boolean }
-interface Detail { voice_pulse?: number; ivr_pulse?: number | null; swarvo_tts?: boolean; id: string; name: string; created: string | null; adopted: boolean; currency: string; balance: number; minutes_available: number; month_minutes: number; month_spend: number; calls_30d: number; phone_verified: boolean; verified_phone: string | null; bonus_given: boolean; members: { email: string; role: string }[]; agents: { id: string; name: string; status: string; voice: string | null }[] }
+interface Detail { account?: AccountInfo; voice_pulse?: number; ivr_pulse?: number | null; swarvo_tts?: boolean; id: string; name: string; created: string | null; adopted: boolean; currency: string; balance: number; minutes_available: number; month_minutes: number; month_spend: number; calls_30d: number; phone_verified: boolean; verified_phone: string | null; bonus_given: boolean; members: { email: string; role: string }[]; agents: { id: string; name: string; status: string; voice: string | null }[] }
 const say = (e: unknown) => toast.error(e instanceof Error ? e.message : 'Something went wrong. Please try again.')
 const money = (n: number | null | undefined, cur = 'INR') => (n == null ? '—' : new Intl.NumberFormat('en-IN', { style: 'currency', currency: cur, maximumFractionDigits: 2 }).format(n))
 const day = (d: string | null) => (d ? new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '—')
@@ -217,7 +218,8 @@ export default function AdminPage() {
                 <div className="flex items-end"><Button variant="primary" className="w-full sm:w-auto" disabled={!Number(amount) || note.trim().length < 3 || adjust.isPending} onClick={() => adjust.mutate()}>Apply</Button></div>
               </div>
             </div>
-            <div><div className="mb-2 text-[13px] font-medium">Team</div><div className="divide-y rounded-xl border">{d.members.map((m) => <div key={m.email} className="flex justify-between px-3 py-2 text-sm"><span>{m.email}</span><span className="text-soft">{m.role}</span></div>)}</div></div>
+            {d.account && <AccountControls id={d.id} a={d.account} onChanged={refresh} onOpen={setOpen} />}
+            <div><div className="mb-2 text-[13px] font-medium">Team</div><TeamRoles id={d.id} members={d.members} onChanged={refresh} /></div>
             <div><div className="mb-2 text-[13px] font-medium">Agents ({d.agents.length})</div>{d.agents.length === 0 ? <p className="text-sm text-soft">No agents yet.</p> : <div className="divide-y rounded-xl border">{d.agents.map((a) => <div key={a.id} className="flex items-center justify-between gap-3 px-3 py-2 text-sm"><span className="truncate font-medium">{a.name}</span><Badge>{a.status}</Badge></div>)}</div>}</div>
           </div>)}
       </Dialog>

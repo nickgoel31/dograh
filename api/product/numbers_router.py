@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from api.db.models import TelephonyConfigurationModel, TelephonyPhoneNumberModel
-from api.db.product_models import ProductAgentModel
+from api.db.product_models import ProductAgentModel, ProductWorkspaceModel
 from api.product import hours as hours_mod
 from api.product import number_providers as providers
 from api.product.deps import Ctx, get_ctx, require
@@ -42,6 +42,7 @@ class NumberOut(BaseModel):
     ivr_id: str | None = None
     carrier: str | None = None  # set for numbers brought from another carrier
     setup: dict | None = None  # how to point the carrier at us (Tata Smartflo), shown after the number is brought over
+    shared: bool = False  # the main account's number, lent to this sub-account for outbound calls only (it cannot be changed or answered here)
 
 
 class OfferOut(BaseModel):
@@ -135,7 +136,24 @@ async def list_numbers(ctx: Ctx = Depends(get_ctx)):
         select(TelephonyPhoneNumberModel).where(TelephonyPhoneNumberModel.organization_id == ctx.org_id).order_by(TelephonyPhoneNumberModel.id)
     )).all()
     agents = await _agents_by_workflow(ctx)
-    return [_out(r, agents) for r in rows]
+    out = [_out(r, agents) for r in rows]
+    if ctx.environment == "live" and ctx.workspace.parent_workspace_id and ctx.workspace.use_parent_numbers:
+        out += await _lent_numbers(ctx)
+    if not ctx.sees_pricing:
+        for n in out:
+            n.monthly = 0.0  # rent is the main account's cost
+    return out
+
+
+async def _lent_numbers(ctx: Ctx) -> list[NumberOut]:
+    """The main account's numbers this sub-account may dial from. Which agent answers each one is the main account's business, so it is not shown."""
+    parent = await ctx.session.get(ProductWorkspaceModel, ctx.workspace.parent_workspace_id)
+    if parent is None:
+        return []
+    rows = (await ctx.session.scalars(select(TelephonyPhoneNumberModel).where(TelephonyPhoneNumberModel.organization_id == parent.live_org_id).order_by(TelephonyPhoneNumberModel.id))).all()
+    return [NumberOut(id=encode_id("num", r.id), number=r.address, country=r.country_code, type=KINDS.get((r.extra_metadata or {}).get("kind", "local"), "Local"), agent_id=None, agent_name=None,
+                      status="active" if r.is_active else "pending", monthly=0.0, reputation=(r.extra_metadata or {}).get("reputation", "unknown"), hours=None, fallback=None,
+                      sandbox=bool((r.extra_metadata or {}).get("sandbox")), shared=True) for r in rows]
 
 
 @router.get("/available", response_model=list[OfferOut])

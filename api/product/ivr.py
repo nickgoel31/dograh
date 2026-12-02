@@ -41,6 +41,17 @@ def rate_per_minute(pulse: int) -> float:
     return float(os.getenv("PRODUCT_IVR_RATE_60", "1.0"))
 
 
+async def rate_for(session, ws: ProductWorkspaceModel, pulse: int) -> float:
+    """What this workspace pays for an IVR minute: the platform owner's price for the account that pays (the main account, for a sub-account on a shared wallet), else the standard price."""
+    payer = ws
+    if ws.billing_mode == "shared" and ws.parent_workspace_id:
+        payer = await session.get(ProductWorkspaceModel, ws.parent_workspace_id) or ws
+    owner = await session.get(ProductBillingSettingsModel, payer.id)
+    if owner is not None and owner.ivr_rate is not None and owner.ivr_rate >= 0:
+        return float(owner.ivr_rate)
+    return rate_per_minute(pulse)
+
+
 def settings_of(ivr: ProductIvrModel) -> dict:
     s = {**DEFAULT_SETTINGS, **(ivr.settings or {})}
     s["pulse"] = 30 if int(s.get("pulse") or 60) == 30 else 60
@@ -261,7 +272,7 @@ async def charge_calls(session, wallet, now: datetime | None = None, limit: int 
         pulse = owner.ivr_pulse if owner is not None and owner.ivr_pulse in (30, 60) else settings_of(ivr)["pulse"]
         c.seconds = duration_seconds(c)
         minutes = seconds_billed(c.seconds, pulse)
-        rate = rate_per_minute(pulse)
+        rate = await rate_for(session, ws, pulse)
         try:
             amount = await wallet.charge(ws.live_org_id, minutes, rate, f"Swarvo IVR call {c.id} ({pulse}s billing)", f"ivr:{c.id}") if minutes else 0.0
         except Exception as e:  # noqa: BLE001 - one call that can't be charged must not stop the rest; it is tried again next time

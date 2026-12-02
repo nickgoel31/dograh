@@ -9,6 +9,7 @@ import { http } from '@/lib/api/http'
 import { ivrApi, type Ivr, type IvrFlow, type IvrNode, type IvrSettings, type IvrStep } from '@/lib/api/ivr'
 import { cn, money } from '@/lib/utils'
 import { useUI } from '@/store/ui'
+import { useSees } from '@/lib/useMe'
 import { IvrFlowEditor, StepEditor, removeStep, TYPE, type Change } from '@/components/IvrFlowEditor'
 
 const say = (e: unknown) => toast.error(e instanceof Error ? e.message : 'Something went wrong. Please try again.')
@@ -21,6 +22,7 @@ const perUnit = (pulse: number, perMin: number) => (pulse === 30 ? `${rate(perMi
 
 /* ---------------- overview ---------------- */
 export function IvrOverviewPage() {
+  const sees = useSees()
   const qc = useQueryClient()
   const nav = useNavigate()
   const list = useQuery({ queryKey: ['ivrs'], queryFn: ivrApi.list })
@@ -41,7 +43,7 @@ export function IvrOverviewPage() {
         <StatCard label="Menus" value={stats.data?.menus ?? 0} loading={stats.isPending} />
         <StatCard label="Calls answered" value={stats.data?.calls ?? 0} loading={stats.isPending} />
         <StatCard label="Reached an AI agent" value={o.agent ?? 0} loading={stats.isPending} />
-        <StatCard label="Spent on IVR" value={money(stats.data?.spent ?? 0)} loading={stats.isPending} />
+        {sees.pricing && <StatCard label="Spent on IVR" value={money(stats.data?.spent ?? 0)} loading={stats.isPending} />}
       </div>
       {list.isPending ? <TableSkeleton rows={3} /> : !list.data?.length ? (
         <EmptyState emoji="☎️" title="Build your first phone menu" text="Greet callers, route them by key press or voice, check your opening hours, take voicemail or pass the call to an AI agent. It takes a few minutes." action={<Button variant="primary" onClick={() => setOpen(true)}><Plus size={15} />New menu</Button>} />
@@ -248,6 +250,7 @@ const EVENT: Record<string, string> = { start: 'Call reached this step', input: 
 const fullTime = (iso: string | null) => (iso ? new Date(iso).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' }) : '')
 
 export function IvrCallsPage() {
+  const sees = useSees()
   const [f, setF] = React.useState({ ivr: '', outcome: '', search: '', start: '', end: '' })
   const [openId, setOpenId] = React.useState<number | null>(null)
   const [exporting, setExporting] = React.useState(false)
@@ -281,7 +284,7 @@ export function IvrCallsPage() {
             <button key={c.id} onClick={() => setOpenId(c.id)} className="flex w-full flex-wrap items-center justify-between gap-3 p-4 text-left text-sm transition hover:bg-muted/50">
               <div className="min-w-0"><div className="font-medium">{c.from || 'Unknown caller'} <span className="text-soft">→ {c.ivr}</span></div>
                 <div className="text-xs text-soft">{when(c.started)} · {mins(c.seconds)} · {OUTCOME[c.outcome] ?? c.outcome}{c.pressed.length ? ` · Pressed ${c.pressed.join(', ')}` : ''}{c.voicemail_url ? ' · 🎙️ Voicemail' : ''}</div></div>
-              <span className="num text-soft">{c.billed ? money(c.cost) : 'Not billed yet'}</span>
+              <span className="num text-soft">{sees.pricing ? (c.billed ? money(c.cost ?? 0) : 'Not billed yet') : ''}</span>
             </button>))}
         </Card>)}
       <CallDetail id={openId} onClose={() => setOpenId(null)} />
@@ -290,6 +293,7 @@ export function IvrCallsPage() {
 }
 
 function CallDetail({ id, onClose }: { id: number | null; onClose: () => void }) {
+  const sees = useSees()
   const q = useQuery({ queryKey: ['ivr-call', id], queryFn: () => ivrApi.call(id!), enabled: id != null })
   const c = q.data
   const answers = Object.entries(c?.answers ?? {})
@@ -301,7 +305,7 @@ function CallDetail({ id, onClose }: { id: number | null; onClose: () => void })
             <div><div className="text-xs text-soft">Caller</div><div className="num">{c.from || 'Unknown'}</div></div>
             <div><div className="text-xs text-soft">Number called</div><div className="num">{c.to || '—'}</div></div>
             <div><div className="text-xs text-soft">Length</div><div>{mins(c.seconds)}</div></div>
-            <div><div className="text-xs text-soft">Cost</div><div className="num">{c.billed ? money(c.cost) : 'Not billed yet'}</div></div>
+            {sees.pricing && <div><div className="text-xs text-soft">Cost</div><div className="num">{c.billed ? money(c.cost ?? 0) : 'Not billed yet'}</div></div>}
           </div>
           {c.voicemail_url && <div><div className="mb-1.5 text-xs font-medium text-soft">Voicemail</div><audio controls preload="none" src={c.voicemail_url} className="w-full" /><a href={c.voicemail_url} target="_blank" rel="noreferrer" className="mt-1 inline-block text-xs text-primary underline">Open or download the recording</a></div>}
           {answers.length > 0 && <div><div className="mb-1.5 text-xs font-medium text-soft">Answers the caller gave</div><div className="rounded-xl border p-3">{answers.map(([k, v]) => <div key={k} className="flex justify-between gap-3"><span className="text-soft">{k}</span><span className="num">{v}</span></div>)}</div></div>}

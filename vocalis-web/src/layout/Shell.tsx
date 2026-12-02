@@ -11,7 +11,7 @@ import { Toaster, toast } from 'sonner'
 import { SupportChat } from '@/components/SupportChat'
 import { VerifyPhone, useVerify } from '@/components/VerifyPhone'
 import { BRAND } from '@/config/brand'
-import { useMe } from '@/lib/useMe'
+import { useMe, useSees } from '@/lib/useMe'
 import { http } from '@/lib/api/http'
 import { pixelsApi } from '@/lib/api/pixels'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -139,6 +139,7 @@ function SidebarBody({ collapsed, close }: { collapsed: boolean; close?: () => v
   const advancedOnly = new Set(['/developers', '/testing']) // shown only in Advanced view
   const deviceHides = new Set(['/numbers', '/campaigns', '/contacts', '/live', '/testing', '/developers']) // a Swarvo Pixel's account has no phone lines to manage
   const { data: me } = useMe()
+  const sees = useSees()
   // Real mode: the user's actual workspaces. Mock mode: the demo list.
   const list = USE_MOCKS ? demoWorkspaces.map((n, i) => ({ id: String(i), name: n })) : (me?.workspaces ?? [])
   const activeId = USE_MOCKS ? String(workspace) : (workspaceId ?? me?.current_workspace.id ?? '')
@@ -162,7 +163,7 @@ function SidebarBody({ collapsed, close }: { collapsed: boolean; close?: () => v
       )}
       <nav className="flex flex-1 flex-col gap-1 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" aria-label="Main">
         {(platform === 'voice' && (pixels.data?.length ?? 0) > 0 ? GROUPS.voice.map((g) => (g.title === 'Reach' ? { ...g, items: [...g.items, { to: '/devices', label: 'Devices', icon: Zap }] } : g)) : GROUPS[platform]).map((g, gi) => {
-          const shown = g.items.filter((n) => (view === 'advanced' || !advancedOnly.has(n.to)) && !(me?.device && deviceHides.has(n.to)))
+          const shown = g.items.filter((n) => (view === 'advanced' || !advancedOnly.has(n.to)) && !(me?.device && deviceHides.has(n.to)) && !(!sees.wallet && n.to === '/billing') && !(!sees.pricing && /pricing$/.test(n.to)))
           if (!shown.length) return null
           return (
             <div key={gi} className="flex flex-col gap-1">
@@ -220,10 +221,11 @@ const alerts = [
 ]
 
 function WalletChip() {
-  const q = useQuery({ queryKey: ['wallet-chip'], queryFn: () => http<{ balance: number; minutes_available: number; currency: string; low_balance: boolean }>('/billing/wallet'), enabled: !USE_MOCKS, refetchInterval: 60000 })
+  const sees = useSees()
+  const q = useQuery({ queryKey: ['wallet-chip'], queryFn: () => http<{ balance: number; minutes_available: number; currency: string; low_balance: boolean }>('/billing/wallet'), enabled: !USE_MOCKS && sees.wallet, refetchInterval: 60000 })
   const nav = useNavigate()
   const w = USE_MOCKS ? { balance: 1240, minutes_available: 206, currency: 'INR', low_balance: false } : q.data
-  if (!w) return null
+  if (!w || !sees.wallet) return null
   return (
     <button onClick={() => nav('/billing')} title="Your balance. Click to add money or see usage." aria-label="Wallet balance"
       className="group hidden h-10 items-center gap-2.5 rounded-full border bg-surface py-1 pl-1 pr-1 transition hover:bg-muted sm:flex">

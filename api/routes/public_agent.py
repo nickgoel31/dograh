@@ -190,7 +190,7 @@ async def _execute_resolved_target(
     # Get telephony provider — either the caller-specified config (validated
     # against the workflow's org) or the org's default config.
     if request.telephony_configuration_id is not None:
-        cfg = await db_client.get_telephony_configuration_for_org(
+        cfg = await db_client.get_outbound_configuration(
             request.telephony_configuration_id,
             target.organization_id,
         )
@@ -216,7 +216,7 @@ async def _execute_resolved_target(
                 status_code=400,
                 detail="Telephony provider not configured for this organization",
             )
-        default_cfg = await db_client.get_default_telephony_configuration(
+        default_cfg = await db_client.get_outbound_default_configuration(
             target.organization_id
         )
         resolved_cfg_id = default_cfg.id if default_cfg else None

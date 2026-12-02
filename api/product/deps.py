@@ -43,6 +43,14 @@ class Ctx:
         """The platform organization every core query for this request must use."""
         return org_for_environment(self.workspace, self.environment)
 
+    @property
+    def sees_wallet(self) -> bool:
+        return self.workspace.parent_workspace_id is None or bool(self.workspace.show_wallet)
+
+    @property
+    def sees_pricing(self) -> bool:
+        return self.workspace.parent_workspace_id is None or bool(self.workspace.show_pricing)
+
 
 def _token_from(request: Request, authorization: str | None) -> str | None:
     if authorization and authorization.lower().startswith("bearer "):
@@ -94,6 +102,19 @@ async def get_ctx(
 
     await security.check_network(session, chosen.workspace.id, request)
     return Ctx(session, user, chosen.workspace, chosen.role, environment)
+
+
+async def wallet_visible(ctx: Ctx = Depends(get_ctx)) -> Ctx:
+    """Wallet, payments and billing settings belong to the main account. A sub-account is refused unless the platform owner allowed it."""
+    if not ctx.sees_wallet:
+        raise product_error(403, "wallet_hidden", "Billing is managed from the main account.")
+    return ctx
+
+
+async def pricing_visible(ctx: Ctx = Depends(get_ctx)) -> Ctx:
+    if not ctx.sees_pricing:
+        raise product_error(403, "pricing_hidden", "Prices are shown on the main account.")
+    return ctx
 
 
 def require(perm: Perm):

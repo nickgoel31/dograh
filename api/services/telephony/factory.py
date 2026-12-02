@@ -78,9 +78,7 @@ async def load_telephony_config_by_id(
     if not organization_id:
         raise ValueError("organization_id is required")
 
-    row = await db_client.get_telephony_configuration_for_org(
-        resolved_cfg_id, organization_id
-    )
+    row = await db_client.get_outbound_configuration(resolved_cfg_id, organization_id)
     if not row:
         row = await _config_for_current_my_number_run(resolved_cfg_id)
     if not row:
@@ -96,7 +94,7 @@ async def load_default_telephony_config(organization_id: int) -> Dict[str, Any]:
     if not organization_id:
         raise ValueError("organization_id is required")
 
-    row = await db_client.get_default_telephony_configuration(organization_id)
+    row = await db_client.get_outbound_default_configuration(organization_id)
     if not row:
         raise ValueError(
             f"No default telephony configuration found for organization "

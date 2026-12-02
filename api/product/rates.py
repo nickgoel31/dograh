@@ -14,8 +14,20 @@ async def month_minutes(session, ws: ProductWorkspaceModel) -> float:
     return sum(e["minutes"] for e in await bl.usage_entries(session, ws.live_org_id, start, end))
 
 
+async def rate_override(session, ws: ProductWorkspaceModel) -> float | None:
+    """A price per minute the platform owner set by hand for the account that pays for this workspace (the main account, for a sub-account on a shared wallet)."""
+    payer = ws
+    if ws.billing_mode == "shared" and ws.parent_workspace_id:
+        payer = await session.get(ProductWorkspaceModel, ws.parent_workspace_id) or ws
+    s = await session.get(ProductBillingSettingsModel, payer.id)
+    return float(s.voice_rate) if s is not None and s.voice_rate is not None and s.voice_rate >= 0 else None
+
+
 async def workspace_rate(session, ws: ProductWorkspaceModel) -> float:
-    """Today's price: the cheapest slab the wallet has ever filled. A slab, once reached, is kept as the balance goes down."""
+    """Today's price: the owner's hand-set price if there is one, else the cheapest slab the wallet has ever filled. A slab, once reached, is kept as the balance goes down."""
+    fixed = await rate_override(session, ws)
+    if fixed is not None:
+        return fixed
     org = await session.get(OrganizationModel, ws.live_org_id)
     now = pricing.rate_for_balance(float(org.balance or 0.0) if org is not None else 0.0)
     s = await session.get(ProductBillingSettingsModel, ws.id)
@@ -43,6 +55,10 @@ async def sync_org_rate(session, ws: ProductWorkspaceModel) -> float:
     org = await session.get(OrganizationModel, ws.live_org_id)
     if ws.billing_mode == "shared":
         return rate  # the parent's price and cycle apply
+    if await rate_override(session, ws) is not None:
+        if org is not None:
+            org.billing_rate = rate  # a price the owner set by hand: used as it is, also for brought-over organizations
+        return rate
     if org is not None and org.wallet_enabled and not ws.adopted:
         s = await session.get(ProductBillingSettingsModel, ws.id)
         if s is not None and (not s.locked_rate or rate < s.locked_rate):
@@ -54,7 +70,7 @@ async def sync_org_rate(session, ws: ProductWorkspaceModel) -> float:
 
 async def sync_all(session) -> int:
     n = 0
-    for ws in (await session.scalars(select(ProductWorkspaceModel).where(ProductWorkspaceModel.adopted.is_(False)))).all():
+    for ws in (await session.scalars(select(ProductWorkspaceModel).where(ProductWorkspaceModel.adopted.is_(False) | ProductWorkspaceModel.id.in_(select(ProductBillingSettingsModel.workspace_id).where(ProductBillingSettingsModel.voice_rate.is_not(None)))))).all():
         await sync_org_rate(session, ws)
         n += 1
     await session.commit()

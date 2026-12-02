@@ -14,6 +14,7 @@ import Shell from '@/layout/Shell'
 import Home from '@/pages/Home'
 import { FollowupsPage } from '@/pages/Followups'
 import { SubAccountsPage } from '@/pages/SubAccounts'
+import { AccessGate } from '@/components/AccessGate'
 import { IvrBuilderPage, IvrCallsPage, IvrOverviewPage, IvrPricingPage } from '@/pages/Ivr'
 import { ApiDocsPage, ApiModelsPage, ApiOverviewPage, ApiPlaygroundPage, ApiPricingPage, ChatAgentsPage } from '@/pages/Platforms'
 import { CHAT_LIVE } from '@/config/features'
@@ -142,22 +143,22 @@ export default function App() {
           <Route path="chat" element={CHAT_LIVE ? <ChatLock><ChatOverviewPage /></ChatLock> : <ChatAgentsPage />} />
           <Route path="chat/agents" element={CHAT_LIVE ? <ChatLock><ChatAgentsListPage /></ChatLock> : <ChatAgentsPage />} />
           <Route path="chat/agents/:id" element={CHAT_LIVE ? <ChatLock><ChatAgentEditorPage /></ChatLock> : <ChatAgentsPage />} />
-          <Route path="chat/pricing" element={CHAT_LIVE ? <ChatLock><ChatPricingPage /></ChatLock> : <ChatAgentsPage />} />
+          <Route path="chat/pricing" element={CHAT_LIVE ? <AccessGate need="pricing"><ChatLock><ChatPricingPage /></ChatLock></AccessGate> : <ChatAgentsPage />} />
           <Route path="chat/inbox" element={CHAT_LIVE ? <ChatLock><ChatInboxPage /></ChatLock> : <ChatAgentsPage />} />
           <Route path="chat/channels" element={CHAT_LIVE ? <ChatLock><ChatChannelsPage /></ChatLock> : <ChatAgentsPage />} />
           <Route path="followups" element={<FollowupsPage />} />
           <Route path="sub-accounts" element={<SubAccountsPage />} />
           <Route path="ivr" element={<IvrOverviewPage />} />
           <Route path="ivr/calls" element={<IvrCallsPage />} />
-          <Route path="ivr/pricing" element={<IvrPricingPage />} />
+          <Route path="ivr/pricing" element={<AccessGate need="pricing"><IvrPricingPage /></AccessGate>} />
           <Route path="ivr/:id" element={<IvrBuilderPage />} />
           <Route path="swarvo-api" element={<ApiOverviewPage />} />
           <Route path="swarvo-api/docs" element={<ApiDocsPage />} />
           <Route path="swarvo-api/playground" element={<ApiPlaygroundPage />} />
           <Route path="swarvo-api/models" element={<ApiModelsPage />} />
-          <Route path="swarvo-api/pricing" element={<ApiPricingPage />} />
+          <Route path="swarvo-api/pricing" element={<AccessGate need="pricing"><ApiPricingPage /></AccessGate>} />
           <Route path="developers" element={USE_MOCKS ? <Developers /> : <DevelopersReal />} />
-          <Route path="billing" element={<Billing />} />
+          <Route path="billing" element={<AccessGate need="wallet"><Billing /></AccessGate>} />
           <Route path="admin" element={<AdminPage />} />
           <Route path="settings" element={USE_MOCKS ? <SettingsPage /> : <SettingsReal />} />
           <Route path="invite/:token" element={<AcceptInvite />} />

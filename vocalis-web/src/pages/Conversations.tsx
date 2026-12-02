@@ -11,7 +11,7 @@ import { USE_MOCKS } from '@/lib/api/env'
 import { AdvancedOnly, EmptyState, PageHeader, SearchPill, StatusBadge, TableSkeleton, WaveformPlayer, sentimentEmoji, useAsync } from '@/components/shared'
 import { api } from '@/lib/api'
 import { useUI } from '@/store/ui'
-import { useMe } from '@/lib/useMe'
+import { useMe, useSees } from '@/lib/useMe'
 import { callSearch } from '@/lib/api/calls'
 import { RecordingPlayer } from '@/components/RecordingPlayer'
 import { useData } from '@/store/data'
@@ -22,6 +22,7 @@ const outcomes = ['booked', 'resolved', 'qualified', 'transferred', 'voicemail',
 
 export default function ConversationsPage() {
   const isDevice = !!useMe().data?.device
+  const sees = useSees()
   const practice = isDevice || new URLSearchParams(window.location.search).get('practice') === '1' // a device account's conversations are on its test copy
   const agents = useData((s) => s.agents)
   const nav = useNavigate()
@@ -47,11 +48,11 @@ export default function ConversationsPage() {
     { header: 'Length', cell: ({ row }) => <span className="num">{fmtDur(row.original.duration)}</span> },
     { header: 'Result', cell: ({ row }) => <StatusBadge status={row.original.outcome} /> },
     { header: 'Mood', cell: ({ row }) => <span className="text-lg" title="How the caller felt">{row.original.sentiment ? <Glyph e={sentimentEmoji[row.original.sentiment]} size={20} /> : '—'}</span> },
-    { header: 'Cost', cell: ({ row }) => <span className="num">{money(row.original.cost, 2)}</span> },
-  ], [agents])
+    ...(sees.pricing ? [{ header: 'Cost', cell: ({ row }: { row: { original: Call } }) => <span className="num">{row.original.cost == null ? '—' : money(row.original.cost, 2)}</span> }] : []),
+  ], [agents, sees.pricing])
   const table = useReactTable({ data: rows, columns, getCoreRowModel: getCoreRowModel(), getPaginationRowModel: getPaginationRowModel(), initialState: { pagination: { pageSize: 10 } } })
 
-  const exportCsv = () => { download('calls.csv', 'time,caller,phone,agent,seconds,outcome,cost\n' + rows.map((c) => [c.time, c.caller, c.phone, aName(c.agentId), c.duration, c.outcome, c.cost].join(',')).join('\n')); toast.success('Your file is downloading (demo)') }
+  const exportCsv = () => { download('calls.csv', `time,caller,phone,agent,seconds,outcome${sees.pricing ? ',cost' : ''}\n` + rows.map((c) => [c.time, c.caller, c.phone, aName(c.agentId), c.duration, c.outcome, ...(sees.pricing ? [c.cost] : [])].join(',')).join('\n')); toast.success('Your file is downloading (demo)') }
   return (
     <>
       <PageHeader title="Conversations" subtitle="Every call your agents have had. Click one to listen and read." actions={<Button onClick={exportCsv}><Download size={15} />Export CSV</Button>} />
@@ -108,6 +109,7 @@ function CallbackButton({ agentId, phone, name }: { agentId: string; phone: stri
 }
 
 export function CallDetail() {
+  const sees = useSees()
   const { id } = useParams()
   const { data: call, loading } = useAsync(() => api.call(id!), [id])
   const [t, setT] = React.useState(0)
@@ -158,9 +160,9 @@ export function CallDetail() {
         <div className="space-y-6">
           <Card className="p-6"><h3 className="font-semibold">Summary</h3><p className="mt-2 text-soft">{call.summary || 'A summary will appear here once call summaries are switched on.'}</p></Card>
           <Card className="p-6"><h3 className="font-semibold">What we found out</h3><dl className="mt-3 space-y-2 text-sm">{Object.entries(call.extracted).map(([k, v]) => <div key={k} className="flex justify-between gap-4"><dt className="text-soft">{k}</dt><dd className="font-medium">{v}</dd></div>)}</dl></Card>
-          <Card className="p-6"><h3 className="font-semibold">Where the money went</h3>
-            <div className="relative h-44"><ResponsiveContainer><PieChart><Pie data={call.costSplit} dataKey="value" innerRadius={52} outerRadius={72} paddingAngle={3} stroke="none">{call.costSplit.map((_, i) => <Cell key={i} fill={colors[i]} />)}</Pie></PieChart></ResponsiveContainer><div className="num absolute inset-0 flex items-center justify-center text-lg font-semibold">{money(call.cost, 2)}</div></div>
-            <ul className="space-y-1 text-sm">{call.costSplit.map((c, i) => <li key={c.name} className="flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-full" style={{ background: colors[i] }} />{c.name}<span className="num ml-auto">{money(c.value, 2)}</span></li>)}</ul></Card>
+          {sees.pricing && <Card className="p-6"><h3 className="font-semibold">Where the money went</h3>
+            <div className="relative h-44"><ResponsiveContainer><PieChart><Pie data={call.costSplit} dataKey="value" innerRadius={52} outerRadius={72} paddingAngle={3} stroke="none">{call.costSplit.map((_, i) => <Cell key={i} fill={colors[i]} />)}</Pie></PieChart></ResponsiveContainer><div className="num absolute inset-0 flex items-center justify-center text-lg font-semibold">{money(call.cost ?? 0, 2)}</div></div>
+            <ul className="space-y-1 text-sm">{call.costSplit.map((c, i) => <li key={c.name} className="flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-full" style={{ background: colors[i] }} />{c.name}<span className="num ml-auto">{money(c.value, 2)}</span></li>)}</ul></Card>}
         </div>
       </div>
     </>

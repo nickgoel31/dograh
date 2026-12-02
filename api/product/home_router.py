@@ -25,7 +25,7 @@ class Kpis(BaseModel):
     calls: int
     success_rate: int | None  # None when there are no finished calls
     minutes: float
-    spend: float
+    spend: float | None = None  # None when this account may not see prices (a sub-account)
 
 
 class Attention(BaseModel):
@@ -84,14 +84,14 @@ async def summary(range: str = Query(default="7d", pattern="^(today|7d|30d)$"), 
             ok += outcome in SUCCESS
             failed += outcome == "failed"
     n = min(len(rows), SCAN_LIMIT)
-    spend = 0.0 if ctx.environment == "test" else round(minutes * config.PRICE_PER_MIN, 2)
+    spend = None if not ctx.sees_pricing else 0.0 if ctx.environment == "test" else round(minutes * config.PRICE_PER_MIN, 2)
 
     attention: list[Attention] = []
     if failed:
         attention.append(Attention(kind="failed_calls", text=f"{failed} call{'s' if failed != 1 else ''} didn't go well. See what happened.", link="/conversations?failed=1"))
     s = await bl.get_settings(ctx.session, ctx.workspace)
     state = bl.limit_state(s.spend_limit, await bl.month_value(ctx.session, ctx.workspace))
-    if state != "ok":
+    if state != "ok" and ctx.sees_wallet:
         attention.append(Attention(kind="spend", text="You've reached your spending limit." if state == "limit" else "You've used over 80% of your spending limit.", link="/billing"))
 
     agents = (await ctx.session.scalars(select(ProductAgentModel).where(ProductAgentModel.workspace_id == ctx.workspace.id))).all()

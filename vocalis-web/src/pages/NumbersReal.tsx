@@ -13,6 +13,7 @@ import type { components } from '@/lib/api/schema'
 import { useData } from '@/store/data'
 import { useUI } from '@/store/ui'
 import { money } from '@/lib/utils'
+import { useSees } from '@/lib/useMe'
 
 type N = components['schemas']['NumberOut']
 type Offer = components['schemas']['OfferOut']
@@ -31,6 +32,7 @@ const toHours = (h: N['hours']): Hours => {
 
 export default function RealNumbers() {
   const mode = useUI((s) => s.mode)
+  const sees = useSees()
   const qc = useQueryClient()
   const agents = useData((s) => s.agents)
   const { data, isPending } = useQuery({ queryKey: ['numbers', mode], queryFn: () => http<N[]>('/numbers') })
@@ -48,15 +50,15 @@ export default function RealNumbers() {
         {isPending ? <TableSkeleton rows={4} /> : list.length === 0 ? (
           <div className="p-6"><EmptyState emoji="📞" title="No numbers yet" text={mode === 'test' ? 'Practice numbers are free and never ring a real phone.' : 'Get a number so real people can call your agent.'} action={<Button variant="primary" size="lg" onClick={() => setBuy(true)}>Get a number</Button>} /></div>
         ) : (
-          <div className="overflow-x-auto"><table className="w-full text-sm"><thead className="border-b bg-muted/50 text-left text-xs text-soft"><tr>{['Number', 'Answered by', 'Status', 'Spam check', 'Per month', ''].map((h) => <th key={h} className="px-4 py-3 font-medium">{h}</th>)}</tr></thead>
+          <div className="overflow-x-auto"><table className="w-full text-sm"><thead className="border-b bg-muted/50 text-left text-xs text-soft"><tr>{['Number', 'Answered by', 'Status', 'Spam check', ...(sees.pricing ? ['Per month'] : []), ''].map((h) => <th key={h} className="px-4 py-3 font-medium">{h}</th>)}</tr></thead>
             <tbody>{list.map((n) => (
               <tr key={n.id} className="border-b last:border-0">
-                <td className="px-4 py-3"><div className="num font-medium">{n.number}</div><div className="text-xs text-soft">{n.country} · {n.type}{n.sandbox && ' · practice'}</div></td>
-                <td className="px-4 py-3">{n.agent_name ?? (n.ivr_id ? <span>Phone menu</span> : <span className="text-soft">Nobody yet</span>)}</td>
+                <td className="px-4 py-3"><div className="num font-medium">{n.number}</div><div className="text-xs text-soft">{n.country} · {n.type}{n.sandbox && ' · practice'}</div>{n.shared && <div className="mt-1"><Badge>Main account’s number · outbound calls only</Badge></div>}</td>
+                <td className="px-4 py-3">{n.shared ? <span className="text-soft">The main account decides</span> : n.agent_name ?? (n.ivr_id ? <span>Phone menu</span> : <span className="text-soft">Nobody yet</span>)}</td>
                 <td className="px-4 py-3"><StatusBadge status={n.status as never} /></td>
                 <td className="px-4 py-3"><span className="inline-flex items-center gap-1 text-soft" title="We don't check this yet"><ShieldQuestion size={14} />Not monitored yet</span></td>
-                <td className="num px-4 py-3">{n.monthly ? money(n.monthly) : '—'}</td>
-                <td className="px-4 py-3 text-right"><Button size="sm" onClick={() => setSel(n)}><Settings2 size={14} />Settings</Button></td>
+                {sees.pricing && <td className="num px-4 py-3">{n.monthly ? money(n.monthly) : '—'}</td>}
+                <td className="px-4 py-3 text-right">{n.shared ? null : <Button size="sm" onClick={() => setSel(n)}><Settings2 size={14} />Settings</Button>}</td>
               </tr>))}</tbody></table></div>
         )}
       </Card>

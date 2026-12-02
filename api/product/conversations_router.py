@@ -59,7 +59,7 @@ class CallOut(BaseModel):
     outcome: str | None  # None = still in progress
     # Not produced yet: needs the post-call analysis job.
     sentiment: int | None = None
-    cost: float
+    cost: float | None = None  # None when this account may not see prices (a sub-account)
     fail_reason: str | None = None
     test: bool
 
@@ -109,7 +109,7 @@ def _out(ctx: Ctx, run: WorkflowRunModel, agents: dict[int, ProductAgentModel]) 
         id=encode_call_id(run.id), time=run.created_at.isoformat() if run.created_at else "",
         caller=name, phone=phone, agent_id=agent.public_id if agent else None,
         agent_name=agent.name if agent else None, duration=int(round(duration or 0)),
-        outcome=outcome, cost=_price(ctx, duration, run.id), fail_reason=conv.failure_reason(outcome),
+        outcome=outcome, cost=_price(ctx, duration, run.id) if ctx.sees_pricing else None, fail_reason=conv.failure_reason(outcome),
         test=ctx.environment == "test",
     )
 
@@ -243,7 +243,7 @@ async def get_call(call_id: str, ctx: Ctx = Depends(get_ctx), sign: AudioSigner 
         **base.model_dump(),
         turns=turns, summary=privacy.redact_text(summary) if settings.redact_pii else summary,
         extracted=extracted,
-        cost_split=pricing.split(pricing.billed_minutes(conv.duration_seconds(run.cost_info, run.usage_info)), _rate_for(ctx, run.id)),
+        cost_split=pricing.split(pricing.billed_minutes(conv.duration_seconds(run.cost_info, run.usage_info)), _rate_for(ctx, run.id)) if ctx.sees_pricing else [],
         audio_url=await sign(run) if settings.record_calls else None,
     )
 
@@ -264,14 +264,14 @@ async def export_csv(ctx: Ctx = Depends(get_ctx)):
     async def rows():
         buf = io.StringIO()
         w = csv.writer(buf)
-        w.writerow(["Call", "Time", "Caller", "Phone", "Agent", "Seconds", "Outcome", "Cost"])
+        w.writerow(["Call", "Time", "Caller", "Phone", "Agent", "Seconds", "Outcome", *(["Cost"] if ctx.sees_pricing else [])])
         yield buf.getvalue(); buf.seek(0); buf.truncate()
         result = await ctx.session.stream_scalars(stmt.execution_options(yield_per=200))
         async for r in result:
             c = _out(ctx, r, agents)
             # A leading = + - @ would be run as a formula by spreadsheet apps.
             safe = lambda v: ("'" + v) if isinstance(v, str) and v[:1] in "=+-@" else v
-            w.writerow([c.id, c.time, safe(c.caller), safe(c.phone or ""), safe(c.agent_name or ""), c.duration, c.outcome or "in progress", c.cost])
+            w.writerow([c.id, c.time, safe(c.caller), safe(c.phone or ""), safe(c.agent_name or ""), c.duration, c.outcome or "in progress", *([c.cost] if ctx.sees_pricing else [])])
             yield buf.getvalue(); buf.seek(0); buf.truncate()
 
     return StreamingResponse(rows(), media_type="text/csv", headers={"Content-Disposition": 'attachment; filename="calls.csv"'})

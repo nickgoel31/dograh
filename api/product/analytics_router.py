@@ -70,6 +70,15 @@ def summarize(rows: list, price: float, human_cost: float) -> dict:
     }
 
 
+def hide_prices(summary: dict | None) -> dict | None:
+    """What a sub-account sees instead of prices: the same call counts, with every money-for-calls figure left empty."""
+    if summary is None:
+        return None
+    out = {**summary, "total_cost": None, "per_call": None, "per_minute": None}
+    out["days"] = [{k: v for k, v in d.items() if k not in ("stt", "brain", "voice", "phone")} for d in summary.get("days", [])]
+    return out
+
+
 def _shares(cost_info: dict | None) -> tuple[float, float, float]:
     b = (cost_info or {}).get("cost_breakdown") or {}
     w = [float(b.get(k) or 0) for k in ("stt_cost", "llm_cost", "tts_cost")]
@@ -138,6 +147,8 @@ async def analytics(days: int = Query(default=30, ge=1, le=365), agent: str | No
     rows = await _runs(ctx, start, now, wf)
     current = summarize(rows, price, human)
     prev = summarize(await _runs(ctx, start - timedelta(days=days), start, wf), price, human) if compare else None
+    if not ctx.sees_pricing:
+        current, prev = hide_prices(current), hide_prices(prev)
     sample = [r.id for r in rows if r.is_completed][:LOG_SAMPLE]
     logs = (await ctx.session.execute(select(WorkflowRunModel.logs).where(WorkflowRunModel.id.in_(sample)))).scalars().all() if sample else []
     funnel, reply = funnel_and_reply([(lg or {}).get("realtime_feedback_events") or [] for lg in logs])
