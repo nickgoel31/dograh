@@ -1,0 +1,14 @@
+# Versions of the WebRTC stack the project was tested with (taken from pipecat/uv.lock).
+# The image build installs without a lock file, so without these the newest releases are pulled on every fresh build
+# (a build with an empty cache), which broke the WebRTC handshake once: ICE completed but the connection never became "connected".
+# Raise them together, one at a time, and run a browser test call before deploying.
+aiortc==1.14.0
+aioice==0.10.2
+pylibsrtp==1.0.0
+pyOpenSSL==26.3.0
+cryptography==49.0.0
+av==16.1.0
+pyee==13.0.1
+ifaddr==0.2.0
+dnspython==2.8.0
+google-crc32c==1.8.0
