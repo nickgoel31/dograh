@@ -13,6 +13,7 @@ from api.product import audit, config
 from api.product import subaccounts as sa
 from api.product.deps import Ctx, get_ctx, require
 from api.product.errors import product_error
+from api.product.gateway import PlatformGateway, get_gateway
 from api.product.roles import Perm
 
 router = APIRouter(prefix="/product/subaccounts", tags=["subaccounts"])
@@ -75,6 +76,19 @@ async def _child(ctx: Ctx, public_id: str) -> ProductWorkspaceModel:
     if w is None:
         raise product_error(404, "sub_account_not_found", "We couldn't find that sub-account.")
     return w
+
+
+@router.get("/agents")
+async def sub_agents(ctx: Ctx = Depends(require(Perm.WORKSPACE_CREATE_CHILD))):
+    """Every sub-account's agents, for the main account's Agents page. Opening one edits it in that sub-account."""
+    from api.product import agents as svc
+    from api.product.agents_router import _out
+
+    out = []
+    for w in await sa.children(ctx.session, ctx.workspace):
+        for a in await svc.list_agents(ctx.session, w):
+            out.append({**_out(a).model_dump(), "sub_id": w.public_id, "sub_name": w.name})
+    return out
 
 
 @router.get("", response_model=list[SubOut])
@@ -187,3 +201,27 @@ async def remove_login(sub_id: str, email: str = Query(..., max_length=254), ctx
     await sa.remove_login(ctx.session, w, email, ctx.user.id)
     await ctx.session.commit()
     return {"ok": True}
+
+
+# ---- agents across sub-accounts: the main account sees them all, and can give a sub-account a copy of its own agent ----
+class GiveIn(BaseModel):
+    agent_id: str = Field(min_length=1, max_length=40)
+    name: str | None = Field(default=None, max_length=120)
+
+
+@router.post("/{sub_id}/agents", status_code=201)
+async def give_agent(sub_id: str, body: GiveIn, ctx: Ctx = Depends(require(Perm.WORKSPACE_CREATE_CHILD)), gw: PlatformGateway = Depends(get_gateway)):
+    """Copy one of the main account's agents into a sub-account, as a draft it owns: settings, personality, voice and call flow.
+    Keys, tools and knowledge documents stay with the main account (the sub-account connects its own)."""
+    from dataclasses import replace
+
+    from api.product import agent_io
+    from api.product import agents as svc
+    from api.product.agents_router import _out
+    sub = await _child(ctx, sub_id)
+    src = await svc.get_agent(ctx.session, ctx.workspace, body.agent_id)
+    doc = agent_io.export_document(src, await svc.get_flow(gw, ctx.workspace, src))
+    agent, notes = await agent_io.import_agent(replace(ctx, workspace=sub), gw, doc, (body.name or src.name).strip()[:120])
+    await audit.record(ctx.session, sub.id, ctx.user.id, "agent.given", agent.public_id)
+    await ctx.session.commit()
+    return {"agent": _out(agent).model_dump(), "sub_id": sub.public_id, "sub_name": sub.name, "notes": notes}

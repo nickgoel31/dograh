@@ -23,6 +23,7 @@ import { ChatAgentEditorPage, ChatAgentsListPage, ChatPricingPage } from '@/page
 import ChatWidgetPage from '@/pages/ChatWidget'
 import Agents, { NewAgentPage, TemplatesPage } from '@/pages/Agents'
 import AgentDetail from '@/pages/AgentDetail'
+import { SubScope } from '@/components/SubScope'
 import Conversations, { CallDetail } from '@/pages/Conversations'
 import Numbers from '@/pages/Numbers'
 import Campaigns, { CampaignDetail, NewCampaign } from '@/pages/Campaigns'
@@ -126,7 +127,7 @@ export default function App() {
           <Route path="agents" element={<Agents />} />
           <Route path="agents/new" element={<NewAgentPage />} />
           <Route path="agents/templates" element={<TemplatesPage />} />
-          <Route path="agents/:id" element={<AgentDetail />} />
+          <Route path="agents/:id" element={<SubScope><AgentDetail /></SubScope>} />
           <Route path="conversations" element={<Conversations />} />
           <Route path="conversations/:id" element={<CallDetail />} />
           <Route path="live" element={<LivePage />} />

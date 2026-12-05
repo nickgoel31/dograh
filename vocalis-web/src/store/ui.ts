@@ -14,13 +14,14 @@ interface UI {
   workspace: number
   workspaceId: string | null
   dirty: boolean
+  acting: { id: string; name: string } | null // a sub-account's agent opened from the main account: its requests go to that sub-account
   set: (p: Partial<UI>) => void
 }
 export const useUI = create<UI>()(
   persist(
     (set) => ({
       mode: 'live', view: 'simple', theme: 'light', collapsed: false, platform: 'voice', mobileNav: false,
-      palette: false, guide: false, playground: null, workspace: 0, workspaceId: null, dirty: false,
+      palette: false, guide: false, playground: null, workspace: 0, workspaceId: null, dirty: false, acting: null,
       set: (p) => set(p),
     }),
     { name: 'vocalis-ui', partialize: (s) => ({ mode: s.mode, view: s.view, theme: s.theme, collapsed: s.collapsed, platform: s.platform, workspace: s.workspace, workspaceId: s.workspaceId }) },

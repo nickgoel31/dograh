@@ -48,7 +48,7 @@ export function AccountSettings() {
   const [phone, setPhone] = React.useState('+91 ')
   const [code, setCode] = React.useState('')
   const [editing, setEditing] = React.useState(false)
-  const start = useMutation({ mutationFn: () => http<Account>('/account/phone/start', { method: 'POST', json: { phone } }), onSuccess: (r) => { put(r); setCode(''); toast.success('Code sent on WhatsApp') }, onError: say })
+  const start = useMutation({ mutationFn: () => http<Account>('/account/phone/start', { method: 'POST', json: { phone } }), onSuccess: (r) => { put(r); setCode(''); toast.success('Code sent. Check WhatsApp, or your SMS if WhatsApp is off.') }, onError: say })
   const check = useMutation({ mutationFn: () => http<Account>('/account/phone/check', { method: 'POST', json: { code } }), onSuccess: (r) => { put(r); setEditing(false); setCode(''); toast.success('Number verified') }, onError: say })
   const remove = useMutation({ mutationFn: () => http<Account>('/account/phone', { method: 'DELETE' }), onSuccess: (r) => { put(r); toast.success('Number removed') }, onError: say })
 

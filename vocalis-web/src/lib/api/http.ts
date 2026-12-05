@@ -11,10 +11,11 @@ const FALLBACK = 'Something went wrong on our side. Please try again in a moment
 
 /** Every request carries the session cookie plus the active workspace and Test/Live mode. */
 export async function http<T>(path: string, init: RequestInit & { json?: unknown; timeoutMs?: number; blob?: boolean } = {}): Promise<T> {
-  const { workspaceId, mode } = useUI.getState()
+  const { workspaceId, mode, acting } = useUI.getState()
   const headers = new Headers(init.headers)
   if (!headers.has('X-Environment')) headers.set('X-Environment', mode)
-  if (workspaceId) headers.set('X-Workspace', workspaceId)
+  const ws = acting && !/^\/(me|auth)/.test(path) ? acting.id : workspaceId // the main account editing a sub-account's agent in place
+  if (ws) headers.set('X-Workspace', ws)
   let body = init.body
   if (init.json !== undefined) {
     headers.set('Content-Type', 'application/json')

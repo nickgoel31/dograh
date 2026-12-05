@@ -90,12 +90,38 @@ def _hash(ws_id: int, phone: str, code: str) -> str:
 
 
 class OtpSender:
-    """Sends the code on WhatsApp from our own business number."""
+    """Sends the code on WhatsApp from our own business number, and by SMS (StartMessaging) when WhatsApp can't send it."""
 
     def __init__(self, transport=None):
         self._transport = transport
 
-    async def send(self, phone: str, code: str) -> None:
+    async def send(self, phone: str, code: str) -> str:
+        """Returns how the code went out: "whatsapp" or "sms". Raises when neither worked."""
+        try:
+            await self.whatsapp(phone, code)
+            return "whatsapp"
+        except Exception as wa:  # noqa: BLE001
+            if not os.getenv("PRODUCT_SMS_OTP_KEY", "").strip():
+                raise
+            log.warning("WhatsApp code failed, sending it by SMS instead: %s", wa)
+        await self.sms(phone, code)
+        return "sms"
+
+    async def sms(self, phone: str, code: str) -> None:
+        """StartMessaging: an SMS with the code, from their approved OTP template."""
+        import httpx
+
+        key = os.getenv("PRODUCT_SMS_OTP_KEY", "").strip()
+        body = {"phoneNumber": "+" + phone.lstrip("+"), "variables": {"otp": code}}
+        tpl = os.getenv("PRODUCT_SMS_OTP_TEMPLATE", "").strip()
+        if tpl:
+            body["templateId"] = tpl
+        async with httpx.AsyncClient(timeout=20, transport=self._transport) as c:
+            r = await c.post("https://api.startmessaging.com/otp/send", headers={"X-API-Key": key}, json=body)
+        if r.status_code >= 400:
+            raise RuntimeError(f"sms code send failed {r.status_code}: {r.text[:200]}")
+
+    async def whatsapp(self, phone: str, code: str) -> None:
         import httpx
 
         pid, token = os.getenv("PRODUCT_WA_OTP_PHONE_ID", ""), os.getenv("PRODUCT_WA_OTP_TOKEN", "")
@@ -148,8 +174,8 @@ async def start(session, ws, s, raw_phone: str, sender: OtpSender, taken=None, c
     try:
         await sender.send(phone, code)
     except Exception:  # noqa: BLE001 - the person sees a plain message; the detail is in the log
-        log.warning("could not send the WhatsApp code to workspace %s", ws.id, exc_info=True)
-        raise VerifyError(502, "send_failed", "We couldn't send the code on WhatsApp. Check the number has WhatsApp and try again.")
+        log.warning("could not send the verification code to workspace %s", ws.id, exc_info=True)
+        raise VerifyError(502, "send_failed", "We couldn't send the code. Check the number and try again.")
     s.otp_phone, s.otp_hash, s.otp_expires_at, s.otp_sent_at = phone, _hash(ws.id, phone, code), t + CODE_LIFE, t
     s.otp_tries, s.otp_sends_today = 0, sends + 1
     return phone

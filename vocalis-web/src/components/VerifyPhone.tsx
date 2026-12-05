@@ -21,7 +21,7 @@ export function VerifyPhone({ status }: { status: VerifyStatus }) {
   const [code, setCode] = React.useState('')
   const [asking, setAsking] = React.useState(!status.pending_phone)
   const done = (s: VerifyStatus) => qc.setQueryData(['verify', useUI.getState().workspaceId], s)
-  const start = useMutation({ mutationFn: () => http<VerifyStatus>('/verify/start', { method: 'POST', json: { phone } }), onSuccess: (s) => { done(s); setAsking(false); setCode(''); toast.success('Code sent on WhatsApp') }, onError: say })
+  const start = useMutation({ mutationFn: () => http<VerifyStatus>('/verify/start', { method: 'POST', json: { phone } }), onSuccess: (s) => { done(s); setAsking(false); setCode(''); toast.success('Code sent. Check WhatsApp, or your SMS if WhatsApp is off.') }, onError: say })
   const check = useMutation({ mutationFn: () => http<VerifyStatus>('/verify/check', { method: 'POST', json: { code } }), onSuccess: (s) => { done(s); qc.invalidateQueries(); toast.success(status.bonus ? `Verified. ₹${status.bonus} added to your wallet` : 'Number verified') }, onError: say })
   return (
     <div className="flex min-h-dvh items-center justify-center bg-bg px-4 py-10">

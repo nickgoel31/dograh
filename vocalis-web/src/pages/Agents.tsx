@@ -4,7 +4,11 @@ import { http } from '@/lib/api/http'
 import { USE_MOCKS } from '@/lib/api/env'
 import { toAgent, agentsApi } from '@/lib/api/agents'
 import { motion } from 'framer-motion'
-import { Copy, Mic, Pause, Play, Plus, Search, Trash2, Upload } from '@/components/icons'
+import { Copy, Mic, Pause, Play, Plus, Search, Send, Trash2, Upload } from '@/components/icons'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Menu, MenuContent, MenuItem, MenuTrigger } from '@/components/ui'
+import { useSees } from '@/lib/useMe'
+import { subApi } from '@/lib/api/subaccounts'
 import { AgentAvatar } from '@/components/AgentAvatar'
 import { toast } from 'sonner'
 import { Button, Card, Chip } from '@/components/ui'
@@ -39,6 +43,18 @@ export default function AgentsPage() {
   const { loading } = useAsync(() => sleep(500), [])
   const [q, setQ] = React.useState('')
   const [f, setF] = React.useState<'all' | Agent['status']>('all')
+  // Sub-accounts: give them a copy of an agent, and see (and open) theirs from here
+  const qc = useQueryClient()
+  const isMain = !useSees().sub && !USE_MOCKS
+  const subs = useQuery({ queryKey: ['subaccounts'], queryFn: subApi.list, enabled: isMain, retry: false })
+  const theirs = useQuery({ queryKey: ['sub-agents'], queryFn: () => http<(Parameters<typeof toAgent>[0] & { sub_id: string; sub_name: string })[]>('/subaccounts/agents'), enabled: isMain && !!subs.data?.length, retry: false })
+  const give = async (a: Agent, sub: { id: string; name: string }) => {
+    try {
+      const r = await http<{ notes: string[] }>(`/subaccounts/${sub.id}/agents`, { method: 'POST', json: { agent_id: a.id } })
+      toast.success(`${a.name} was copied to ${sub.name} as a draft.`); r.notes.forEach((n) => toast(n, { duration: 8000 }))
+      qc.invalidateQueries({ queryKey: ['sub-agents'] })
+    } catch (e) { toast.error(e instanceof Error ? e.message : 'We could not copy that agent.') }
+  }
   const shown = agents.filter((a) => (f === 'all' || a.status === f) && a.name.toLowerCase().includes(q.toLowerCase()))
   return (
     <>
@@ -73,6 +89,14 @@ export default function AgentsPage() {
                   <Button size="sm" variant="ghost" disabled={a.status === 'draft'} onClick={() => { const p = a.status === 'paused'; updateAgent(a.id, { status: p ? 'live' : 'paused' }); toast(p ? `${a.name} is live again` : `${a.name} is paused`) }}>
                     {a.status === 'paused' ? <><Play size={14} />Resume</> : <><Pause size={14} />Pause</>}
                   </Button>
+                  {!!subs.data?.length && (
+                    <Menu>
+                      <MenuTrigger asChild><Button size="sm" variant="ghost" aria-label={`Give ${a.name} to a sub-account`} title="Give to a sub-account"><Send size={14} /></Button></MenuTrigger>
+                      <MenuContent align="end" className="w-56">
+                        <div className="px-2 py-1.5 text-xs text-soft">Copy to a sub-account</div>
+                        {subs.data.map((sb) => <MenuItem key={sb.id} onSelect={() => give(a, sb)}>{sb.name}</MenuItem>)}
+                      </MenuContent>
+                    </Menu>)}
                   <Button size="sm" variant="ghost" className="ml-auto hover:text-bad" aria-label={`Delete ${a.name}`} onClick={() => setDel(a)}><Trash2 size={14} /></Button>
                 </div>
               </Card>
@@ -80,6 +104,21 @@ export default function AgentsPage() {
           ))}
         </div>
       )}
+      {!!theirs.data?.length && (
+        <div className="mt-10">
+          <div className="mb-1 text-[15px] font-semibold">Sub-accounts' agents</div>
+          <p className="mb-4 text-sm text-soft">Open one to change it right here. Changes save to that sub-account.</p>
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            {theirs.data.map((raw) => { const a = toAgent(raw); return (
+              <Link key={raw.sub_id + a.id} to={`/agents/${a.id}?sub=${raw.sub_id}&subName=${encodeURIComponent(raw.sub_name)}`}>
+                <Card className="flex items-center gap-3 rounded-2xl p-4 shadow-none transition hover:bg-muted/40">
+                  <AgentAvatar id={a.id} emoji={a.emoji} className="h-10 w-10" size={18} />
+                  <div className="min-w-0 flex-1"><div className="truncate font-semibold">{a.name}</div><div className="truncate text-xs text-soft">{raw.sub_name}</div></div>
+                  <StatusBadge status={a.status} />
+                </Card>
+              </Link>) })}
+          </div>
+        </div>)}
       <ConfirmDialog open={!!del} onOpenChange={(o) => !o && setDel(null)} danger confirm="Delete agent" title={`Delete ${del?.name ?? 'this agent'}?`}
         text="This removes the agent and its settings for good. Phone numbers that use it will stop answering until you point them at another agent. Past calls stay in Conversations."
         onConfirm={() => { const a = del; if (a) remove(a.id).then(() => toast.success(`${a.name} was deleted`)).catch((e) => toast.error(e instanceof Error ? e.message : 'We could not delete that agent.')) }} />

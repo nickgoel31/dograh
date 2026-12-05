@@ -69,3 +69,23 @@ async def test_a_sub_account_can_have_its_own_email_and_password_that_opens_only
     client.cookies.clear()
     assert (await client.delete(f"/product/subaccounts/{sub}/logins", params={"email": "branch@shop.com"}, headers=_as(h, pub))).json() == {"ok": True}
     assert (await client.get(f"/product/subaccounts/{sub}/logins", headers=_as(h, pub))).json() == []
+
+
+@pytest.mark.asyncio
+async def test_the_main_account_gives_a_sub_account_an_agent_and_sees_its_agents(client):  # noqa: F811
+    h, pub, _, _, sub, _ = await _world(client)
+    made = (await client.post("/product/agents", json={"name": "Front desk"}, headers=_as(h, pub))).json()
+    assert (await client.get("/product/subaccounts/agents", headers=_as(h, pub))).json() == []
+    r = await client.post(f"/product/subaccounts/{sub}/agents", json={"agent_id": made["id"]}, headers=_as(h, pub))
+    assert r.status_code == 201, r.text
+    copy = r.json()["agent"]
+    assert copy["name"] == "Front desk" and copy["id"] != made["id"]
+    # the sub-account has it as its own; the main account keeps the original
+    assert [a["id"] for a in (await client.get("/product/agents", headers=_as(h, sub))).json()] == [copy["id"]]
+    assert made["id"] in [a["id"] for a in (await client.get("/product/agents", headers=_as(h, pub))).json()]
+    seen = (await client.get("/product/subaccounts/agents", headers=_as(h, pub))).json()
+    assert [(a["id"], a["sub_id"]) for a in seen] == [(copy["id"], sub)]
+    # and the main account edits it in place, by naming the sub-account
+    assert (await client.patch(f"/product/agents/{copy['id']}", json={"name": "Pune desk"}, headers=_as(h, sub))).json()["name"] == "Pune desk"
+    # a sub-account can't do any of this to its parent
+    assert (await client.post(f"/product/subaccounts/{pub}/agents", json={"agent_id": made["id"]}, headers=_as(h, sub))).status_code in (403, 404)

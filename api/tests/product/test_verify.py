@@ -152,3 +152,34 @@ async def test_only_the_platform_owner_sees_the_admin_area_and_can_adjust_balanc
         assert (await client.put(f"/product/admin/workspaces/{wid}/billing-cycle", headers=cust, json={"voice": 30})).status_code == 403
     finally:
         os.environ.pop("PRODUCT_ADMIN_EMAILS", None)
+
+
+async def test_the_code_goes_by_sms_when_whatsapp_fails(monkeypatch):
+    import httpx
+
+    from api.product import phone_verify as pv
+
+    seen = []
+
+    def handler(req):
+        seen.append(req)
+        if "facebook" in str(req.url):
+            return httpx.Response(400, json={"error": "not a WhatsApp number"})
+        return httpx.Response(200, json={"id": "m1"})
+
+    monkeypatch.setenv("PRODUCT_WA_OTP_PHONE_ID", "1")
+    monkeypatch.setenv("PRODUCT_WA_OTP_TOKEN", "t")
+    sender = pv.OtpSender(transport=httpx.MockTransport(handler))
+    monkeypatch.delenv("PRODUCT_SMS_OTP_KEY", raising=False)
+    try:
+        await sender.send("919811112222", "123456")
+        raise AssertionError("should fail without an SMS key")
+    except RuntimeError:
+        pass
+    monkeypatch.setenv("PRODUCT_SMS_OTP_KEY", "sm_test")
+    assert await sender.send("919811112222", "123456") == "sms"
+    sms = seen[-1]
+    assert str(sms.url) == "https://api.startmessaging.com/otp/send" and sms.headers["X-API-Key"] == "sm_test"
+    import json
+
+    assert json.loads(sms.content) == {"phoneNumber": "+919811112222", "variables": {"otp": "123456"}}
