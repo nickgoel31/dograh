@@ -1,5 +1,5 @@
-/** Sounds for the IVR simulator: ringing, key tones, recordings through a phone-line filter, and prompts read aloud by the browser's voice.
- * The browser's voice is close to, not the same as, the voice on a real call (that one comes from the phone network). */
+/** Sounds for the IVR simulator: ringing, key tones and recordings through a phone-line filter.
+ * Spoken sentences are made by the phone network on the real call, so they show as text here. */
 
 let ctx: AudioContext | null = null
 const ac = () => (ctx ??= new AudioContext())
@@ -23,7 +23,7 @@ export async function ring(times = 2) {
 }
 
 let stopFlag = 0
-export function stopAll() { stopFlag++; window.speechSynthesis?.cancel(); current?.pause() }
+export function stopAll() { stopFlag++; current?.pause() }
 let current: HTMLAudioElement | null = null
 
 /** A recording, filtered to sound like a phone line (300–3400 Hz). */
@@ -37,32 +37,5 @@ export async function playUrl(url: string) {
     src.connect(hp).connect(lp).connect(a.destination)
   } catch { /* plays unfiltered */ }
   await new Promise<void>((res) => { el.onended = () => res(); el.onerror = () => res(); el.play().catch(() => res()) })
-  return my === stopFlag
-}
-
-function pickVoice(lang: string, woman: boolean | null) {
-  const all = window.speechSynthesis?.getVoices() ?? []
-  const base = lang.split('-')[0]
-  const same = all.filter((v) => v.lang.replace('_', '-') === lang)
-  const near = same.length ? same : all.filter((v) => v.lang.startsWith(base))
-  const pool = near.length ? near : all
-  if (woman == null) return pool[0]
-  const female = /female|woman|zira|aditi|kajal|raveena|heera|swara|neerja|samantha|joanna|amy|emma|salli|kendra|kimberly|ivy|olivia|nicole|google.*(us|uk) english female|veena/i
-  const match = pool.filter((v) => (female.test(v.name) ? woman : !woman))
-  return match[0] ?? pool[0]
-}
-
-/** Read text aloud. `label` is the IVR voice label, used to pick a woman's or man's voice. */
-export async function speak(text: string, lang: string, label = '') {
-  const synth = window.speechSynthesis
-  if (!synth || !text.trim()) return true
-  const my = stopFlag
-  if (!synth.getVoices().length) await new Promise<void>((r) => { synth.onvoiceschanged = () => r(); setTimeout(r, 800) })
-  const u = new SpeechSynthesisUtterance(text)
-  u.lang = lang
-  const woman = /woman/i.test(label) ? true : /\bman\b/i.test(label) ? false : null
-  const v = pickVoice(lang, woman); if (v) u.voice = v
-  u.rate = 0.97
-  await new Promise<void>((res) => { u.onend = () => res(); u.onerror = () => res(); synth.speak(u) })
   return my === stopFlag
 }

@@ -56,7 +56,7 @@ const GROUPS: Record<'voice' | 'chat' | 'api' | 'ivr', Group[]> = {
   chat: CHAT_LIVE ? [{ items: pick('/chat') }, { title: 'Build', items: pick('/chat/agents', '/knowledge') }, { title: 'Conversations', items: pick('/chat/inbox') }, { title: 'Set up', items: pick('/chat/channels') }, { title: 'Account', items: pick('/chat/pricing', '/billing') }] : [{ items: [{ to: '/chat', label: 'Chat Agents', icon: MessageCircle }] }],
   ivr: [
     { items: pick('/ivr') },
-    { title: 'Set up', items: pick('/numbers', '/tools', '/followups') },
+    { title: 'Set up', items: pick('/numbers') },
     { title: 'Data', items: pick('/ivr/calls', '/ivr/live') },
     { title: 'Reach', items: pick('/campaigns') },
     { title: 'Account', items: pick('/ivr/pricing', '/billing', '/sub-accounts') },
