@@ -22,7 +22,7 @@ from api.product import ivr_engine as eng
 log = logging.getLogger(__name__)
 
 # Voices Plivo can speak with. Polly voices cover Indian English and Hindi, and the common English voices.
-VOICES = [
+_POLLY = [
     {"id": "Polly.Aditi", "label": "Aditi (woman, Indian English / Hindi)", "languages": ["en-IN", "hi-IN"]},
     {"id": "Polly.Kajal", "label": "Kajal (woman, Indian English / Hindi)", "languages": ["en-IN", "hi-IN"]},
     {"id": "Polly.Raveena", "label": "Raveena (woman, Indian English)", "languages": ["en-IN"]},
@@ -40,6 +40,15 @@ VOICES = [
     {"id": "Polly.Nicole", "label": "Nicole (woman, Australian English)", "languages": ["en-AU"]},
     {"id": "Polly.Russell", "label": "Russell (man, Australian English)", "languages": ["en-AU"]},
 ]
+ENGLISH = ("en-IN", "en-US", "en-GB", "en-AU")
+# Every English voice can read an English menu in any region (in its own accent); Hindi needs Aditi or Kajal.
+# "native" is what the voice really speaks: the phone network is asked for that, while the menu's language still guides listening.
+VOICES = [{**v, "native": v["languages"], "languages": sorted({*v["languages"], *(ENGLISH if any(x.startswith("en-") for x in v["languages"]) else ())}, key=lambda x: (x not in v["languages"], x))} for v in _POLLY]
+
+
+def speak_language(voice: str, language: str) -> str:
+    native = next((v["native"] for v in VOICES if v["id"] == voice), [language])
+    return language if language in native else native[0]
 LANGUAGES = {"en-IN": "English (India)", "hi-IN": "Hindi", "en-US": "English (US)", "en-GB": "English (UK)", "en-AU": "English (Australia)"}
 DEFAULT_SETTINGS = {"voice": "Polly.Aditi", "language": "en-IN", "pulse": 60, "hours": None, "max_seconds": None, "paused_message": "Sorry, this line isn't taking calls right now. Please try again later."}
 LIVE_FOR = timedelta(seconds=90)  # a call with no step for this long is over; it is billed then
@@ -151,6 +160,7 @@ def audio_address(base: str, rid: str) -> str:
 
 def xml(step: eng.Step, settings: dict, base: str, pid: str, caller_id: str = "", left: int | None = None) -> str:
     return '<?xml version="1.0" encoding="UTF-8"?>' + eng.to_xml(step, voice=settings["voice"], language=settings["language"], url=make_url(base, pid), caller_id=caller_id, left=left,
+                                                                    speak_language=speak_language(settings["voice"], settings["language"]),
                                                                     audio_url=lambda rid: audio_address(base, rid))
 
 

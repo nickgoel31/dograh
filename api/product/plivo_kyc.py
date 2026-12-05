@@ -49,7 +49,7 @@ def _doc_types(obj) -> list[dict]:
             if ident:
                 found.append({"id": str(ident), "name": str(o.get("name") or o.get("document_name") or o.get("document_type") or o.get("label") or ""),
                               "required": bool(o.get("proof_required", True)),
-                              "fields": [str(f.get("field_name") or f.get("name")) for f in (o.get("data_fields") or []) if isinstance(f, dict)]})
+                              "fields": [str(f.get("field_name") or f.get("name")) for f in (o.get("required_fields") or o.get("data_fields") or []) if isinstance(f, dict) and f.get("required", True)]})
             for v in o.values():
                 walk(v)
         elif isinstance(o, list):
@@ -89,8 +89,19 @@ class PlivoCompliance:
             raise ComplianceError(f"requirements {r.status_code}: {r.text[:200]}")
         return _doc_types(r.json())
 
-    async def submit(self, data: dict, docs: list[dict], callback_url: str | None) -> str:
-        """Send the verification. Returns Plivo's compliance id. Raises ComplianceError with a reason we can show the operator."""
+    async def needed(self, business_type: str) -> list[dict]:
+        """The documents Plivo wants for this kind of customer, in our own names: [{kind, name, required}]. Unknown ones are skipped."""
+        out, seen = [], set()
+        for t in await self.requirements(business_type):
+            k = kind_of(t["name"])
+            if k and k not in seen:
+                seen.add(k)
+                out.append({"kind": k, "name": t["name"], "required": t["required"]})
+        return out
+
+    async def submit(self, data: dict, docs: list[dict], callback_url: str | None, compliance_id: str | None = None) -> str:
+        """Send the verification, or send it again after a rejection (`compliance_id`: Plivo then reviews the same application).
+        Returns Plivo's compliance id. Raises ComplianceError with a reason we can show the operator."""
         required = await self.requirements(data["business_type"])
         if not required:
             raise ComplianceError("Plivo returned no document list for this kind of customer")
@@ -106,20 +117,28 @@ class PlivoCompliance:
             used.add(d["name"])
             fields = {}
             for f in t["fields"]:
-                v = {"business_name": data.get("business_name"), "gstin": data.get("gstin"), "pan": data.get("pan"), "address": data.get("address")}.get(f)
+                v = {"business_name": data.get("business_name"), "gstin": data.get("gstin"), "gst_number": data.get("gstin"), "pan": data.get("pan"), "pan_number": data.get("pan"),
+                     "address": data.get("address"), "udyam_number": data.get("registration_number"), "registration_number": data.get("registration_number"), "cin": data.get("registration_number")}.get(f)
                 if v:
                     fields[f] = v
             meta.append({"document_type_id": t["id"], **({"data_fields": fields} if fields else {})})
             files[f"documents[{len(meta) - 1}].file"] = (re.sub(r"[^A-Za-z0-9._-]", "_", d["name"])[:90] or "document", base64.b64decode(d["b64"]), d["mime"])
-        body = {"country_iso": "IN", "number_type": "local", "alias": (data.get("business_name") or "customer")[:60],
-                "end_user": {"type": user_type(data["business_type"]), "name": data["business_name"]}, "documents": meta}
+        end_user = {"type": user_type(data["business_type"]), "name": data["business_name"], "email": data.get("contact_email"), "address_line1": data.get("address"),
+                    "city": data.get("city"), "state": data.get("state"), "postal_code": data.get("postal_code"), "country": "IN", "registration_number": data.get("registration_number")}
+        body = {"country_iso": "IN", "number_type": "local", "alias": (data.get("alias") or data.get("business_name") or "customer")[:99],
+                "end_user": {k: v for k, v in end_user.items() if v}, "documents": meta}
+        if compliance_id:  # Plivo keeps the type of customer and the alias; everything else, documents included, is replaced
+            body.pop("country_iso"); body.pop("number_type"); body.pop("alias"); body["end_user"].pop("type", None)
         if callback_url and callback_url.startswith("https://"):
             body["callback_url"], body["callback_method"] = callback_url, "POST"
         async with self._client() as c:
-            r = await c.post("", data={"data": json.dumps(body)}, files=files)
+            if compliance_id:
+                r = await c.patch(compliance_id, data={"data": json.dumps(body)}, files=files)
+            else:
+                r = await c.post("", data={"data": json.dumps(body)}, files=files)
         if r.status_code not in (200, 201, 202):
             raise ComplianceError(f"submit {r.status_code}: {r.text[:300]}")
-        cid = (r.json() or {}).get("compliance_id")
+        cid = (r.json() or {}).get("compliance_id") or compliance_id
         if not cid:
             raise ComplianceError("Plivo accepted the request but sent no application id")
         return str(cid)

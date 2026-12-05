@@ -202,6 +202,27 @@ def _cell(v: str) -> str:
     return "'" + v if v[:1] in ("=", "+", "-", "@") else v
 
 
+class SpeakIn(BaseModel):
+    text: str = Field(min_length=1, max_length=600)
+    voice: str
+    language: str
+
+
+@router.post("/speech")
+async def simulator_speech(body: SpeakIn, ctx: Ctx = Depends(get_ctx)):
+    """The simulator's audio for one sentence, in the real call voice. Each sentence is made once and then replayed for free."""
+    from api.product import ivr_preview
+    from api.utils import rate_limit
+
+    if body.voice not in {v["id"] for v in ivr_mod.VOICES} or body.language not in ivr_mod.LANGUAGES:
+        raise product_error(400, "bad_voice", "Choose one of the voices in the list.")
+    await rate_limit.enforce(f"ivrspeech:{ctx.workspace.id}", 300, 3600, "That's a lot of tries. Please wait a few minutes.")
+    audio = await ivr_preview.speech(ctx.session, body.voice, ivr_mod.speak_language(body.voice, body.language), body.text)
+    if audio is None:
+        raise product_error(503, "no_voice", "The voice preview isn't set up. The words are shown as text; use “Call me” to hear them.")
+    return Response(content=audio, media_type="audio/mpeg", headers={"Cache-Control": "private, max-age=86400"})
+
+
 @router.get("/live")
 async def live_calls(ctx: Ctx = Depends(get_ctx)):
     """Calls happening now: callers still in a menu (a step in the last 90 seconds), leaving a message, or passed to a person or the AI agent."""

@@ -10,7 +10,7 @@ import { ivrApi, type Ivr, type IvrFlow, type IvrNode, type IvrSettings, type Iv
 import { cn, money } from '@/lib/utils'
 import { useUI } from '@/store/ui'
 import { useSees } from '@/lib/useMe'
-import { keyTone, playUrl, ring, stopAll } from '@/lib/phoneSound'
+import { keyTone, playBlob, playUrl, ring, stopAll } from '@/lib/phoneSound'
 import { IvrFlowEditor, StepEditor, removeStep, TYPE, type Change } from '@/components/IvrFlowEditor'
 
 const say = (e: unknown) => toast.error(e instanceof Error ? e.message : 'Something went wrong. Please try again.')
@@ -85,13 +85,17 @@ function Tester({ ivr, flow, dirty }: { ivr: Ivr; flow: IvrFlow; dirty: boolean 
   const [calling, setCalling] = React.useState(false)
   const [sound, setSound] = React.useState(true)
   const [talking, setTalking] = React.useState(false)
+  const voiceOk = React.useRef(true)
   const opts = useQuery({ queryKey: ['ivr-options'], queryFn: ivrApi.options, staleTime: 600000 })
   const audio = useQuery({ queryKey: ['ivr-audio'], queryFn: ivrApi.audio, staleTime: 60000 })
   React.useEffect(() => () => stopAll(), [])
   /** Play what the caller hears: recordings through a phone filter, text in a matching voice. */
   const hear = async (items: ({ text: string } | { url: string })[]) => {
     setTalking(true)
-    try { for (const it of items) { if ('url' in it && !(await playUrl(it.url))) break } } finally { setTalking(false) }
+    try { for (const it of items) { let go = true
+      if ('url' in it) go = await playUrl(it.url)
+      else if (it.text.trim() && voiceOk.current) { try { go = await playBlob(await ivrApi.speech(it.text, ivr.settings.voice, ivr.settings.language)) } catch { voiceOk.current = false; toast.message('The voice preview isn’t available right now, so the words show as text. Use “Call me” to hear them.') } }
+      if (!go) break } } finally { setTalking(false) }
   }
   const urlOf = (id: string) => audio.data?.find((a) => a.id === id)?.url
   const run = async (b: Parameters<typeof ivrApi.simulate>[1], youSaid?: string) => {
@@ -132,9 +136,9 @@ function Tester({ ivr, flow, dirty }: { ivr: Ivr; flow: IvrFlow; dirty: boolean 
       </Card>
       <Card className="p-4">
         <div className="flex items-center justify-between"><div className="text-[14px] font-semibold">Try it here, free</div><label className="flex items-center gap-2 text-xs text-soft"><Switch checked={open} onChange={setOpen} label="Pretend we are open" />We are open</label></div>
-        <p className="mt-1 text-xs text-soft">Like a real call: it rings, plays your recordings and key tones. No phone call, uses the saved menu.</p>
+        <p className="mt-1 text-xs text-soft">Like a real call: it rings, speaks your menu and plays key tones. No phone call, uses the saved menu.</p>
         <label className="mt-2 flex items-center gap-2 text-xs text-soft"><Switch checked={sound} onChange={(v) => { setSound(v); if (!v) stopAll() }} label="Sound" />Sound on{talking ? ' · 🔊 speaking…' : ''}</label>
-        <p className="mt-1 text-[11px] text-soft">Spoken sentences show as text here; your own recordings play. Use “Call me” to hear the real voice.</p>
+        <p className="mt-1 text-[11px] text-soft">You hear the same voice callers hear. Each sentence is made once and saved, so trying again costs nothing.</p>
         <div className="mt-3 max-h-64 space-y-1.5 overflow-y-auto rounded-xl bg-muted/40 p-3 text-[13px]" aria-live="polite">
           {log.length === 0 && <span className="text-soft">Press “Start”.</span>}
           {log.map((m, i) => <div key={i} className={m.who === 'you' ? 'text-right font-medium text-accent' : ''}>{m.text}</div>)}
@@ -179,7 +183,7 @@ function SettingsPanel({ s, onChange, locked }: { s: IvrSettings; onChange: (p: 
       <div className="text-[14px] font-semibold">Voice, hours and billing</div>
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Voice"><div className="space-y-1.5"><Select className="w-full" value={s.voice} onChange={(e) => onChange({ voice: e.target.value })}>{(opts.data?.voices ?? [{ id: s.voice, label: s.voice, languages: [] }]).filter((v) => !v.languages.length || v.languages.includes(s.language) || v.id === s.voice).map((v) => <option key={v.id} value={v.id}>{v.label}</option>)}</Select>
-          <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" aria-label="Hear this voice" onClick={async () => { stopAll(); const ok = await playUrl(`${import.meta.env.BASE_URL}ivr-voices/${s.voice}_${s.language}.mp3`, true); if (!ok) toast.error('No sample for this voice yet.') }}>▶ Hear this voice</Button></div></Field>
+          <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" aria-label="Hear this voice" onClick={async () => { stopAll(); const ok = await playUrl(`${import.meta.env.BASE_URL}ivr-voices/${s.voice}_${((n) => (n.includes(s.language) ? s.language : n[0] ?? s.language))(opts.data?.voices.find((v) => v.id === s.voice)?.native ?? [s.language])}.mp3`, true); if (!ok) toast.error('No sample for this voice yet.') }}>▶ Hear this voice</Button></div></Field>
         <Field label="Language"><Select value={s.language} onChange={(e) => onChange({ language: e.target.value })}>{Object.entries(opts.data?.languages ?? { [s.language]: s.language }).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</Select></Field>
       </div>
       <Field label={locked ? 'How you are billed (set by Swarvo for your account)' : 'How you are billed'}>

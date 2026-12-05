@@ -168,7 +168,14 @@ class FakePlivoCompliance:
     def __init__(self, fail=False):
         self.fail, self.sent, self.state, self.linked = fail, [], ("submitted", None), []
 
-    async def submit(self, data, docs, callback_url):
+    async def needed(self, business_type):
+        if business_type in ("individual", "sole_proprietor"):
+            return [{"kind": "pan", "name": "PAN", "required": True}, {"kind": "address_proof", "name": "Address proof", "required": True}]
+        return [{"kind": "business_proof", "name": "Registration Certificate", "required": True}, {"kind": "gst", "name": "GST Certificate", "required": True}]
+
+    async def submit(self, data, docs, callback_url, compliance_id=None):
+        self.again = compliance_id
+        self.alias = data.get("alias")
         if self.fail:
             from api.product.plivo_kyc import ComplianceError
 
@@ -227,6 +234,10 @@ async def test_a_rejection_comes_back_with_the_reason_and_a_failed_submission_fa
         assert await kyc_router.sync_all(s, fake, None) == 1
     got = (await client.get("/product/kyc", headers=live)).json()
     assert got["status"] == "rejected" and got["note"] == "GST certificate is blurry"
+    # fixing it sends the same application again, instead of opening a second one
+    assert fake.again is None and fake.alias.startswith("Smile Dental (")
+    fixed = (await client.put("/product/kyc", json={**form, "documents": docs[3:]}, headers=live)).json()
+    assert fixed["status"] == "submitted" and fake.again == "cmp-123"
     # when the carrier can't be reached the verification is simply waiting for a person, like before
     broken = FakePlivoCompliance(fail=True)
     client._transport.app.dependency_overrides[plivo_kyc.get_compliance] = lambda: broken
@@ -244,3 +255,27 @@ def test_plivo_requirements_are_read_whatever_the_reply_looks_like():
                                                            {"document_type_id": "d2", "name": "GST Registration Certificate", "proof_required": True}]}}
     got = plivo_kyc._doc_types(reply)
     assert [(d["id"], plivo_kyc.kind_of(d["name"]), d["fields"]) for d in got] == [("d1", "business_proof", ["business_name"]), ("d2", "gst", [])]
+
+
+
+def test_plivo_requirements_read_required_fields():
+    from api.product import plivo_kyc
+
+    reply = {"requirement_id": "r", "document_types": [{"document_type_id": "d1", "name": "Registration Certificate", "proof_required": True,
+                                                         "required_fields": [{"field_name": "business_name", "required": True}, {"field_name": "note", "required": False}]}]}
+    assert plivo_kyc._doc_types(reply)[0]["fields"] == ["business_name"]
+
+
+async def test_the_form_asks_for_what_plivo_needs(client):
+    from api.product import plivo_kyc
+
+    client._transport.app.dependency_overrides[plivo_kyc.get_compliance] = lambda: FakePlivoCompliance()
+    _, tok = await signup(client, "a@x.com")
+    live = {**bearer(tok), "X-Environment": "live"}
+    biz = (await client.get("/product/kyc/requirements?business_type=company", headers=live)).json()
+    assert biz["auto"] and [d["kind"] for d in biz["documents"]] == ["business_proof", "gst"]
+    form, docs = _form()
+    # a business no longer needs PAN or address proof, but its GST number is required
+    r = await client.put("/product/kyc", json={**form, "pan": "", "gstin": None, "documents": docs[2:]}, headers=live)
+    assert r.json()["detail"]["code"] == "gstin_missing"
+    assert (await client.put("/product/kyc", json={**form, "pan": "", "documents": docs[2:]}, headers=live)).json()["status"] == "submitted"

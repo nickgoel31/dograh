@@ -875,6 +875,20 @@ class ProductIvrAudioModel(Base):
     created_at = Column(DateTime(timezone=True), default=_now)
 
 
+class ProductIvrSpeechModel(Base):
+    """A simulator sentence already spoken by an Amazon Polly voice: made once, then replayed for free."""
+
+    __tablename__ = "product_ivr_speech"
+
+    id = Column(Integer, primary_key=True)
+    key = Column(String(64), unique=True, nullable=False, index=True)  # sha256 of voice, language and text
+    voice = Column(String(80), nullable=False)
+    language = Column(String(16), nullable=False)
+    text = Column(Text, nullable=False)
+    data = Column(LargeBinary, nullable=False)  # MP3
+    created_at = Column(DateTime(timezone=True), default=_now)
+
+
 class ProductIvrCallModel(Base):
     """One call into an IVR: the path the caller took, what they typed, and what it cost."""
 

@@ -475,3 +475,22 @@ async def test_recordings_are_stored_played_to_the_phone_and_kept_private(client
     pid2 = (await client.post("/product/ivr", json={"name": "Theirs"}, headers=h2)).json()["id"]
     other = {"start": "a", "nodes": {"a": {"type": "say", "say": "Hi.", "audio": mine["id"], "next": None}}}
     assert (await client.patch(f"/product/ivr/{pid2}", json={"flow": other}, headers=h2)).json()["flow"]["nodes"]["a"]["audio"] is None
+
+
+@pytest.mark.asyncio
+async def test_simulator_speech_is_made_once_then_replayed_free(client):
+    from api.product import ivr_preview
+
+    made = []
+
+    def fake(name, lang, text):
+        made.append((name, lang, text))
+        return b"ID3" + bytes(2000)
+
+    async with client.session_factory() as s:
+        a = await ivr_preview.speech(s, "Polly.Matthew", "en-US", "Press 1 for sales", make=fake)
+        b = await ivr_preview.speech(s, "Polly.Matthew", "en-US", "Press 1 for sales", make=fake)
+        assert await ivr_preview.speech(s, "Robot", "en-US", "Hi", make=fake) is None
+    assert a == b and made == [("Matthew", "en-US", "Press 1 for sales")]  # the second time costs nothing
+    # an English (India) menu read by Matthew asks for his own language
+    assert ivr_mod.speak_language("Polly.Matthew", "en-IN") == "en-US" and ivr_mod.speak_language("Polly.Aditi", "hi-IN") == "hi-IN"

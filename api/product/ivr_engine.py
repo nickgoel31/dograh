@@ -281,9 +281,10 @@ def _prompt(a: dict, voice: str, language: str, audio_url) -> str:
     return _play({"audio": a["audio"], "text": a["prompt"]} if a.get("audio") else a["prompt"], voice, language, audio_url)
 
 
-def to_xml(s: Step, *, voice: str, language: str, url, caller_id: str = "", left: int | None = None, audio_url=None) -> str:
+def to_xml(s: Step, *, voice: str, language: str, url, caller_id: str = "", left: int | None = None, audio_url=None, speak_language: str | None = None) -> str:
     """Plivo XML for a Step. `url(kind, node, tries)` makes the signed callback address for what happens next.
     `left` is how many seconds the call may still last (the menu's time limit): transfers and recordings never run past it."""
+    lang_in, language = language, speak_language or language  # Speak in the voice's own language; listen in the menu's
     say = "".join(_play(t, voice, language, audio_url) for t in s.say)
     a = s.then
     kind = a["kind"]
@@ -291,7 +292,7 @@ def to_xml(s: Step, *, voice: str, language: str, url, caller_id: str = "", left
         types = " ".join(x for x, on in (("dtmf", a["digits"]), ("speech", a["speech"])) if on) or "dtmf"
         nd = f' numDigits="{a["num_digits"]}"' if a.get("num_digits") else ' finishOnKey="#"'
         body = (f'<GetInput action={quoteattr(url("input", a["node"], a["tries"]))} method="POST" inputType="{types}" executionTimeout="8" digitEndTimeout="3"'
-                f' speechEndTimeout="2" language={quoteattr(language)}{nd}>{say}{_prompt(a, voice, language, audio_url)}</GetInput>')
+                f' speechEndTimeout="2" language={quoteattr(lang_in)}{nd}>{say}{_prompt(a, voice, language, audio_url)}</GetInput>')
         # no input at all: Plivo runs the next element, which asks again
         return f'<Response>{body}<Redirect method="POST">{escape(url("noinput", a["node"], a["tries"]))}</Redirect></Response>'
     if kind == "dial":

@@ -69,8 +69,9 @@ class KycBody(BaseModel):
     city: str = Field(min_length=2, max_length=80)
     state: str = Field(min_length=2, max_length=80)
     postal_code: str = Field(min_length=3, max_length=12)
-    pan: str = Field(min_length=10, max_length=10)
+    pan: str = Field(default="", max_length=10)
     gstin: str | None = Field(default=None, max_length=15)
+    registration_number: str | None = Field(default=None, max_length=40)  # CIN or Udyam number
     documents: list[DocIn] = Field(default_factory=list, max_length=6)
 
 
@@ -95,6 +96,29 @@ def _view(row: ProductKycModel | None) -> KycOut:
     return KycOut(required_for=prefixes(), status=row.status, note=row.note, data={**d, "pan": _mask(d.get("pan", ""))},
                   documents=[{"kind": x["kind"], "label": DOC_KINDS.get(x["kind"], x["kind"]), "name": x["name"]} for x in row.docs or []],
                   submitted_at=row.submitted_at.isoformat() if row.submitted_at else None, auto=plivo_kyc.enabled())
+
+
+LEGACY = [{"kind": "pan", "name": DOC_KINDS["pan"], "required": True}, {"kind": "address_proof", "name": DOC_KINDS["address_proof"], "required": True}]
+
+
+async def needed(comp, business_type: str) -> list[dict]:
+    """Which documents to ask for: what Plivo says it needs right now, or PAN and address proof when a person reviews instead."""
+    if comp is None:
+        return LEGACY
+    try:
+        got = await comp.needed(business_type)
+    except Exception as e:  # noqa: BLE001
+        log.warning("could not read Plivo's document list: %s", e)
+        got = []
+    return got or LEGACY
+
+
+@router.get("/requirements")
+async def requirements(business_type: str = "company", ctx: Ctx = Depends(get_ctx), comp=Depends(plivo_kyc.get_compliance)):
+    """The documents the form marks as required for this kind of customer."""
+    if business_type not in TYPES:
+        raise product_error(400, "bad_type", "Choose the kind of business.")
+    return {"documents": [{**d, "label": DOC_KINDS.get(d["kind"], d["name"])} for d in await needed(comp, business_type)], "auto": comp is not None}
 
 
 @router.get("", response_model=KycOut)
@@ -182,7 +206,7 @@ async def submit(body: KycBody, ctx: Ctx = Depends(require(Perm.BILLING_MANAGE))
     if body.business_type not in TYPES:
         raise product_error(400, "bad_type", "Choose the kind of business.")
     pan = body.pan.strip().upper()
-    if not re.fullmatch(r"[A-Z]{5}[0-9]{4}[A-Z]", pan):
+    if pan and not re.fullmatch(r"[A-Z]{5}[0-9]{4}[A-Z]", pan):
         raise product_error(400, "bad_pan", "That PAN doesn't look right. It has 5 letters, 4 numbers and 1 letter, like ABCDE1234F.")
     gst = (body.gstin or "").strip().upper() or None
     if gst and not re.fullmatch(r"[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]Z[0-9A-Z]", gst):
@@ -200,21 +224,28 @@ async def submit(body: KycBody, ctx: Ctx = Depends(require(Perm.BILLING_MANAGE))
         docs.append({"kind": d.kind, "name": d.name, "mime": d.mime, "b64": d.data_b64})
     kinds = {x["kind"] for x in docs}
     have_before = {x["kind"] for x in (row.docs or [])} if row else set()
-    if not ({"pan"} <= (kinds | have_before)) or not ({"address_proof"} <= (kinds | have_before)):
-        raise product_error(400, "documents_missing", "Please upload your PAN card and an address proof.")
+    want = [d for d in await needed(comp, body.business_type) if d["required"]]
+    missing = [DOC_KINDS.get(d["kind"], d["name"]) for d in want if d["kind"] not in (kinds | have_before)]
+    if missing:
+        raise product_error(400, "documents_missing", "Please upload: " + ", ".join(missing) + ".")
+    if any(d["kind"] == "gst" for d in want) and not gst:
+        raise product_error(400, "gstin_missing", "Enter your GST number. It must match your GST certificate.")
+    if not pan and not comp:
+        raise product_error(400, "bad_pan", "Enter your PAN, like ABCDE1234F.")
     if row is not None and not docs:
         docs = row.docs or []
-    if comp is not None and plivo_kyc.needs_business_papers(body.business_type):
-        if not {"business_proof", "gst"} <= (kinds | have_before) or not gst:
-            raise product_error(400, "documents_missing", "For a business we also need your registration certificate, your GST certificate and your GST number.")
-    data = {**body.model_dump(exclude={"documents"}), "pan": pan, "gstin": gst}
+    before = (row.data or {}) if row else {}
+    data = {**body.model_dump(exclude={"documents"}), "pan": pan or before.get("pan", ""), "gstin": gst,
+            "registration_number": (body.registration_number or "").strip().upper() or None,
+            "alias": f"{body.business_name.strip()[:60]} ({ctx.workspace.public_id})"}  # Plivo wants a name unique to each customer
     if comp is not None:
         from api.constants import BACKEND_API_ENDPOINT
 
         merged = {d["kind"]: d for d in (row.docs if row and row.docs else [])}
         merged.update({d["kind"]: d for d in docs})
         try:
-            data["plivo_id"] = await comp.submit(data, list(merged.values()), f"{BACKEND_API_ENDPOINT}/api/v1/product/hooks/plivo-kyc")
+            again = before.get("plivo_id") if row is not None and row.status == "rejected" else None  # fix the same application, don't open a second one
+            data["plivo_id"] = await comp.submit(data, list(merged.values()), f"{BACKEND_API_ENDPOINT}/api/v1/product/hooks/plivo-kyc", compliance_id=again)
             data["auto"] = True
         except Exception as e:  # noqa: BLE001 - a person reviews it instead, as before
             data["auto_error"] = str(e)[:300]

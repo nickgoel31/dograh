@@ -88,3 +88,11 @@ async def ticket(body: TicketBody, ctx: Ctx = Depends(bot_ctx), wallet: WalletGa
     await rate_limit.enforce(f"supticket:{ctx.workspace.id}", 8, 3600, "You have sent several requests. Please wait before sending another.")
     snapshot = (await sb.context(ctx, wallet))["summary"]
     return await sb.create_ticket(ctx, mailer, topic=body.topic, summary=body.summary, transcript=body.transcript, snapshot=snapshot)
+
+
+@router.post("/request")
+async def request_help(body: TicketBody, ctx: Ctx = Depends(get_ctx), wallet: WalletGateway = Depends(get_wallet), mailer: emailer.Mailer = Depends(emailer.get_mailer)):
+    """The in-app chat's "Talk to a person": files a support request with the chat attached, exactly like the old chat flow did."""
+    await rate_limit.enforce(f"supticket:{ctx.workspace.id}", 8, 3600, "You have sent several requests. Please wait before sending another.")
+    snapshot = (await sb.context(ctx, wallet))["summary"]
+    return await sb.create_ticket(ctx, mailer, topic=body.topic, summary=body.summary, transcript=body.transcript, snapshot=snapshot)

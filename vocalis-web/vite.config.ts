@@ -9,7 +9,7 @@ export default defineConfig(({ mode }) => {
     plugins: [react()],
     resolve: {
       alias: { '@': path.resolve(__dirname, 'src') },
-      // @typebot.io/react pulls its own React 19; force one copy so hooks work.
+      // keep one copy of React so hooks work
       dedupe: ['react', 'react-dom', 'react/jsx-runtime'],
     },
     // Same-origin in dev so the session cookie works without CORS setup.

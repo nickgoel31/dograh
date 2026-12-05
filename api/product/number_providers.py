@@ -146,12 +146,12 @@ class PlivoNumbers:
         r.raise_for_status()
         return r.json()["app_id"]
 
-    async def purchase(self, number, webhook_url):
+    async def purchase(self, number, webhook_url, compliance_id: str | None = None):
         digits = number.lstrip("+")
         try:
             async with self._client() as c:
                 app_id = await self._app_id(c, webhook_url)
-                r = await c.post(f"PhoneNumber/{digits}/", json={"app_id": app_id})
+                r = await c.post(f"PhoneNumber/{digits}/", json={"app_id": app_id, **({"compliance_application_id": compliance_id} if compliance_id else {})})
             body = r.json() if r.content else {}
         except Exception as e:  # noqa: BLE001
             raise NumberError("We couldn't buy that number. It may have just been taken. Try another.") from e

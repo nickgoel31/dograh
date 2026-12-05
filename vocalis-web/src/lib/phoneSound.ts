@@ -41,3 +41,6 @@ export async function playUrl(url: string, clean = false) {
   await new Promise<void>((res) => { el.onended = () => res(); el.onerror = () => { failed = true; res() }; el.play().catch(() => { failed = true; res() }) })
   return my === stopFlag && !(clean && failed)
 }
+
+/** Audio from our server (a Blob), played through the phone-line filter. */
+export async function playBlob(b: Blob) { const u = URL.createObjectURL(b); try { return await playUrl(u) } finally { setTimeout(() => URL.revokeObjectURL(u), 5000) } }
