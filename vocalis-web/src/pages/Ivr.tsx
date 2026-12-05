@@ -10,7 +10,7 @@ import { ivrApi, type Ivr, type IvrFlow, type IvrNode, type IvrSettings, type Iv
 import { cn, money } from '@/lib/utils'
 import { useUI } from '@/store/ui'
 import { useSees } from '@/lib/useMe'
-import { keyTone, playBlob, playUrl, ring, stopAll } from '@/lib/phoneSound'
+import { beep, keyTone, playBlob, playUrl, ring, stopAll } from '@/lib/phoneSound'
 import { IvrFlowEditor, StepEditor, removeStep, TYPE, type Change } from '@/components/IvrFlowEditor'
 
 const say = (e: unknown) => toast.error(e instanceof Error ? e.message : 'Something went wrong. Please try again.')
@@ -75,7 +75,7 @@ export function IvrOverviewPage() {
 type Agent = { id: string; name: string; status: string }
 
 function Tester({ ivr, flow, dirty }: { ivr: Ivr; flow: IvrFlow; dirty: boolean }) {
-  const [log, setLog] = React.useState<{ who: 'menu' | 'you'; text: string }[]>([])
+  const [log, setLog] = React.useState<{ who: 'menu' | 'you'; text: string; audio?: string }[]>([])
   const [cur, setCur] = React.useState<IvrStep['then'] | null>(null)
   const [tries, setTries] = React.useState(0)
   const [word, setWord] = React.useState('')
@@ -86,6 +86,30 @@ function Tester({ ivr, flow, dirty }: { ivr: Ivr; flow: IvrFlow; dirty: boolean 
   const [sound, setSound] = React.useState(true)
   const [talking, setTalking] = React.useState(false)
   const voiceOk = React.useRef(true)
+  // Leaving a message: the browser records from the microphone, like the phone would, and plays it back here
+  const rec = React.useRef<{ mr: MediaRecorder; chunks: Blob[]; at: number } | null>(null)
+  const [recording, setRecording] = React.useState(false)
+  const startRecording = async () => {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      const mr = new MediaRecorder(stream); const chunks: Blob[] = []
+      mr.ondataavailable = (e) => e.data.size && chunks.push(e.data)
+      stopAll(); beep(); mr.start(); rec.current = { mr, chunks, at: Date.now() }; setRecording(true)
+    } catch { toast.error('Allow the microphone to leave a test message, or press “Finish without a message”.') }
+  }
+  const finishRecording = async (node: string) => {
+    const r = rec.current; rec.current = null; setRecording(false)
+    let audioUrl: string | undefined; let secs = 0
+    if (r) {
+      await new Promise<void>((res) => { r.mr.onstop = () => res(); r.mr.stop() })
+      r.mr.stream.getTracks().forEach((t) => t.stop())
+      secs = Math.round((Date.now() - r.at) / 1000)
+      if (r.chunks.length) audioUrl = URL.createObjectURL(new Blob(r.chunks, { type: r.mr.mimeType }))
+    }
+    setLog((l) => [...l, { who: 'you', text: r ? `🎙️ Left a message (${secs} s)` : 'Hung up without a message', audio: audioUrl }])
+    void run({ node, recorded: true })
+  }
+  React.useEffect(() => () => { rec.current?.mr.stream.getTracks().forEach((t) => t.stop()) }, [])
   const opts = useQuery({ queryKey: ['ivr-options'], queryFn: ivrApi.options, staleTime: 600000 })
   const audio = useQuery({ queryKey: ['ivr-audio'], queryFn: ivrApi.audio, staleTime: 60000 })
   React.useEffect(() => () => stopAll(), [])
@@ -105,7 +129,7 @@ function Tester({ ivr, flow, dirty }: { ivr: Ivr; flow: IvrFlow; dirty: boolean 
       const r = await ivrApi.simulate(ivr.id, { open, ...b })
       const line = (x: IvrStep['say'][number]) => (typeof x === 'string' ? x : `🔊 ${x.text || 'Your recording plays'}`)
       const heard = [...r.say.map(line), ...(r.then.audio ? [`🔊 ${r.then.prompt || 'Your recording plays'}`] : r.then.prompt ? [r.then.prompt] : [])]
-      const extra = r.then.kind === 'dial' ? [`📞 Calling ${r.then.number}…`] : r.then.kind === 'agent' ? ['🤖 An AI agent takes over the call.'] : r.then.kind === 'record' ? ['🎙️ Beep. Recording a message…'] : r.then.kind === 'hangup' ? ['Call ended.'] : []
+      const extra = r.then.kind === 'dial' ? [`📞 Calling ${r.then.number}…`] : r.then.kind === 'agent' ? ['🤖 An AI agent takes over the call.'] : r.then.kind === 'record' ? ['🎙️ Beep. Press “Start recording” and speak your message.'] : r.then.kind === 'hangup' ? ['Call ended.'] : []
       setLog((l) => [...l, ...(youSaid ? [{ who: 'you' as const, text: youSaid }] : []), ...[...heard, ...extra].map((t) => ({ who: 'menu' as const, text: t }))])
       setCur(r.then); setTries(r.then.tries ?? 0)
       if (sound) {
@@ -141,16 +165,24 @@ function Tester({ ivr, flow, dirty }: { ivr: Ivr; flow: IvrFlow; dirty: boolean 
         <p className="mt-1 text-[11px] text-soft">You hear the same voice callers hear. Each sentence is made once and saved, so trying again costs nothing.</p>
         <div className="mt-3 max-h-64 space-y-1.5 overflow-y-auto rounded-xl bg-muted/40 p-3 text-[13px]" aria-live="polite">
           {log.length === 0 && <span className="text-soft">Press “Start”.</span>}
-          {log.map((m, i) => <div key={i} className={m.who === 'you' ? 'text-right font-medium text-accent' : ''}>{m.text}</div>)}
+          {log.map((m, i) => <div key={i} className={m.who === 'you' ? 'text-right font-medium text-accent' : ''}>{m.text}{m.audio && <audio controls src={m.audio} className="ml-auto mt-1 h-8 w-full max-w-[240px]" />}</div>)}
         </div>
-        {!cur || cur.kind !== 'gather' ? <Button className="mt-3 w-full" variant="secondary" onClick={start}><Phone size={14} />{log.length ? 'Start again' : 'Start'}</Button> : (
+        {cur?.kind === 'record' ? (
+          <div className="mt-3 space-y-2">
+            {recording
+              ? <Button variant="primary" className="w-full" onClick={() => finishRecording(cur.node!)}><span className="mr-1 inline-block h-2 w-2 animate-pulse rounded-full bg-red-500" />Recording… press to finish (#)</Button>
+              : <Button variant="primary" className="w-full" onClick={startRecording}>🎙️ Start recording</Button>}
+            {!recording && <Button size="sm" variant="ghost" className="w-full" onClick={() => finishRecording(cur.node!)}>Finish without a message</Button>}
+            <p className="text-center text-[11px] text-soft">On a real call the message is saved and you can play it in IVR calls.</p>
+          </div>
+        ) : !cur || cur.kind !== 'gather' ? <Button className="mt-3 w-full" variant="secondary" onClick={start}><Phone size={14} />{log.length ? 'Start again' : 'Start'}</Button> : (
           <div className="mt-3 space-y-2">
             {cur.digits && <div className="mx-auto grid max-w-[220px] grid-cols-3 gap-2">{['1', '2', '3', '4', '5', '6', '7', '8', '9', '*', '0', '#'].map((d) => <Button key={d} variant="secondary" className="h-12 rounded-full text-lg" onClick={() => run({ node: cur.node, digits: d, tries }, `Pressed ${d}`)}>{d}</Button>)}</div>}
             {cur.speech && <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); if (word.trim()) { void run({ node: cur.node, speech: word, tries }, `“${word}”`); setWord('') } }}><Input value={word} onChange={(e) => setWord(e.target.value)} placeholder="Say something…" /><Button type="submit" variant="secondary">Say</Button></form>}
             <Button size="sm" variant="ghost" className="w-full" onClick={() => run({ node: cur.node, tries }, 'Said nothing')}>Say nothing</Button>
           </div>)}
         {waiting && <Button size="sm" variant="ghost" className="mt-1 w-full text-bad" onClick={() => { stopAll(); setLog((l) => [...l, { who: 'you', text: 'Hung up' }]); setCur({ kind: 'hangup' }) }}>Hang up</Button>}
-        {!waiting && cur && <div className="mt-2 text-center text-xs text-soft">{cur.kind === 'hangup' ? 'The call has ended.' : 'The call carries on outside this test.'}</div>}
+        {!waiting && cur && cur.kind !== 'record' && <div className="mt-2 text-center text-xs text-soft">{cur.kind === 'hangup' ? 'The call has ended.' : 'The call carries on outside this test.'}</div>}
         <span className="sr-only">{Object.keys(flow.nodes).length} steps</span>
       </Card>
     </div>
@@ -323,7 +355,7 @@ export function IvrCallsPage() {
       <div className="mb-4 grid grid-cols-2 gap-2 md:grid-cols-5">
         <Input placeholder="Search a number" value={f.search} onChange={set('search')} aria-label="Search a number" />
         <Select value={f.ivr} onChange={set('ivr')} aria-label="Menu"><option value="">All menus</option>{menus.data?.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</Select>
-        <Select value={f.outcome} onChange={set('outcome')} aria-label="Outcome"><option value="">Any outcome</option>{Object.entries(OUTCOME).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</Select>
+        <Select value={f.outcome} onChange={set('outcome')} aria-label="Outcome"><option value="">Any outcome</option>{Object.entries(OUTCOME).map(([k, v]) => <option key={k} value={k}>{v}</option>)}<option value="test">Test calls (Call me)</option></Select>
         <Input type="date" value={f.start} onChange={set('start')} aria-label="From date" />
         <Input type="date" value={f.end} onChange={set('end')} aria-label="To date" />
       </div>
@@ -331,7 +363,7 @@ export function IvrCallsPage() {
         <Card className="divide-y">
           {q.data.map((c) => (
             <button key={c.id} onClick={() => setOpenId(c.id)} className="flex w-full flex-wrap items-center justify-between gap-3 p-4 text-left text-sm transition hover:bg-muted/50">
-              <div className="min-w-0"><div className="font-medium">{c.from || 'Unknown caller'} <span className="text-soft">→ {c.ivr}</span></div>
+              <div className="min-w-0"><div className="font-medium">{c.from || 'Unknown caller'} <span className="text-soft">→ {c.ivr}</span>{c.test && <Badge className="ml-2">Test</Badge>}</div>
                 <div className="text-xs text-soft">{when(c.started)} · {mins(c.seconds)} · {OUTCOME[c.outcome] ?? c.outcome}{c.pressed.length ? ` · Pressed ${c.pressed.join(', ')}` : ''}{c.voicemail_url ? ' · 🎙️ Voicemail' : ''}</div></div>
               <span className="num text-soft">{sees.pricing ? (c.billed ? money(c.cost ?? 0) : 'Not billed yet') : ''}</span>
             </button>))}

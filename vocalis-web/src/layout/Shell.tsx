@@ -176,7 +176,7 @@ function SidebarBody({ collapsed, close }: { collapsed: boolean; close?: () => v
       )}
       <nav className="flex flex-1 flex-col gap-1 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" aria-label="Main">
         {(platform === 'voice' && (pixels.data?.length ?? 0) > 0 ? GROUPS.voice.map((g) => (g.title === 'Reach' ? { ...g, items: [...g.items, { to: '/devices', label: 'Devices', icon: Zap }] } : g)) : GROUPS[platform]).map((g, gi) => {
-          const shown = g.items.filter((n) => (view === 'advanced' || !advancedOnly.has(n.to)) && !(me?.device && deviceHides.has(n.to)) && !(!sees.wallet && n.to === '/billing') && !(!sees.pricing && /pricing$/.test(n.to)))
+          const shown = g.items.filter((n) => (view === 'advanced' || !advancedOnly.has(n.to)) && !(me?.device && deviceHides.has(n.to)) && !(!sees.wallet && n.to === '/billing') && !(!sees.pricing && /pricing$/.test(n.to)) && !(sees.sub && n.to === '/sub-accounts'))
           if (!shown.length) return null
           return (
             <div key={gi} className="flex flex-col gap-1">

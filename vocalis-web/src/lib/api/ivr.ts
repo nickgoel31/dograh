@@ -11,7 +11,7 @@ export type IvrFlow = { start: string; nodes: Record<string, IvrNode> }
 export type IvrSettings = { voice: string; language: string; pulse: 30 | 60; max_seconds: number | null; hours: { enabled: boolean; tz: string; windows: { days: number[]; start: string; end: string }[]; closed_message: string } | null; paused_message: string }
 export type Ivr = { id: string; name: string; status: 'draft' | 'live' | 'paused'; flow: IvrFlow; settings: IvrSettings; problems: string[]; numbers: string[]; calls: number; pulse_locked?: boolean; updated: string | null }
 export type IvrOptions = { voices: { id: string; label: string; languages: string[]; native?: string[] }[]; languages: Record<string, string>; types: string[]; pricing: { pulse: number; per_minute: number }[] }
-export type IvrCall = { id: number; ivr: string; ivr_id: string; from: string; to: string; started: string | null; seconds: number; outcome: string; path: string[]; pressed: string[]; voicemail_url: string | null; cost: number | null; billed: boolean | null }
+export type IvrCall = { id: number; ivr: string; ivr_id: string; from: string; to: string; started: string | null; seconds: number; outcome: string; path: string[]; pressed: string[]; voicemail_url: string | null; cost: number | null; billed: boolean | null; test?: boolean }
 export type IvrCallStep = { at: string | null; node: string; label: string; type: string | null; event: string | null; digits: string; speech: string }
 export type IvrCallDetail = IvrCall & { steps: IvrCallStep[]; answers: Record<string, string>; minutes: number; agent_run: number | null }
 export type IvrCallFilter = { ivr?: string; outcome?: string; search?: string; start?: string; end?: string }
@@ -32,7 +32,7 @@ export const ivrApi = {
   change: (id: string, b: { name?: string; flow?: IvrFlow; settings?: Partial<IvrSettings> }) => http<Ivr>(`/ivr/${id}`, { method: 'PATCH', json: b }),
   status: (id: string, status: 'live' | 'paused' | 'draft') => http<Ivr>(`/ivr/${id}/status?status=${status}`, { method: 'POST' }),
   remove: (id: string) => http<void>(`/ivr/${id}`, { method: 'DELETE' }),
-  simulate: (id: string, b: { node?: string; digits?: string; speech?: string; tries?: number; vars?: Record<string, string>; open?: boolean }) => http<IvrStep>(`/ivr/${id}/simulate`, { method: 'POST', json: b }),
+  simulate: (id: string, b: { node?: string; digits?: string; speech?: string; tries?: number; vars?: Record<string, string>; open?: boolean; recorded?: boolean }) => http<IvrStep>(`/ivr/${id}/simulate`, { method: 'POST', json: b }),
   testCall: (id: string, number: string, mine: boolean) => http<{ ok: boolean; from: string }>(`/ivr/${id}/test-call`, { method: 'POST', json: { number, mine } }),
   calls: (id?: string) => http<IvrCall[]>(id ? `/ivr/${id}/calls` : '/ivr/calls'),
   callList: (f: IvrCallFilter, offset = 0) => http<IvrCall[]>(`/ivr/calls${qs(f)}${qs(f) ? '&' : '?'}limit=200&offset=${offset}`),

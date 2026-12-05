@@ -329,6 +329,13 @@ async def ops_tick(x_ops_secret: str | None = Header(default=None), session=Depe
     except Exception:  # noqa: BLE001 - the rest of the job still runs
         await session.rollback()
         out["chat_settled"] = -1
+    try:
+        from api.product import billing as billing_mod
+
+        out["invoices"] = await billing_mod.issue_all(session, mailer)
+    except Exception:  # noqa: BLE001 - the rest of the job still runs
+        await session.rollback()
+        out["invoices"] = -1
     await rates.sync_all(session)
     out["reports"] = await post_call.weekly_reports(session, mailer)
     from api.product import push

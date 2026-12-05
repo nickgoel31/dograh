@@ -10,6 +10,9 @@ import { useUI } from '@/store/ui'
 import { subApi, type SubAccount } from '@/lib/api/subaccounts'
 import { money } from '@/lib/utils'
 import { ProductPicker, SignIns } from '@/components/SubAccountAccess'
+import { Link } from 'react-router-dom'
+import { Menu, MenuContent, MenuItem, MenuTrigger } from '@/components/ui'
+import { useData } from '@/store/data'
 
 const say = (e: unknown) => toast.error(e instanceof Error ? e.message : 'Something went wrong. Please try again.')
 const num = (s: string) => (s.trim() === '' ? null : Number(s))
@@ -82,6 +85,11 @@ export function SubAccountsPage() {
     try { const blob = await http<Blob>(subApi.csvUrl(), { blob: true }); const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `sub-accounts-${usage.data?.period ?? 'usage'}.csv`; a.click(); URL.revokeObjectURL(a.href) } catch (e) { say(e) }
   }
   const u = usage.data
+  const mine = useData((x) => x.agents)
+  const give = async (s: SubAccount, a: { id: string; name: string }) => {
+    try { await http(`/subaccounts/${s.id}/agents`, { method: 'POST', json: { agent_id: a.id } }); toast.success(`${a.name} was copied to ${s.name} as a draft.`); refresh(); qc.invalidateQueries({ queryKey: ['sub-agents'] }) } catch (e) { say(e) }
+  }
+  if (isChild) return <EmptyState emoji="🏢" title="Sub-accounts are managed by the main account" text="This is a sub-account, so it can't have sub-accounts of its own. Ask the main account if you need another one." />
   return (
     <>
       <PageHeader title="Sub-accounts" subtitle="Separate workspaces for your branches, brands or clients. They share your wallet, and you set their limits." actions={<div className="flex gap-2"><Button variant="secondary" onClick={csv} disabled={!list.data?.length}>Download usage (CSV)</Button><Button variant="primary" onClick={() => setEdit('new')}><Plus size={15} />New sub-account</Button></div>} />
@@ -110,6 +118,14 @@ export function SubAccountsPage() {
               <div className="flex flex-wrap gap-2">
                 <Button size="sm" variant="secondary" onClick={() => open(s)}>Open</Button>
                 <Button size="sm" variant="secondary" onClick={() => setEdit(s)}>Settings & sign-ins</Button>
+                <Menu>
+                  <MenuTrigger asChild><Button size="sm" variant="secondary" disabled={!mine.length}>Give an agent</Button></MenuTrigger>
+                  <MenuContent align="start" className="w-60">
+                    <div className="px-2 py-1.5 text-xs text-soft">Copy one of your agents to {s.name}</div>
+                    {mine.map((a) => <MenuItem key={a.id} onSelect={() => give(s, a)}>{a.name}</MenuItem>)}
+                  </MenuContent>
+                </Menu>
+                <Link to="/agents#sub-agents"><Button size="sm" variant="ghost">Its agents ({s.agents})</Button></Link>
                 <Button size="sm" variant="ghost" className={s.suspended ? '' : 'text-bad'} onClick={() => toggle(s)}>{s.suspended ? 'Resume calls' : 'Pause calls'}</Button>
               </div>
             </Card>))}

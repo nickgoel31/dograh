@@ -187,13 +187,14 @@ def compute_tax(taxable: float, seller_state: str, customer_state: str | None) -
     return {"rate": rate, "cgst": 0.0, "sgst": 0.0, "igst": amount}
 
 
-async def issue_missing_invoices(session: AsyncSession, ws: ProductWorkspaceModel, now: datetime | None = None) -> None:
-    """Invoice every finished month that had charges and no invoice yet. Never rewrites an issued invoice. Caller commits."""
+async def issue_missing_invoices(session: AsyncSession, ws: ProductWorkspaceModel, now: datetime | None = None) -> list[ProductInvoiceModel]:
+    """Invoice every finished month that had charges and no invoice yet. Never rewrites an issued invoice. Returns the new ones. Caller commits."""
     now = now or datetime.now(UTC)
+    made: list[ProductInvoiceModel] = []
     first = await session.scalar(select(WalletLedgerModel.created_at).where(
         WalletLedgerModel.organization_id == ws.live_org_id, WalletLedgerModel.entry_type == "usage").order_by(WalletLedgerModel.id).limit(1))
     if first is None:
-        return
+        return made
     have = set(await session.scalars(select(ProductInvoiceModel.period).where(ProductInvoiceModel.workspace_id == ws.id)))
     s, sel = await get_settings(session, ws), seller()
     y, m = first.year, first.month
@@ -213,10 +214,40 @@ async def issue_missing_invoices(session: AsyncSession, ws: ProductWorkspaceMode
                 session.add(inv)
                 await session.flush()
                 inv.number = f"INV-{period.replace('-', '')}-{inv.id:06d}"
+                made.append(inv)
                 from api.product.notifications import notify
 
                 await notify(session, ws.id, "invoice", f"Your {period} invoice is ready", f"{inv.number}: {config.CURRENCY} {inv.total:,.2f}", "/billing", f"inv:{period}")
         y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+    return made
+
+
+async def issue_all(session: AsyncSession, mailer=None, now: datetime | None = None) -> int:
+    """Part of the scheduled job: on the first days of each month, every account's invoice for the month that just ended is made by itself
+    (no one has to open the Billing page) and emailed to the account owner. Safe to run again: an issued month is never issued twice."""
+    from api.db.models import UserModel
+
+    now = now or datetime.now(UTC)
+    if now.day > 3:
+        return 0
+    issued = 0
+    for ws in (await session.scalars(select(ProductWorkspaceModel))).all():
+        try:
+            new = await issue_missing_invoices(session, ws, now)
+            await session.commit()
+        except Exception:  # noqa: BLE001 - one account never stops the others
+            await session.rollback()
+            log.warning("could not issue invoices for workspace %s", ws.id, exc_info=True)
+            continue
+        issued += len(new)
+        owner = await session.get(UserModel, ws.owner_user_id) if new and mailer is not None else None
+        for inv in new if owner and owner.email else []:
+            from api.product import emailer
+
+            await mailer.send(owner.email, f"Your {inv.period} invoice {inv.number}",
+                              f"Your invoice for {inv.period} is ready: {inv.currency} {inv.total:,.2f}. Download it from Billing & Usage, under Invoices.",
+                              emailer.wrap(f"Your {inv.period} invoice", f"<p>Invoice <b>{inv.number}</b> for {inv.period}: <b>{inv.currency} {inv.total:,.2f}</b>.</p><p>Download the PDF from Billing &amp; Usage, under Invoices.</p>"))
+    return issued
 
 
 def invoice_pdf(inv: ProductInvoiceModel) -> bytes:

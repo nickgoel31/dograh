@@ -48,6 +48,7 @@ export default function AgentsPage() {
   const isMain = !useSees().sub && !USE_MOCKS
   const subs = useQuery({ queryKey: ['subaccounts'], queryFn: subApi.list, enabled: isMain, retry: false })
   const theirs = useQuery({ queryKey: ['sub-agents'], queryFn: () => http<(Parameters<typeof toAgent>[0] & { sub_id: string; sub_name: string })[]>('/subaccounts/agents'), enabled: isMain && !!subs.data?.length, retry: false })
+  React.useEffect(() => { if (theirs.data?.length && window.location.hash === '#sub-agents') document.getElementById('sub-agents')?.scrollIntoView({ behavior: 'smooth' }) }, [theirs.data])
   const give = async (a: Agent, sub: { id: string; name: string }) => {
     try {
       const r = await http<{ notes: string[] }>(`/subaccounts/${sub.id}/agents`, { method: 'POST', json: { agent_id: a.id } })
@@ -91,7 +92,7 @@ export default function AgentsPage() {
                   </Button>
                   {!!subs.data?.length && (
                     <Menu>
-                      <MenuTrigger asChild><Button size="sm" variant="ghost" aria-label={`Give ${a.name} to a sub-account`} title="Give to a sub-account"><Send size={14} /></Button></MenuTrigger>
+                      <MenuTrigger asChild><Button size="sm" variant="ghost" aria-label={`Give ${a.name} to a sub-account`} title="Give a copy to a sub-account"><Send size={14} />Give</Button></MenuTrigger>
                       <MenuContent align="end" className="w-56">
                         <div className="px-2 py-1.5 text-xs text-soft">Copy to a sub-account</div>
                         {subs.data.map((sb) => <MenuItem key={sb.id} onSelect={() => give(a, sb)}>{sb.name}</MenuItem>)}
@@ -105,7 +106,7 @@ export default function AgentsPage() {
         </div>
       )}
       {!!theirs.data?.length && (
-        <div className="mt-10">
+        <div className="mt-10" id="sub-agents">
           <div className="mb-1 text-[15px] font-semibold">Sub-accounts' agents</div>
           <p className="mb-4 text-sm text-soft">Open one to change it right here. Changes save to that sub-account.</p>
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">

@@ -191,6 +191,9 @@ async def test_build_publish_attach_and_take_a_call(client):
     assert sim["then"]["kind"] == "gather" and "press 1" in sim["then"]["prompt"].lower()
     sim = (await client.post(f"/product/ivr/{pid}/simulate", json={"node": "main", "digits": "3"}, headers=h)).json()
     assert sim["then"]["kind"] == "record"
+    # finishing the message carries on, as on a real call
+    done = (await client.post(f"/product/ivr/{pid}/simulate", json={"node": sim["then"]["node"], "recorded": True}, headers=h)).json()
+    assert any("recorded" in str(x) for x in done["say"]) and done["then"]["kind"] != "record"
     closed = (await client.post(f"/product/ivr/{pid}/simulate", json={"open": False}, headers=h)).json()
     assert closed["say"][0].startswith("We are closed")
 

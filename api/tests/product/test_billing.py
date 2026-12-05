@@ -320,3 +320,25 @@ async def test_price_list_is_open_to_every_member(client):
     _, tok = await signup(client, "a@x.com")
     got = (await client.get("/product/billing/pricing", headers=bearer(tok))).json()
     assert got["slabs"][0]["rate"] == 6.0 and got["currency"] and got["contact_sales_above"] >= 100000
+
+
+async def test_invoices_are_made_and_emailed_by_the_scheduled_job(client):
+    from api.product import billing as bl
+
+    await signup(client, "auto@x.com")
+    async with client.session_factory() as s:
+        ws = (await s.execute(select(product_models.ProductWorkspaceModel))).scalars().first()
+    await add_usage(client, ws.live_org_id, datetime(2026, 1, 15, tzinfo=UTC), 6000)
+
+    class Mail:
+        sent: list = []
+
+        async def send(self, to, subject, text, html):
+            self.sent.append((to, subject))
+
+    m = Mail()
+    async with client.session_factory() as s:
+        assert await bl.issue_all(s, m, now=datetime(2026, 2, 10, tzinfo=UTC)) == 0  # only early in the month
+        assert await bl.issue_all(s, m, now=datetime(2026, 2, 1, tzinfo=UTC)) == 1
+        assert await bl.issue_all(s, m, now=datetime(2026, 2, 2, tzinfo=UTC)) == 0  # never twice
+    assert m.sent == [("auto@x.com", m.sent[0][1])] and "2026-01" in m.sent[0][1]

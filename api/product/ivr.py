@@ -215,7 +215,7 @@ async def begin(session, ivr: ProductIvrModel, *, org_id: int, number_id: int | 
     call = await session.scalar(select(ProductIvrCallModel).where(ProductIvrCallModel.call_uuid == call_uuid))
     if call is None:
         call = ProductIvrCallModel(ivr_id=ivr_pk, workspace_id=ws_id, org_id=org_id, number_id=number_id, config_id=config_id, call_uuid=call_uuid,
-                                   from_number=from_number, to_number=to_number, trail=[], vars={"caller": "".join(c for c in from_number if c.isdigit())[-10:]})
+                                   from_number=from_number, to_number=to_number, trail=[], vars={"caller": "".join(c for c in from_number if c.isdigit())[-10:], **({"_test": "yes"} if test else {})})
         session.add(call)
     st = eng.step(flow, flow["start"], vars=call.vars, is_open=open_checker(s), hours=s.get("hours"))
     _log(call, st, "start")

@@ -15,6 +15,9 @@ function tone(freqs: number[], seconds: number, gain = 0.08) {
   for (const f of freqs) { const o = a.createOscillator(); o.frequency.value = f; o.connect(g); o.start(t); o.stop(t + seconds) }
 }
 
+/** The beep before a message is recorded. */
+export function beep() { tone([1000], 0.35, 0.06) }
+
 export function keyTone(d: string) { const f = DTMF[d]; if (f) tone(f, 0.18) }
 
 /** Two Indian-style rings (400 Hz pairs). */

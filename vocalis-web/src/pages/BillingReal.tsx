@@ -242,7 +242,7 @@ export default function RealBilling() {
               {unlocks && <span className="ml-1.5 inline-flex items-center gap-1 rounded-full bg-ok/10 px-2 py-0.5 text-[11px] font-semibold text-ok"><Zap size={10} />Price drops</span>}
             </p>)}
           {!s.payments_enabled && <p className="mt-3 text-xs text-soft">Online payments are being switched on. They will appear here shortly.</p>}
-          <p className="mt-auto flex items-center gap-1.5 pt-5 text-xs text-soft"><ShieldCheck size={13} />Pay by card, UPI or net banking. You get a GST invoice for every top-up.</p>
+          <p className="mt-auto flex items-center gap-1.5 pt-5 text-xs text-soft"><ShieldCheck size={13} />Pay by card, UPI or net banking. Your monthly invoice is made automatically and emailed to you.</p>
         </Panel>
       </div>
 
