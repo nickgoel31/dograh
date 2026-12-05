@@ -127,6 +127,10 @@ def test_settings_are_checked():
     for bad in ({"pulse": 45}, {"voice": "Robot"}, {"language": "xx"}):
         with pytest.raises(eng.FlowError):
             ivr_mod.clean_settings(bad, cur)
+    # a voice that can't speak the language is swapped for one that can
+    out = ivr_mod.clean_settings({"voice": "Polly.Joanna", "language": "hi-IN"}, cur)
+    assert out["language"] == "hi-IN" and "hi-IN" in next(v["languages"] for v in ivr_mod.VOICES if v["id"] == out["voice"])
+    assert ivr_mod.clean_settings({"voice": "Polly.Brian", "language": "en-GB"}, cur)["voice"] == "Polly.Brian"
 
 
 # ---------- through the API and the phone callbacks ----------
@@ -224,6 +228,10 @@ async def test_build_publish_attach_and_take_a_call(client):
     assert len(calls) == 1 and calls[0]["outcome"] == "voicemail" and calls[0]["voicemail_url"] == "https://rec.test/a.mp3"
     assert calls[0]["from"] == "+919800000001" and calls[0]["path"][:2] == ["hours", "main"]
     assert calls[0]["pressed"] == ["3"]
+
+    # it shows as live while the caller leaves the message, and other workspaces don't see it
+    live = (await client.get("/product/ivr/live", headers=h)).json()
+    assert len(live) == 1 and live[0]["where"] and live[0]["pressed"] == ["3"]
 
     # the full story of one call, filters, and the spreadsheet
     d = (await client.get(f"/product/ivr/calls/{calls[0]['id']}", headers=h)).json()

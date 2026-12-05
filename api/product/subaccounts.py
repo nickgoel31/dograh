@@ -36,6 +36,30 @@ def sees_pricing(ws: ProductWorkspaceModel) -> bool:
     return ws.parent_workspace_id is None or bool(ws.show_pricing)
 
 
+PRODUCTS = ("voice", "chat", "ivr", "api")  # voice agents, chat agents, Swarvo IVR, the Swarvo API
+PRODUCT_NAMES = {"voice": "Voice Agents", "chat": "Chat Agents", "ivr": "Swarvo IVR", "api": "Swarvo API"}
+
+
+def products_of(ws: ProductWorkspaceModel) -> list[str]:
+    """The products this workspace may use. A main account has all of them; a sub-account the ones it was given (none given: all)."""
+    chosen = [p for p in (ws.products or []) if p in PRODUCTS] if ws.parent_workspace_id is not None else []
+    return chosen or list(PRODUCTS)
+
+
+def has_product(ws: ProductWorkspaceModel, product: str) -> bool:
+    return product in products_of(ws)
+
+
+def clean_products(values: list[str] | None) -> list[str] | None:
+    """A list to store: known products only, in a fixed order. All of them (or none) is stored as None, which means every product."""
+    if values is None:
+        return None
+    picked = [p for p in PRODUCTS if p in set(values)]
+    if not picked:
+        raise product_error(400, "no_products", "Give the sub-account at least one product.")
+    return None if len(picked) == len(PRODUCTS) else picked
+
+
 def max_sub_accounts() -> int:
     return int(os.getenv("PRODUCT_MAX_SUBACCOUNTS", "50"))
 
@@ -63,8 +87,9 @@ def apply(org: OrganizationModel, parent: ProductWorkspaceModel, ws: ProductWork
         org.concurrency_limit = max_concurrent
 
 
-async def create(session, parent: ProductWorkspaceModel, user, name: str, *, mode: str = "shared", cap_value=None, cap_minutes=None, max_concurrent=None) -> ProductWorkspaceModel:
+async def create(session, parent: ProductWorkspaceModel, user, name: str, *, mode: str = "shared", cap_value=None, cap_minutes=None, max_concurrent=None, products: list[str] | None = None) -> ProductWorkspaceModel:
     ws = await create_workspace(session, user, name, parent_id=parent.id)
+    ws.products = clean_products(products)
     ws.show_pricing, ws.show_wallet, ws.use_parent_numbers = False, False, True  # the safe starting point; the platform owner can change it
     org = await session.get(OrganizationModel, ws.live_org_id)
     top = await parent_limit(session, parent)
@@ -158,3 +183,90 @@ async def cap_alerts(session, now: datetime | None = None) -> int:
                 break
     await session.commit()
     return sent
+
+
+# ---------------- a sub-account's own sign-ins ----------------
+LOGIN_ROLES = ("admin", "developer", "viewer")
+
+
+async def logins(session, ws: ProductWorkspaceModel) -> list[dict]:
+    """The people who sign in straight to this sub-account (its members). The main account's owners reach it without being listed."""
+    from api.db.models import UserModel
+    from api.db.product_models import ProductMembershipModel
+
+    rows = await session.execute(
+        select(UserModel.email, ProductMembershipModel.role, ProductMembershipModel.created_at)
+        .join(ProductMembershipModel, ProductMembershipModel.user_id == UserModel.id)
+        .where(ProductMembershipModel.workspace_id == ws.id, UserModel.id != ws.owner_user_id)  # the main account's owner reaches it anyway
+        .order_by(ProductMembershipModel.id)
+    )
+    return [{"email": e, "role": r, "since": c.isoformat() if c else None} for e, r, c in rows.all()]
+
+
+async def add_login(session, ws: ProductWorkspaceModel, email: str, password: str, name: str | None, role: str, by_user_id: int) -> dict:
+    """Give a sub-account its own sign-in: a new account with this email and password that opens this sub-account only.
+
+    An email that already has an account is refused (its password is never changed from here): invite it from Team instead."""
+    import uuid
+
+    from api.db.models import UserModel
+    from api.db.product_models import ProductMembershipModel, ProductUserProfileModel
+    from api.utils.auth import hash_password
+
+    if ws.parent_workspace_id is None:
+        raise product_error(400, "not_a_sub_account", "Sign-ins here are for sub-accounts.")
+    if role not in LOGIN_ROLES:
+        raise product_error(400, "bad_role", "Choose admin, developer or viewer.")
+    email = email.strip().lower()
+    if await session.scalar(select(UserModel.id).where(UserModel.email == email).limit(1)):
+        raise product_error(400, "email_in_use", "That email already has an account. Invite it from the sub-account's Team page instead.")
+    user = UserModel(provider_id=f"usr_{uuid.uuid4().hex}", email=email, password_hash=hash_password(password), role="admin")
+    session.add(user)
+    await session.flush()
+    session.add(ProductUserProfileModel(user_id=user.id, display_name=(name or "").strip() or email.split("@")[0]))
+    session.add(ProductMembershipModel(workspace_id=ws.id, user_id=user.id, role=role))
+    await audit.record(session, ws.id, by_user_id, "sub_account.login_added", email, {"role": role})
+    await session.flush()
+    return {"email": email, "role": role}
+
+
+async def _login_user(session, ws: ProductWorkspaceModel, email: str):
+    from api.db.models import UserModel
+    from api.db.product_models import ProductMembershipModel
+
+    row = (await session.execute(
+        select(UserModel, ProductMembershipModel)
+        .join(ProductMembershipModel, ProductMembershipModel.user_id == UserModel.id)
+        .where(ProductMembershipModel.workspace_id == ws.id, UserModel.email == email.strip().lower())
+    )).first()
+    if row is None:
+        raise product_error(404, "login_not_found", "That person doesn't sign in to this sub-account.")
+    return row
+
+
+async def _only_here(session, user_id: int, ws_id: int) -> bool:
+    """True when the account belongs to this sub-account alone, so its password may be set from here."""
+    from api.db.product_models import ProductMembershipModel
+
+    others = await session.scalar(select(ProductMembershipModel.id).where(ProductMembershipModel.user_id == user_id, ProductMembershipModel.workspace_id != ws_id).limit(1))
+    return others is None
+
+
+async def set_login_password(session, ws: ProductWorkspaceModel, email: str, password: str, by_user_id: int) -> None:
+    from api.utils.auth import hash_password
+
+    user, _m = await _login_user(session, ws, email)
+    if not await _only_here(session, user.id, ws.id):
+        raise product_error(400, "shared_account", "This person also uses other accounts, so only they can change their password.")
+    user.password_hash = hash_password(password)
+    await audit.record(session, ws.id, by_user_id, "sub_account.login_password", user.email)
+
+
+async def remove_login(session, ws: ProductWorkspaceModel, email: str, by_user_id: int) -> None:
+    from api.db.product_models import ProductMembershipModel  # noqa: F401
+
+    user, m = await _login_user(session, ws, email)
+    if user.id == ws.owner_user_id:
+        raise product_error(400, "owner", "The main account's owner can't be removed from here.")
+    await session.delete(m)
+    await audit.record(session, ws.id, by_user_id, "sub_account.login_removed", user.email)

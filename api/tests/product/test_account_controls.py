@@ -86,7 +86,7 @@ async def test_a_sub_account_starts_without_prices_or_wallet_and_the_owner_can_s
     assert (await client.get("/product/billing/pricing", headers=_as(h, pub))).status_code == 200
 
     # the platform owner switches each one on; a main account has nothing to switch
-    assert (await client.put(f"/product/admin/workspaces/{sub}/access", json={"show_wallet": True}, headers=admin)).json() == {"show_pricing": False, "show_wallet": True, "use_parent_numbers": True}
+    assert (await client.put(f"/product/admin/workspaces/{sub}/access", json={"show_wallet": True}, headers=admin)).json() == {"show_pricing": False, "show_wallet": True, "use_parent_numbers": True, "products": ["voice", "chat", "ivr", "api"]}
     assert (await client.get("/product/billing/wallet", headers=_as(h, sub))).status_code == 200
     assert (await client.get("/product/billing/pricing", headers=_as(h, sub))).status_code == 403
     assert (await client.put(f"/product/admin/workspaces/{pub}/access", json={"show_wallet": False}, headers=admin)).json()["detail"]["code"] == "not_a_sub_account"

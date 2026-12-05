@@ -155,11 +155,13 @@ async def _account(session, ws: ProductWorkspaceModel, s: ProductBillingSettings
     for w in await sa.children(session, ws):
         o = await session.get(OrganizationModel, w.live_org_id)
         subs.append({"id": w.public_id, "name": w.name, "billing": w.billing_mode, "suspended": bool(w.suspended), "show_pricing": bool(w.show_pricing), "show_wallet": bool(w.show_wallet),
-                     "use_parent_numbers": bool(w.use_parent_numbers), "concurrency": o.concurrency_limit if o else None,
+                     "use_parent_numbers": bool(w.use_parent_numbers), "products": sa.products_of(w), "concurrency": o.concurrency_limit if o else None,
                      "cap_value": o.wallet_cap_value if o else None, "cap_minutes": o.wallet_cap_minutes if o else None})
     return {
         "is_sub": parent is not None, "parent": {"id": parent.public_id, "name": parent.name} if parent else None, "billing": ws.billing_mode, "suspended": bool(ws.suspended),
         "show_pricing": bool(ws.show_pricing), "show_wallet": bool(ws.show_wallet), "use_parent_numbers": bool(ws.use_parent_numbers),
+        "products": sa.products_of(ws), "all_products": [{"id": p, "name": sa.PRODUCT_NAMES[p]} for p in sa.PRODUCTS],
+        "logins": await sa.logins(session, ws) if parent is not None else [],
         "concurrency": org.concurrency_limit if org else None, "concurrency_default": int(DEFAULT_ORG_CONCURRENCY_LIMIT),
         "voice_rate": s.voice_rate, "ivr_rate": s.ivr_rate, "ivr_rate_30": s.ivr_rate_30, "standard_voice_rate": config.PRICE_PER_MIN, "standard_ivr_rate": ivr_mod.rate_per_minute(60), "standard_ivr_rate_30": ivr_mod.rate_per_minute(30),
         "subaccounts": subs,
@@ -323,6 +325,7 @@ class AccessIn(BaseModel):
     show_pricing: bool | None = None
     show_wallet: bool | None = None
     use_parent_numbers: bool | None = None
+    products: list[str] | None = None  # the products this sub-account may use (voice, chat, ivr, api)
 
 
 @router.put("/workspaces/{public_id}/access")
@@ -336,9 +339,58 @@ async def set_access(public_id: str, body: AccessIn, base=Depends(require_admin)
         v = getattr(body, f)
         if v is not None:
             setattr(ws, f, v)
+    if body.products is not None:
+        ws.products = sa.clean_products(body.products)
     await audit.record(session, ws.id, admin.id, "admin.access", None, {**body.model_dump(exclude_none=True), "by": admin.email})
     await session.commit()
-    return {"show_pricing": bool(ws.show_pricing), "show_wallet": bool(ws.show_wallet), "use_parent_numbers": bool(ws.use_parent_numbers)}
+    return {"show_pricing": bool(ws.show_pricing), "show_wallet": bool(ws.show_wallet), "use_parent_numbers": bool(ws.use_parent_numbers), "products": sa.products_of(ws)}
+
+
+class LoginIn(BaseModel):
+    email: str = Field(min_length=3, max_length=254, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+    password: str = Field(min_length=8, max_length=128)
+    name: str | None = Field(default=None, max_length=80)
+    role: str = "admin"
+
+
+class PasswordIn(BaseModel):
+    email: str = Field(min_length=3, max_length=254)
+    password: str = Field(min_length=8, max_length=128)
+
+
+async def _sub(session, public_id: str) -> ProductWorkspaceModel:
+    ws = await _workspace(session, public_id)
+    if not ws.parent_workspace_id:
+        raise product_error(400, "not_a_sub_account", "Sign-ins here are for sub-accounts. A main account signs in with its owner's email.")
+    return ws
+
+
+@router.post("/workspaces/{public_id}/logins", status_code=201)
+async def add_login(public_id: str, body: LoginIn, base=Depends(require_admin)):
+    """Give a sub-account its own email and password: that sign-in opens this sub-account only."""
+    session, admin = base
+    ws = await _sub(session, public_id)
+    out = await sa.add_login(session, ws, body.email, body.password, body.name, body.role, admin.id)
+    await session.commit()
+    return out
+
+
+@router.put("/workspaces/{public_id}/logins/password")
+async def set_login_password(public_id: str, body: PasswordIn, base=Depends(require_admin)):
+    session, admin = base
+    ws = await _sub(session, public_id)
+    await sa.set_login_password(session, ws, body.email, body.password, admin.id)
+    await session.commit()
+    return {"ok": True}
+
+
+@router.delete("/workspaces/{public_id}/logins")
+async def remove_login(public_id: str, email: str = Query(..., max_length=254), base=Depends(require_admin)):
+    session, admin = base
+    ws = await _sub(session, public_id)
+    await sa.remove_login(session, ws, email, admin.id)
+    await session.commit()
+    return {"ok": True}
 
 
 class SubCreateIn(BaseModel):

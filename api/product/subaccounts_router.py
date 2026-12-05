@@ -31,6 +31,7 @@ class SubOut(BaseModel):
     members: int
     agents: int
     created: str | None
+    products: list[str] = []
 
 
 class CreateIn(BaseModel):
@@ -39,6 +40,7 @@ class CreateIn(BaseModel):
     cap_value: float | None = Field(default=None, gt=0, le=10_000_000)
     cap_minutes: float | None = Field(default=None, gt=0, le=10_000_000)
     max_concurrent: int | None = Field(default=None, ge=1, le=1000)
+    products: list[str] | None = None  # voice, chat, ivr, api; empty means all
 
 
 class ChangeIn(BaseModel):
@@ -50,6 +52,7 @@ class ChangeIn(BaseModel):
     clear_cap_value: bool = False
     clear_cap_minutes: bool = False
     clear_max_concurrent: bool = False
+    products: list[str] | None = None
 
 
 def _parent_only(ctx: Ctx) -> None:
@@ -64,7 +67,7 @@ async def _out(ctx: Ctx, w: ProductWorkspaceModel) -> SubOut:
     agents = await ctx.session.scalar(select(func.count(ProductAgentModel.id)).where(ProductAgentModel.workspace_id == w.id)) or 0
     return SubOut(id=w.public_id, name=w.name, billing=w.billing_mode or "own", suspended=bool(w.suspended), month_minutes=minutes, month_value=value,
                   cap_value=org.wallet_cap_value, cap_minutes=org.wallet_cap_minutes, max_concurrent=org.concurrency_limit, members=int(members), agents=int(agents),
-                  created=w.created_at.isoformat() if w.created_at else None)
+                  created=w.created_at.isoformat() if w.created_at else None, products=sa.products_of(w))
 
 
 async def _child(ctx: Ctx, public_id: str) -> ProductWorkspaceModel:
@@ -87,7 +90,7 @@ async def create(body: CreateIn, ctx: Ctx = Depends(require(Perm.WORKSPACE_CREAT
     if len(await sa.children(ctx.session, ctx.workspace)) >= sa.max_sub_accounts():
         raise product_error(400, "too_many", f"You can have up to {sa.max_sub_accounts()} sub-accounts.")
     await sa.check_concurrency(ctx.session, ctx.workspace, body.max_concurrent)
-    ws = await sa.create(ctx.session, ctx.workspace, ctx.user, body.name.strip(), mode=body.billing, cap_value=body.cap_value, cap_minutes=body.cap_minutes, max_concurrent=body.max_concurrent)
+    ws = await sa.create(ctx.session, ctx.workspace, ctx.user, body.name.strip(), mode=body.billing, cap_value=body.cap_value, cap_minutes=body.cap_minutes, max_concurrent=body.max_concurrent, products=body.products)
     await ctx.session.commit()
     return await _out(ctx, ws)
 
@@ -112,6 +115,8 @@ async def change(sub_id: str, body: ChangeIn, ctx: Ctx = Depends(require(Perm.WO
     await sa.check_concurrency(ctx.session, ctx.workspace, body.max_concurrent)
     if body.name is not None:
         w.name = body.name.strip()
+    if body.products is not None:
+        w.products = sa.clean_products(body.products)
     sa.apply(
         org, ctx.workspace, w, mode=body.billing if body.billing != w.billing_mode else None,
         cap_value=None if body.clear_cap_value else (body.cap_value if body.cap_value is not None else ...),
@@ -139,3 +144,46 @@ async def resume(sub_id: str, ctx: Ctx = Depends(require(Perm.WORKSPACE_CREATE_C
     await audit.record(ctx.session, ctx.workspace.id, ctx.user.id, "sub_account.resumed", w.public_id)
     await ctx.session.commit()
     return await _out(ctx, w)
+
+
+class LoginIn(BaseModel):
+    email: str = Field(min_length=3, max_length=254, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+    password: str = Field(min_length=8, max_length=128)
+    name: str | None = Field(default=None, max_length=80)
+    role: str = "admin"
+
+
+class PasswordIn(BaseModel):
+    email: str = Field(min_length=3, max_length=254)
+    password: str = Field(min_length=8, max_length=128)
+
+
+@router.get("/{sub_id}/logins")
+async def list_logins(sub_id: str, ctx: Ctx = Depends(require(Perm.WORKSPACE_CREATE_CHILD))):
+    """Who signs in straight to this sub-account with their own email and password."""
+    return await sa.logins(ctx.session, await _child(ctx, sub_id))
+
+
+@router.post("/{sub_id}/logins", status_code=201)
+async def add_login(sub_id: str, body: LoginIn, ctx: Ctx = Depends(require(Perm.WORKSPACE_CREATE_CHILD))):
+    """A sign-in of the sub-account's own: this email and password open the sub-account only, never the main account."""
+    w = await _child(ctx, sub_id)
+    out = await sa.add_login(ctx.session, w, body.email, body.password, body.name, body.role, ctx.user.id)
+    await ctx.session.commit()
+    return out
+
+
+@router.put("/{sub_id}/logins/password")
+async def set_login_password(sub_id: str, body: PasswordIn, ctx: Ctx = Depends(require(Perm.WORKSPACE_CREATE_CHILD))):
+    w = await _child(ctx, sub_id)
+    await sa.set_login_password(ctx.session, w, body.email, body.password, ctx.user.id)
+    await ctx.session.commit()
+    return {"ok": True}
+
+
+@router.delete("/{sub_id}/logins")
+async def remove_login(sub_id: str, email: str = Query(..., max_length=254), ctx: Ctx = Depends(require(Perm.WORKSPACE_CREATE_CHILD))):
+    w = await _child(ctx, sub_id)
+    await sa.remove_login(ctx.session, w, email, ctx.user.id)
+    await ctx.session.commit()
+    return {"ok": True}

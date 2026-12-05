@@ -3,6 +3,7 @@ import { toast } from 'sonner'
 import { useMutation } from '@tanstack/react-query'
 import { Badge, Button, Field, Input, Switch } from '@/components/ui'
 import { http } from '@/lib/api/http'
+import { ProductPicker, SignIns, type Login } from '@/components/SubAccountAccess'
 
 export interface SubRow { id: string; name: string; billing: string; suspended: boolean; show_pricing: boolean; show_wallet: boolean; use_parent_numbers: boolean; concurrency: number | null; cap_value: number | null; cap_minutes: number | null }
 export interface AccountInfo {
@@ -11,6 +12,7 @@ export interface AccountInfo {
   concurrency: number | null; concurrency_default: number
   voice_rate: number | null; ivr_rate: number | null; ivr_rate_30: number | null; standard_voice_rate: number; standard_ivr_rate: number; standard_ivr_rate_30: number
   subaccounts: SubRow[]
+  products?: string[]; logins?: Login[]
 }
 
 const say = (e: unknown) => toast.error(e instanceof Error ? e.message : 'Something went wrong. Please try again.')
@@ -21,7 +23,7 @@ const sel = 'h-10 w-full rounded-xl border bg-surface px-3 text-sm'
 /** What the platform owner can change about one account: its place in the tree, what a sub-account may see, calls at once and prices per minute. */
 export function AccountControls({ id, a, onChanged, onOpen }: { id: string; a: AccountInfo; onChanged: () => void; onOpen: (id: string) => void }) {
   const done = (msg: string) => () => { toast.success(msg); onChanged() }
-  const access = useMutation({ mutationFn: (b: Partial<Pick<AccountInfo, 'show_pricing' | 'show_wallet' | 'use_parent_numbers'>>) => http(`/admin/workspaces/${id}/access`, { method: 'PUT', json: b }), onSuccess: done('Saved'), onError: say })
+  const access = useMutation({ mutationFn: (b: Partial<Pick<AccountInfo, 'show_pricing' | 'show_wallet' | 'use_parent_numbers' | 'products'>>) => http(`/admin/workspaces/${id}/access`, { method: 'PUT', json: b }), onSuccess: done('Saved'), onError: say })
   const sub = useMutation({ mutationFn: (b: { billing?: string; paused?: boolean }) => http(`/admin/workspaces/${id}/sub-account`, { method: 'PATCH', json: b }), onSuccess: done('Saved'), onError: say })
   const conc = useMutation({ mutationFn: (limit: number | null) => http<{ sub_accounts_lowered: number }>(`/admin/workspaces/${id}/concurrency`, { method: 'PUT', json: { limit } }),
     onSuccess: (r) => { toast.success(r.sub_accounts_lowered ? `Saved. ${r.sub_accounts_lowered} sub-account${r.sub_accounts_lowered === 1 ? ' was' : 's were'} lowered to match.` : 'Saved'); onChanged() }, onError: say })
@@ -55,6 +57,8 @@ export function AccountControls({ id, a, onChanged, onOpen }: { id: string; a: A
               <div key={k} className="flex items-center justify-between gap-3 py-2.5"><div><div className="text-sm font-medium">{t}</div><div className="text-xs text-soft">{hint}</div></div>
                 <Switch checked={a[k]} onChange={(v) => access.mutate({ [k]: v })} label={t} /></div>))}
           </div>
+          <div className="mt-3"><div className="mb-1.5 text-sm font-medium">Products it can use</div><ProductPicker value={a.products ?? ['voice', 'chat', 'ivr', 'api']} disabled={access.isPending} onChange={(v) => access.mutate({ products: v })} /></div>
+          <div className="mt-3"><div className="mb-1.5 text-sm font-medium">Its own sign-ins (email and password)</div><SignIns base={`/admin/workspaces/${id}/logins`} list={a.logins ?? []} onChanged={onChanged} /></div>
           <div className="mt-3 grid gap-3 sm:grid-cols-2">
             <Field label="Who pays for its calls"><select className={sel} value={a.billing} disabled={sub.isPending} onChange={(e) => sub.mutate({ billing: e.target.value })}><option value="shared">The main account’s wallet</option><option value="own">Its own wallet</option></select></Field>
             <div className="flex items-end justify-between gap-3 rounded-xl border px-3 py-2"><div className="text-sm font-medium">Paused<div className="text-xs font-normal text-soft">Takes no new calls.</div></div><Switch checked={a.suspended} onChange={(v) => sub.mutate({ paused: v })} label="Pause this sub-account" /></div>

@@ -25,11 +25,22 @@ log = logging.getLogger(__name__)
 VOICES = [
     {"id": "Polly.Aditi", "label": "Aditi (woman, Indian English / Hindi)", "languages": ["en-IN", "hi-IN"]},
     {"id": "Polly.Kajal", "label": "Kajal (woman, Indian English / Hindi)", "languages": ["en-IN", "hi-IN"]},
+    {"id": "Polly.Raveena", "label": "Raveena (woman, Indian English)", "languages": ["en-IN"]},
     {"id": "Polly.Joanna", "label": "Joanna (woman, US English)", "languages": ["en-US"]},
+    {"id": "Polly.Salli", "label": "Salli (woman, US English)", "languages": ["en-US"]},
+    {"id": "Polly.Kendra", "label": "Kendra (woman, US English)", "languages": ["en-US"]},
+    {"id": "Polly.Kimberly", "label": "Kimberly (woman, US English)", "languages": ["en-US"]},
+    {"id": "Polly.Ivy", "label": "Ivy (girl, US English)", "languages": ["en-US"]},
     {"id": "Polly.Matthew", "label": "Matthew (man, US English)", "languages": ["en-US"]},
+    {"id": "Polly.Joey", "label": "Joey (man, US English)", "languages": ["en-US"]},
+    {"id": "Polly.Justin", "label": "Justin (boy, US English)", "languages": ["en-US"]},
     {"id": "Polly.Amy", "label": "Amy (woman, UK English)", "languages": ["en-GB"]},
+    {"id": "Polly.Emma", "label": "Emma (woman, UK English)", "languages": ["en-GB"]},
+    {"id": "Polly.Brian", "label": "Brian (man, UK English)", "languages": ["en-GB"]},
+    {"id": "Polly.Nicole", "label": "Nicole (woman, Australian English)", "languages": ["en-AU"]},
+    {"id": "Polly.Russell", "label": "Russell (man, Australian English)", "languages": ["en-AU"]},
 ]
-LANGUAGES = {"en-IN": "English (India)", "hi-IN": "Hindi", "en-US": "English (US)", "en-GB": "English (UK)"}
+LANGUAGES = {"en-IN": "English (India)", "hi-IN": "Hindi", "en-US": "English (US)", "en-GB": "English (UK)", "en-AU": "English (Australia)"}
 DEFAULT_SETTINGS = {"voice": "Polly.Aditi", "language": "en-IN", "pulse": 60, "hours": None, "max_seconds": None, "paused_message": "Sorry, this line isn't taking calls right now. Please try again later."}
 LIVE_FOR = timedelta(seconds=90)  # a call with no step for this long is over; it is billed then
 
@@ -83,6 +94,10 @@ def clean_settings(raw: dict, current: dict) -> dict:
         s["hours"] = hours_mod.validate_hours(raw["hours"]) if raw["hours"] else None
     if "paused_message" in raw:
         s["paused_message"] = str(raw["paused_message"] or "")[:200] or DEFAULT_SETTINGS["paused_message"]
+    # a voice that can't speak the language would mispronounce everything: pick one that can
+    langs = {v["id"]: v["languages"] for v in VOICES}
+    if s.get("language") not in langs.get(s.get("voice"), []):
+        s["voice"] = next((v["id"] for v in VOICES if s.get("language") in v["languages"]), s.get("voice"))
     return s
 
 

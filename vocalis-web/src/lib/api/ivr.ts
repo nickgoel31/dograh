@@ -20,7 +20,9 @@ export type IvrAudio = { id: string; name: string; seconds: number; url: string;
 export type IvrStep = { say: (string | { audio: string; text: string })[]; then: { kind: string; node?: string; prompt?: string; audio?: string | null; digits?: boolean; speech?: boolean; number?: string; agent_id?: string; tries?: number }; trail: string[] }
 export type IvrOverview = { menus: number; calls: number; outcomes: Record<string, number>; spent: number }
 
+export type IvrLive = { id: number; ivr: string; ivr_id: string; from: string; to: string; started: string | null; seconds: number; outcome: string; where: string; step: string; pressed: string[] }
 export const ivrApi = {
+  live: () => http<IvrLive[]>('/ivr/live'),
   options: () => http<IvrOptions>('/ivr/options'),
   overview: () => http<IvrOverview>('/ivr/overview'),
   list: () => http<Ivr[]>('/ivr'),

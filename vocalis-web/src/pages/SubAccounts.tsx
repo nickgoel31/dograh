@@ -9,6 +9,7 @@ import { useMe } from '@/lib/useMe'
 import { useUI } from '@/store/ui'
 import { subApi, type SubAccount } from '@/lib/api/subaccounts'
 import { money } from '@/lib/utils'
+import { ProductPicker, SignIns } from '@/components/SubAccountAccess'
 
 const say = (e: unknown) => toast.error(e instanceof Error ? e.message : 'Something went wrong. Please try again.')
 const num = (s: string) => (s.trim() === '' ? null : Number(s))
@@ -30,14 +31,15 @@ function Editor({ s, onClose, onSaved }: { s: SubAccount | null; onClose: () => 
   const [capValue, setCapValue] = React.useState(s?.cap_value != null ? String(s.cap_value) : '')
   const [capMinutes, setCapMinutes] = React.useState(s?.cap_minutes != null ? String(s.cap_minutes) : '')
   const [conc, setConc] = React.useState(s?.max_concurrent != null ? String(s.max_concurrent) : '')
+  const [products, setProducts] = React.useState<string[]>(s?.products ?? ['voice', 'chat', 'ivr', 'api'])
   const [busy, setBusy] = React.useState(false)
   const save = async () => {
     if (!name.trim()) return toast.error('Give the sub-account a name.')
     setBusy(true)
     try {
       const cv = num(capValue), cm = num(capMinutes), mc = num(conc)
-      if (!s) await subApi.create({ name: name.trim(), billing, cap_value: cv, cap_minutes: cm, max_concurrent: mc })
-      else await subApi.change(s.id, { name: name.trim(), billing, ...(cv != null ? { cap_value: cv } : { clear_cap_value: true }), ...(cm != null ? { cap_minutes: cm } : { clear_cap_minutes: true }), ...(mc != null ? { max_concurrent: mc } : { clear_max_concurrent: true }) })
+      if (!s) await subApi.create({ name: name.trim(), billing, cap_value: cv, cap_minutes: cm, max_concurrent: mc, products })
+      else await subApi.change(s.id, { name: name.trim(), billing, ...(cv != null ? { cap_value: cv } : { clear_cap_value: true }), ...(cm != null ? { cap_minutes: cm } : { clear_cap_minutes: true }), ...(mc != null ? { max_concurrent: mc } : { clear_max_concurrent: true }), products })
       toast.success(s ? 'Saved' : 'Sub-account created'); onSaved(); onClose()
     } catch (e) { say(e) } finally { setBusy(false) }
   }
@@ -57,7 +59,9 @@ function Editor({ s, onClose, onSaved }: { s: SubAccount | null; onClose: () => 
         </div>}
         <Field label="Most calls at the same time"><Input type="number" min={1} value={conc} onChange={(e) => setConc(e.target.value)} placeholder="No limit" /></Field>
         <p className="text-xs text-soft">{billing === 'shared' ? 'When a limit is reached, new calls are refused until next month or until you raise it. You get an alert at 80% and at 100%.' : 'It gets its own welcome minutes and prices, like any account.'}</p>
+        <Field label="Products it can use"><ProductPicker value={products} onChange={setProducts} /></Field>
         <Button variant="primary" className="w-full" disabled={busy} onClick={save}>{busy ? 'Saving…' : s ? 'Save' : 'Create sub-account'}</Button>
+        {s && <div className="border-t pt-4"><div className="mb-1 text-[13px] font-medium">Its own sign-ins</div><SignIns base={`/subaccounts/${s.id}/logins`} /></div>}
       </div>
     </Dialog>
   )
@@ -105,7 +109,7 @@ export function SubAccountsPage() {
               </div>
               <div className="flex flex-wrap gap-2">
                 <Button size="sm" variant="secondary" onClick={() => open(s)}>Open</Button>
-                <Button size="sm" variant="secondary" onClick={() => setEdit(s)}>Limits & billing</Button>
+                <Button size="sm" variant="secondary" onClick={() => setEdit(s)}>Settings & sign-ins</Button>
                 <Button size="sm" variant="ghost" className={s.suspended ? '' : 'text-bad'} onClick={() => toggle(s)}>{s.suspended ? 'Resume calls' : 'Pause calls'}</Button>
               </div>
             </Card>))}

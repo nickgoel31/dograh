@@ -10,6 +10,7 @@ import { ivrApi, type Ivr, type IvrFlow, type IvrNode, type IvrSettings, type Iv
 import { cn, money } from '@/lib/utils'
 import { useUI } from '@/store/ui'
 import { useSees } from '@/lib/useMe'
+import { keyTone, playUrl, ring, speak, stopAll } from '@/lib/phoneSound'
 import { IvrFlowEditor, StepEditor, removeStep, TYPE, type Change } from '@/components/IvrFlowEditor'
 
 const say = (e: unknown) => toast.error(e instanceof Error ? e.message : 'Something went wrong. Please try again.')
@@ -82,7 +83,21 @@ function Tester({ ivr, flow, dirty }: { ivr: Ivr; flow: IvrFlow; dirty: boolean 
   const [phone, setPhone] = React.useState(() => { try { return localStorage.getItem('ivr-test-number') ?? '' } catch { return '' } })
   const [mine, setMine] = React.useState(false)
   const [calling, setCalling] = React.useState(false)
+  const [sound, setSound] = React.useState(true)
+  const [talking, setTalking] = React.useState(false)
+  const opts = useQuery({ queryKey: ['ivr-options'], queryFn: ivrApi.options, staleTime: 600000 })
+  const audio = useQuery({ queryKey: ['ivr-audio'], queryFn: ivrApi.audio, staleTime: 60000 })
+  React.useEffect(() => () => stopAll(), [])
+  const label = opts.data?.voices.find((v) => v.id === ivr.settings.voice)?.label ?? ''
+  /** Play what the caller hears: recordings through a phone filter, text in a matching voice. */
+  const hear = async (items: ({ text: string } | { url: string })[]) => {
+    setTalking(true)
+    try { for (const it of items) { const go = 'url' in it ? await playUrl(it.url) : await speak(it.text, ivr.settings.language, label); if (!go) break } } finally { setTalking(false) }
+  }
+  const urlOf = (id: string) => audio.data?.find((a) => a.id === id)?.url
   const run = async (b: Parameters<typeof ivrApi.simulate>[1], youSaid?: string) => {
+    stopAll()
+    if (b.digits) keyTone(b.digits)
     try {
       const r = await ivrApi.simulate(ivr.id, { open, ...b })
       const line = (x: IvrStep['say'][number]) => (typeof x === 'string' ? x : `🔊 ${x.text || 'Your recording plays'}`)
@@ -90,9 +105,15 @@ function Tester({ ivr, flow, dirty }: { ivr: Ivr; flow: IvrFlow; dirty: boolean 
       const extra = r.then.kind === 'dial' ? [`📞 Calling ${r.then.number}…`] : r.then.kind === 'agent' ? ['🤖 An AI agent takes over the call.'] : r.then.kind === 'record' ? ['🎙️ Beep. Recording a message…'] : r.then.kind === 'hangup' ? ['Call ended.'] : []
       setLog((l) => [...l, ...(youSaid ? [{ who: 'you' as const, text: youSaid }] : []), ...[...heard, ...extra].map((t) => ({ who: 'menu' as const, text: t }))])
       setCur(r.then); setTries(r.then.tries ?? 0)
+      if (sound) {
+        const play: ({ text: string } | { url: string })[] = []
+        for (const x of r.say) { if (typeof x === 'string') play.push({ text: x }); else { const u = urlOf(x.audio); play.push(u ? { url: u } : { text: x.text }) } }
+        if (r.then.audio) { const u = urlOf(r.then.audio); play.push(u ? { url: u } : { text: r.then.prompt ?? '' }) } else if (r.then.prompt) play.push({ text: r.then.prompt })
+        void hear(play)
+      }
     } catch (e) { say(e) }
   }
-  const start = () => { setLog([]); setCur(null); void run({}) }
+  const start = async () => { stopAll(); setLog([]); setCur(null); if (sound) { setLog([{ who: 'menu', text: '📞 Ringing…' }]); await ring(1) } void run({}) }
   const callMe = async () => {
     setCalling(true)
     try { await ivrApi.testCall(ivr.id, phone, mine); try { localStorage.setItem('ivr-test-number', phone) } catch { /* private window */ } toast.success('Calling you now. Pick up to hear your menu.') } catch (e) { say(e) } finally { setCalling(false) }
@@ -112,17 +133,20 @@ function Tester({ ivr, flow, dirty }: { ivr: Ivr; flow: IvrFlow; dirty: boolean 
       </Card>
       <Card className="p-4">
         <div className="flex items-center justify-between"><div className="text-[14px] font-semibold">Try it here, free</div><label className="flex items-center gap-2 text-xs text-soft"><Switch checked={open} onChange={setOpen} label="Pretend we are open" />We are open</label></div>
-        <p className="mt-1 text-xs text-soft">Press keys on the screen. No phone call. Uses the saved menu.</p>
+        <p className="mt-1 text-xs text-soft">Like a real call: it rings, reads your menu aloud and plays key tones. No phone call, uses the saved menu.</p>
+        <label className="mt-2 flex items-center gap-2 text-xs text-soft"><Switch checked={sound} onChange={(v) => { setSound(v); if (!v) stopAll() }} label="Sound" />Sound on{talking ? ' · 🔊 speaking…' : ''}</label>
+        <p className="mt-1 text-[11px] text-soft">The voice here is your browser’s closest match. On a real call it is the voice you chose; use “Call me” to hear it exactly.</p>
         <div className="mt-3 max-h-64 space-y-1.5 overflow-y-auto rounded-xl bg-muted/40 p-3 text-[13px]" aria-live="polite">
           {log.length === 0 && <span className="text-soft">Press “Start”.</span>}
           {log.map((m, i) => <div key={i} className={m.who === 'you' ? 'text-right font-medium text-accent' : ''}>{m.text}</div>)}
         </div>
         {!cur || cur.kind !== 'gather' ? <Button className="mt-3 w-full" variant="secondary" onClick={start}><Phone size={14} />{log.length ? 'Start again' : 'Start'}</Button> : (
           <div className="mt-3 space-y-2">
-            {cur.digits && <div className="grid grid-cols-6 gap-1.5">{['1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '*', '#'].map((d) => <Button key={d} size="sm" variant="secondary" onClick={() => run({ node: cur.node, digits: d, tries }, `Pressed ${d}`)}>{d}</Button>)}</div>}
+            {cur.digits && <div className="mx-auto grid max-w-[220px] grid-cols-3 gap-2">{['1', '2', '3', '4', '5', '6', '7', '8', '9', '*', '0', '#'].map((d) => <Button key={d} variant="secondary" className="h-12 rounded-full text-lg" onClick={() => run({ node: cur.node, digits: d, tries }, `Pressed ${d}`)}>{d}</Button>)}</div>}
             {cur.speech && <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); if (word.trim()) { void run({ node: cur.node, speech: word, tries }, `“${word}”`); setWord('') } }}><Input value={word} onChange={(e) => setWord(e.target.value)} placeholder="Say something…" /><Button type="submit" variant="secondary">Say</Button></form>}
             <Button size="sm" variant="ghost" className="w-full" onClick={() => run({ node: cur.node, tries }, 'Said nothing')}>Say nothing</Button>
           </div>)}
+        {waiting && <Button size="sm" variant="ghost" className="mt-1 w-full text-bad" onClick={() => { stopAll(); setLog((l) => [...l, { who: 'you', text: 'Hung up' }]); setCur({ kind: 'hangup' }) }}>Hang up</Button>}
         {!waiting && cur && <div className="mt-2 text-center text-xs text-soft">{cur.kind === 'hangup' ? 'The call has ended.' : 'The call carries on outside this test.'}</div>}
         <span className="sr-only">{Object.keys(flow.nodes).length} steps</span>
       </Card>
@@ -155,7 +179,8 @@ function SettingsPanel({ s, onChange, locked }: { s: IvrSettings; onChange: (p: 
     <Card className="space-y-4 p-4">
       <div className="text-[14px] font-semibold">Voice, hours and billing</div>
       <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Voice"><Select value={s.voice} onChange={(e) => onChange({ voice: e.target.value })}>{(opts.data?.voices ?? [{ id: s.voice, label: s.voice, languages: [] }]).map((v) => <option key={v.id} value={v.id}>{v.label}</option>)}</Select></Field>
+        <Field label="Voice"><div className="flex gap-2"><Select value={s.voice} onChange={(e) => onChange({ voice: e.target.value })}>{(opts.data?.voices ?? [{ id: s.voice, label: s.voice, languages: [] }]).filter((v) => !v.languages.length || v.languages.includes(s.language) || v.id === s.voice).map((v) => <option key={v.id} value={v.id}>{v.label}</option>)}</Select>
+          <Button variant="secondary" aria-label="Hear this voice" onClick={() => { stopAll(); void speak(s.language.startsWith('hi') ? 'नमस्ते, कॉल करने के लिए धन्यवाद। सेल्स के लिए 1 दबाएँ, सपोर्ट के लिए 2 दबाएँ।' : 'Hello, thanks for calling. Press 1 for sales, press 2 for support.', s.language, opts.data?.voices.find((v) => v.id === s.voice)?.label) }}>▶ Hear</Button></div></Field>
         <Field label="Language"><Select value={s.language} onChange={(e) => onChange({ language: e.target.value })}>{Object.entries(opts.data?.languages ?? { [s.language]: s.language }).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</Select></Field>
       </div>
       <Field label={locked ? 'How you are billed (set by Swarvo for your account)' : 'How you are billed'}>
@@ -248,6 +273,27 @@ export function IvrBuilderPage() {
 /* ---------------- calls ---------------- */
 const EVENT: Record<string, string> = { start: 'Call reached this step', input: 'Caller answered', no_input: 'Caller said nothing', next: 'Moved on', voicemail: 'Left a voicemail', time_limit: 'Cut at the time limit', dial_ended: 'Transfer ended' }
 const fullTime = (iso: string | null) => (iso ? new Date(iso).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' }) : '')
+
+/** Calls in your menus right now: refreshed every few seconds. */
+export function IvrLivePage() {
+  const q = useQuery({ queryKey: ['ivr-live'], queryFn: ivrApi.live, refetchInterval: 4000 })
+  const [openId, setOpenId] = React.useState<number | null>(null)
+  return (
+    <>
+      <PageHeader title="Live calls" subtitle="Callers in your IVR menus right now: where they are and what they pressed. Updates every few seconds." />
+      {q.isPending ? <TableSkeleton rows={3} /> : !q.data?.length ? <EmptyState emoji="🟢" title="No one on a call right now" text="When someone calls a number connected to a menu, they show up here live." /> : (
+        <Card className="divide-y">
+          {q.data.map((c) => (
+            <button key={c.id} onClick={() => setOpenId(c.id)} className="flex w-full flex-wrap items-center justify-between gap-3 p-4 text-left text-sm transition hover:bg-muted/50">
+              <div className="min-w-0"><div className="font-medium"><span className="mr-2 inline-block h-2 w-2 animate-pulse rounded-full bg-green-500" />{c.from || 'Unknown caller'} <span className="text-soft">→ {c.ivr}</span></div>
+                <div className="text-xs text-soft">{c.where}{c.step ? ` · ${c.step}` : ''}{c.pressed.length ? ` · Pressed ${c.pressed.join(', ')}` : ''}</div></div>
+              <span className="num text-soft">{mins(c.seconds)}</span>
+            </button>))}
+        </Card>)}
+      <CallDetail id={openId} onClose={() => setOpenId(null)} />
+    </>
+  )
+}
 
 export function IvrCallsPage() {
   const sees = useSees()

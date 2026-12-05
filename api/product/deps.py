@@ -51,6 +51,12 @@ class Ctx:
     def sees_pricing(self) -> bool:
         return self.workspace.parent_workspace_id is None or bool(self.workspace.show_pricing)
 
+    @property
+    def products(self) -> list[str]:
+        from api.product.subaccounts import products_of
+
+        return products_of(self.workspace)
+
 
 def _token_from(request: Request, authorization: str | None) -> str | None:
     if authorization and authorization.lower().startswith("bearer "):
@@ -123,6 +129,19 @@ def require(perm: Perm):
             raise product_error(
                 403, "not_allowed", "You don't have permission to do that. Ask a workspace owner."
             )
+        return ctx
+
+    return _dep
+
+
+def product_enabled(product: str):
+    """A router-level gate: a sub-account that wasn't given this product (Swarvo IVR, chat agents, the Swarvo API) can't use its pages."""
+
+    async def _dep(ctx: Ctx = Depends(get_ctx)) -> Ctx:
+        if product not in ctx.products:
+            from api.product.subaccounts import PRODUCT_NAMES
+
+            raise product_error(403, "product_not_enabled", f"{PRODUCT_NAMES.get(product, product)} isn't switched on for this account. Ask your main account to add it.")
         return ctx
 
     return _dep

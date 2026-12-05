@@ -15,7 +15,7 @@ import Home from '@/pages/Home'
 import { FollowupsPage } from '@/pages/Followups'
 import { SubAccountsPage } from '@/pages/SubAccounts'
 import { AccessGate } from '@/components/AccessGate'
-import { IvrBuilderPage, IvrCallsPage, IvrOverviewPage, IvrPricingPage } from '@/pages/Ivr'
+import { IvrBuilderPage, IvrCallsPage, IvrLivePage, IvrOverviewPage, IvrPricingPage } from '@/pages/Ivr'
 import { ApiDocsPage, ApiModelsPage, ApiOverviewPage, ApiPlaygroundPage, ApiPricingPage, ChatAgentsPage } from '@/pages/Platforms'
 import { CHAT_LIVE } from '@/config/features'
 import { ChatChannelsPage, ChatInboxPage, ChatOverviewPage } from '@/pages/Chat'
@@ -150,6 +150,7 @@ export default function App() {
           <Route path="sub-accounts" element={<SubAccountsPage />} />
           <Route path="ivr" element={<IvrOverviewPage />} />
           <Route path="ivr/calls" element={<IvrCallsPage />} />
+          <Route path="ivr/live" element={<IvrLivePage />} />
           <Route path="ivr/pricing" element={<AccessGate need="pricing"><IvrPricingPage /></AccessGate>} />
           <Route path="ivr/:id" element={<IvrBuilderPage />} />
           <Route path="swarvo-api" element={<ApiOverviewPage />} />

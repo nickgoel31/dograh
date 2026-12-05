@@ -12,7 +12,9 @@ from api.product.deps import Ctx, get_ctx
 from api.product.errors import product_error
 from api.utils import rate_limit
 
-router = APIRouter(prefix="/product/swarvo-api", tags=["swarvo-api"])
+from api.product.deps import product_enabled  # noqa: E402
+
+router = APIRouter(prefix="/product/swarvo-api", tags=["swarvo-api"], dependencies=[Depends(product_enabled("api"))])
 MAX_TEXT = 500
 LANGS = {"hi": "Hindi", "en": "English"}
 

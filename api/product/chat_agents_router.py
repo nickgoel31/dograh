@@ -19,7 +19,9 @@ from api.product.payments import WalletGateway, get_wallet
 from api.product.roles import Perm
 from api.utils import rate_limit
 
-router = APIRouter(prefix="/product/chat", tags=["chat-agents"])
+from api.product.deps import product_enabled  # noqa: E402
+
+router = APIRouter(prefix="/product/chat", tags=["chat-agents"], dependencies=[Depends(product_enabled("chat"))])
 MAX_AGENTS = 20
 
 

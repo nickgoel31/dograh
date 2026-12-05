@@ -20,7 +20,9 @@ from api.product.ids import new_public_id
 from api.product.roles import Perm
 from sqlalchemy.ext.asyncio import AsyncSession
 
-router = APIRouter(prefix="/product/ivr", tags=["ivr"])
+from api.product.deps import product_enabled  # noqa: E402
+
+router = APIRouter(prefix="/product/ivr", tags=["ivr"], dependencies=[Depends(product_enabled("ivr"))])
 public = APIRouter(prefix="/ivr", tags=["ivr-callbacks"], include_in_schema=False)
 
 
@@ -198,6 +200,30 @@ def _cell(v: str) -> str:
     """Stop a spreadsheet from treating text as a formula, and keep phone numbers from turning into 9.1E+11."""
     v = v or ""
     return "'" + v if v[:1] in ("=", "+", "-", "@") else v
+
+
+@router.get("/live")
+async def live_calls(ctx: Ctx = Depends(get_ctx)):
+    """Calls happening now: callers still in a menu (a step in the last 90 seconds), leaving a message, or passed to a person or the AI agent."""
+    from sqlalchemy import and_, or_
+
+    now = datetime.now(UTC)
+    q = (select(ProductIvrCallModel, ProductIvrModel).join(ProductIvrModel, ProductIvrModel.id == ProductIvrCallModel.ivr_id)
+         .where(ProductIvrCallModel.workspace_id == ctx.workspace.id, ProductIvrCallModel.billed.is_(False),
+                or_(and_(ProductIvrCallModel.outcome == "menu", ProductIvrCallModel.last_at >= now - ivr_mod.LIVE_FOR),
+                    and_(ProductIvrCallModel.outcome == "voicemail", ProductIvrCallModel.last_at >= now - timedelta(minutes=4)),
+                    and_(ProductIvrCallModel.outcome.in_(("transferred", "agent")), ProductIvrCallModel.last_at >= now - timedelta(hours=3))))
+         .order_by(ProductIvrCallModel.id.desc()).limit(200))
+    out = []
+    for c, m in (await ctx.session.execute(q)).all():
+        lab = _labels(m.flow)
+        last = (c.trail or [])[-1]["node"] if c.trail else None
+        started = c.started_at if c.started_at is None or c.started_at.tzinfo else c.started_at.replace(tzinfo=UTC)
+        out.append({"id": c.id, "ivr": m.name, "ivr_id": m.public_id, "from": c.from_number, "to": c.to_number, "started": started.isoformat() if started else None,
+                    "seconds": int((now - started).total_seconds()) if started else 0, "outcome": c.outcome,
+                    "where": {"menu": "In the menu", "voicemail": "Leaving a message", "transferred": "Talking to a person", "agent": "Talking to the AI agent"}.get(c.outcome, c.outcome),
+                    "step": lab.get(last, last) if last else None, "pressed": _keys(c)})
+    return out
 
 
 @router.get("/calls/{call_id}")

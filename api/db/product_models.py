@@ -47,6 +47,7 @@ class ProductWorkspaceModel(Base):
     show_pricing = Column(Boolean, nullable=False, default=True)  # per-call and per-minute prices
     show_wallet = Column(Boolean, nullable=False, default=True)  # balance, top-ups, payments, invoices and billing settings
     use_parent_numbers = Column(Boolean, nullable=False, default=False)  # place outbound calls from the main account's numbers (never inbound)
+    products = Column(JSON, nullable=True)  # a sub-account's products ("voice", "chat", "ivr", "api"); empty means all of them
     created_at = Column(DateTime(timezone=True), default=_now)
 
 

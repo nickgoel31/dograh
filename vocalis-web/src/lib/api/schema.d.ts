@@ -2700,6 +2700,7 @@ export interface components {
             /** Sees Wallet */
             sees_wallet?: boolean;
             /** Sees Pricing */
+            products?: ("voice" | "chat" | "ivr" | "api")[];
             sees_pricing?: boolean;
             /** Id */
             id: string;

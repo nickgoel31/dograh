@@ -40,7 +40,7 @@ const extra = [
   { to: '/chat', label: 'Overview', icon: MessageCircle }, { to: '/chat/agents', label: 'Agents', icon: Bot }, { to: '/chat/inbox', label: 'Inbox', icon: Mail }, { to: '/chat/channels', label: 'Channels', icon: Globe }, { to: '/chat/pricing', label: 'Pricing', icon: Coins }, { to: '/swarvo-api', label: 'Overview', icon: Code2 },
   { to: 'https://docs.swarvoai.com', label: 'Documentation', icon: BookOpen }, { to: '/swarvo-api/playground', label: 'Playground', icon: Mic2 }, { to: '/swarvo-api/models', label: 'Models', icon: Sparkles }, { to: '/swarvo-api/pricing', label: 'Pricing', icon: Coins },
   { to: '/developers', label: 'API keys & webhooks', icon: Key },
-  { to: '/followups', label: 'WhatsApp follow-ups', icon: MessageCircle }, { to: '/sub-accounts', label: 'Sub-accounts', icon: Users }, { to: '/ivr', label: 'Menus', icon: GitBranch }, { to: '/ivr/calls', label: 'Calls', icon: PhoneCall }, { to: '/ivr/pricing', label: 'Pricing', icon: Coins },
+  { to: '/followups', label: 'WhatsApp follow-ups', icon: MessageCircle }, { to: '/sub-accounts', label: 'Sub-accounts', icon: Users }, { to: '/ivr', label: 'Menus', icon: GitBranch }, { to: '/ivr/calls', label: 'Calls', icon: PhoneCall }, { to: '/ivr/live', label: 'Live calls', icon: Zap }, { to: '/ivr/pricing', label: 'Pricing', icon: Coins },
 ]
 for (const n of extra) if (!all[n.to] || n.to === '/developers') all[n.to] = n.to === '/developers' ? all[n.to] : n
 const pick = (...paths: string[]) => paths.map((p) => all[p])
@@ -56,9 +56,10 @@ const GROUPS: Record<'voice' | 'chat' | 'api' | 'ivr', Group[]> = {
   chat: CHAT_LIVE ? [{ items: pick('/chat') }, { title: 'Build', items: pick('/chat/agents', '/knowledge') }, { title: 'Conversations', items: pick('/chat/inbox') }, { title: 'Set up', items: pick('/chat/channels') }, { title: 'Account', items: pick('/chat/pricing', '/billing') }] : [{ items: [{ to: '/chat', label: 'Chat Agents', icon: MessageCircle }] }],
   ivr: [
     { items: pick('/ivr') },
-    { title: 'Set up', items: pick('/numbers', '/followups') },
-    { title: 'Data', items: pick('/ivr/calls') },
-    { title: 'Account', items: pick('/ivr/pricing', '/billing') },
+    { title: 'Set up', items: pick('/numbers', '/tools', '/followups') },
+    { title: 'Data', items: pick('/ivr/calls', '/ivr/live') },
+    { title: 'Reach', items: pick('/campaigns') },
+    { title: 'Account', items: pick('/ivr/pricing', '/billing', '/sub-accounts') },
   ],
   api: [
     { items: pick('/swarvo-api') },
@@ -80,6 +81,16 @@ export const platformOf = (path: string): 'voice' | 'chat' | 'api' | 'ivr' | nul
   if (path.startsWith('/swarvo-api') || path.startsWith('/developers')) return 'api'
   if (['/billing', '/settings', '/help', '/welcome', '/invite', '/admin', '/followups', '/sub-accounts'].some((p) => path.startsWith(p))) return null
   return 'voice'
+}
+/** Is this page one of the items in a platform's sidebar? Then opening it keeps you in that platform. */
+const inPlatform = (pl: keyof typeof GROUPS, path: string) => GROUPS[pl].some((g) => g.items.some((n) => n && n.to.startsWith('/') && (path === n.to || (n.to !== '/' && path.startsWith(n.to + '/')))))
+/** Which product a page belongs to, for sub-accounts that only have some products. Shared pages give null. */
+export const productOf = (path: string): 'voice' | 'chat' | 'api' | 'ivr' | null => {
+  if (path.startsWith('/chat')) return 'chat'
+  if (path.startsWith('/ivr')) return 'ivr'
+  if (path.startsWith('/swarvo-api')) return 'api'
+  if (path === '/' || ['/agents', '/conversations', '/contacts', '/voices', '/testing', '/analytics', '/live'].some((p) => path === p || path.startsWith(p + '/'))) return 'voice'
+  return null
 }
 const bottom = [{ to: '/settings', label: 'Settings', icon: Settings }, { to: '/help', label: 'Help', icon: HelpCircle }]
 const demoWorkspaces = ['Sunrise Dental', 'GlowUp Salon']
@@ -135,10 +146,12 @@ function SidebarBody({ collapsed, close }: { collapsed: boolean; close?: () => v
   const { workspace, workspaceId, view, set, platform } = useUI()
   const pixels = useQuery({ queryKey: ['pixels'], queryFn: pixelsApi.list, enabled: !USE_MOCKS, staleTime: 60000 })
   const nav = useNavigate()
+  const { data: me } = useMe()
+  const allowed = me?.current_workspace?.products ?? ['voice', 'chat', 'ivr', 'api']
+  const platforms = PLATFORMS.filter((x) => allowed.includes(x.id))
   const here = PLATFORMS.find((x) => x.id === platform) ?? PLATFORMS[0]
   const advancedOnly = new Set(['/developers', '/testing']) // shown only in Advanced view
   const deviceHides = new Set(['/numbers', '/campaigns', '/contacts', '/live', '/testing', '/developers']) // a Swarvo Pixel's account has no phone lines to manage
-  const { data: me } = useMe()
   const sees = useSees()
   // Real mode: the user's actual workspaces. Mock mode: the demo list.
   const list = USE_MOCKS ? demoWorkspaces.map((n, i) => ({ id: String(i), name: n })) : (me?.workspaces ?? [])
@@ -183,7 +196,7 @@ function SidebarBody({ collapsed, close }: { collapsed: boolean; close?: () => v
             </button>
           </MenuTrigger>
           <MenuContent align="start" side="top" className="w-64">
-            {PLATFORMS.map((x) => (
+            {platforms.map((x) => (
               <MenuItem key={x.id} onSelect={() => { set({ platform: x.id }); close?.(); nav(x.home) }} className="gap-3">
                 <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-muted"><x.icon size={16} /></span>
                 <span className="min-w-0 flex-1"><span className="block text-[13.5px] font-medium">{x.label}</span><span className="block text-xs text-soft">{x.blurb}</span></span>
@@ -390,7 +403,7 @@ export default function Shell() {
   const { pathname, search } = useLocation()
   const seg = pathname.split('/').filter(Boolean)
   const wide = (seg[0] === 'agents' && seg.length === 2 && !['new', 'templates'].includes(seg[1]) && (new URLSearchParams(search).get('tab') ?? 'flow') === 'flow')
-    || (seg[0] === 'ivr' && seg.length === 2 && !['calls', 'pricing'].includes(seg[1])) // the IVR builder fills the whole screen
+    || (seg[0] === 'ivr' && seg.length === 2 && !['calls', 'pricing', 'live'].includes(seg[1])) // the IVR builder fills the whole screen
   React.useEffect(() => { document.documentElement.classList.toggle('dark', theme === 'dark') }, [theme])
   const brand = useMe().data?.branding
   React.useEffect(() => {
@@ -399,7 +412,16 @@ export default function Shell() {
     if (hsl && theme !== 'dark') { root.style.setProperty('--accent', hsl); root.style.setProperty('--accent-soft', hsl.replace(/\d+%$/, '94%')) } else { root.style.removeProperty('--accent'); root.style.removeProperty('--accent-soft') }
     document.title = brand?.name || BRAND
   }, [brand?.color, brand?.name, theme])
-  React.useEffect(() => { const pl = platformOf(pathname); if (pl && pl !== useUI.getState().platform) set({ platform: pl }) }, [pathname, set])
+  // Switch platform only when the page isn't in the current platform's sidebar (so Numbers or Tools opened from IVR stay in IVR).
+  React.useEffect(() => { const cur = useUI.getState().platform; if (inPlatform(cur, pathname)) return; const pl = platformOf(pathname); if (pl && pl !== cur) set({ platform: pl }) }, [pathname, set])
+  const products = useMe().data?.current_workspace?.products
+  const nav = useNavigate()
+  React.useEffect(() => {
+    if (!products) return
+    const cur = useUI.getState().platform
+    if (!products.includes(cur)) { const first = PLATFORMS.find((x) => products.includes(x.id)); if (first) { set({ platform: first.id }); if (pathname === '/') nav(first.home, { replace: true }) } }
+  }, [products, pathname, set, nav])
+  const locked = !!products && (() => { const p = productOf(pathname); return !!p && !products.includes(p) })()
   React.useEffect(() => { set({ mobileNav: false }); document.getElementById('app-scroll')?.scrollTo(0, 0) }, [pathname, set])
   const meForMode = useMe().data
   React.useEffect(() => { if (meForMode?.device && useUI.getState().mode !== 'test') set({ mode: 'test' }) }, [meForMode?.device, set])
@@ -421,7 +443,7 @@ export default function Shell() {
           <Topbar openNav={() => set({ mobileNav: true })} />
           <main id="app-scroll" className="min-h-0 flex-1 overflow-y-auto"><div className={cn('w-full', wide ? '' : 'mx-auto max-w-[1280px] px-4 py-6 pb-28 md:px-10 md:py-9')}>
             <AnimatePresence mode="wait">
-              <motion.div key={pathname.split('/')[1] + (pathname.split('/')[2] ?? '')} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.18 }}><Outlet /></motion.div>
+              <motion.div key={pathname.split('/')[1] + (pathname.split('/')[2] ?? '')} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.18 }}>{locked ? <div className="mx-auto max-w-md py-24 text-center"><div className="text-lg font-semibold">Not part of this account</div><p className="mt-2 text-sm text-soft">This product isn't switched on for this account. Ask the main account to add it.</p></div> : <Outlet />}</motion.div>
             </AnimatePresence>
           </div></main>
         </div>
