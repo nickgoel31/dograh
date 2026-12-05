@@ -178,7 +178,8 @@ function SettingsPanel({ s, onChange, locked }: { s: IvrSettings; onChange: (p: 
     <Card className="space-y-4 p-4">
       <div className="text-[14px] font-semibold">Voice, hours and billing</div>
       <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Voice"><Select value={s.voice} onChange={(e) => onChange({ voice: e.target.value })}>{(opts.data?.voices ?? [{ id: s.voice, label: s.voice, languages: [] }]).filter((v) => !v.languages.length || v.languages.includes(s.language) || v.id === s.voice).map((v) => <option key={v.id} value={v.id}>{v.label}</option>)}</Select></Field>
+        <Field label="Voice"><div className="space-y-1.5"><Select className="w-full" value={s.voice} onChange={(e) => onChange({ voice: e.target.value })}>{(opts.data?.voices ?? [{ id: s.voice, label: s.voice, languages: [] }]).filter((v) => !v.languages.length || v.languages.includes(s.language) || v.id === s.voice).map((v) => <option key={v.id} value={v.id}>{v.label}</option>)}</Select>
+          <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" aria-label="Hear this voice" onClick={async () => { stopAll(); const ok = await playUrl(`${import.meta.env.BASE_URL}ivr-voices/${s.voice}_${s.language}.mp3`, true); if (!ok) toast.error('No sample for this voice yet.') }}>▶ Hear this voice</Button></div></Field>
         <Field label="Language"><Select value={s.language} onChange={(e) => onChange({ language: e.target.value })}>{Object.entries(opts.data?.languages ?? { [s.language]: s.language }).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</Select></Field>
       </div>
       <Field label={locked ? 'How you are billed (set by Swarvo for your account)' : 'How you are billed'}>

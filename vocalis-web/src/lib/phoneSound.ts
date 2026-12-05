@@ -27,15 +27,17 @@ export function stopAll() { stopFlag++; current?.pause() }
 let current: HTMLAudioElement | null = null
 
 /** A recording, filtered to sound like a phone line (300–3400 Hz). */
-export async function playUrl(url: string) {
+/** Plays a file; with `clean`, as recorded (no phone filter). Resolves false if stopped, or if the file couldn't play when `clean` is set. */
+export async function playUrl(url: string, clean = false) {
   const my = stopFlag
   const el = new Audio(url); el.crossOrigin = 'anonymous'; current = el
-  try {
+  if (!clean) try {
     const a = ac(), src = a.createMediaElementSource(el)
     const hp = a.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 300
     const lp = a.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 3400
     src.connect(hp).connect(lp).connect(a.destination)
   } catch { /* plays unfiltered */ }
-  await new Promise<void>((res) => { el.onended = () => res(); el.onerror = () => res(); el.play().catch(() => res()) })
-  return my === stopFlag
+  let failed = false
+  await new Promise<void>((res) => { el.onended = () => res(); el.onerror = () => { failed = true; res() }; el.play().catch(() => { failed = true; res() }) })
+  return my === stopFlag && !(clean && failed)
 }
