@@ -1,6 +1,6 @@
 """Campaigns that play a Swarvo IVR menu to a list of people
 
-Revision ID: f0a1b2c3d4e5
+Revision ID: c3a7e5b1d9f2
 Revises: e9f0a1b2c3d4
 """
 
@@ -9,7 +9,7 @@ from typing import Sequence, Union
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "f0a1b2c3d4e5"
+revision: str = "c3a7e5b1d9f2"
 down_revision: Union[str, None] = "e9f0a1b2c3d4"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
