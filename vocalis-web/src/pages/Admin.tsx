@@ -111,10 +111,13 @@ function SupportAdmin() {
   )
 }
 
-/** Give a customer a number that is on your own carrier account (a free testing number, for example). It is theirs to use until you take it back. */
-function GiveNumber({ id }: { id: string }) {
+type AdminNumber = { id: number; number: string; country: string | null; kind: string; active: boolean; granted: boolean; carrier: string | null; sandbox: boolean; monthly: number; agent_id: string | null; agent_name: string | null; ivr_id: string | null; ivr_name: string | null; fallback: string | null; hours: boolean; issues: string[]; agent: boolean }
+type AdminNumbers = { numbers: AdminNumber[]; agents: { id: string; name: string; live: boolean }[]; menus: { id: string; name: string; status: string }[] }
+
+/** Every number of a customer, what answers it and what looks wrong, with the fixes support needs. Also gives the customer a number from your own carrier account (a free testing number, for example). */
+function AccountNumbers({ id }: { id: string }) {
   const qc = useQueryClient()
-  const list = useQuery({ queryKey: ['admin', 'numbers', id], queryFn: () => http<{ id: number; number: string; active: boolean; agent: boolean }[]>(`/admin/workspaces/${id}/numbers`) })
+  const q = useQuery({ queryKey: ['admin', 'numbers', id], queryFn: () => http<AdminNumbers>(`/admin/workspaces/${id}/numbers`) })
   const [num, setNum] = React.useState('')
   const [busy, setBusy] = React.useState(false)
   const done = () => qc.invalidateQueries({ queryKey: ['admin', 'numbers', id] })
@@ -122,19 +125,40 @@ function GiveNumber({ id }: { id: string }) {
     setBusy(true)
     try { await http(`/admin/workspaces/${id}/numbers`, { method: 'POST', json: { number: num.replace(/[\s()-]/g, '') } }); toast.success('Number given'); setNum(''); done() } catch (e) { say(e) } finally { setBusy(false) }
   }
+  const fix = async (nid: number, body: Record<string, unknown>) => { try { await http(`/admin/workspaces/${id}/numbers/${nid}`, { method: 'PATCH', json: body }); toast.success('Saved'); done() } catch (e) { say(e) } }
   const takeBack = async (nid: number) => {
     if (!window.confirm('Take this number back? The customer can no longer use it. It stays on your carrier account.')) return
     try { await http(`/admin/workspaces/${id}/numbers/${nid}`, { method: 'DELETE' }); done() } catch (e) { say(e) }
   }
+  const d = q.data
   return (
     <div>
-      <div className="mb-2 text-[13px] font-medium">Phone numbers you gave this account</div>
-      {!!list.data?.length && <div className="mb-2 divide-y rounded-xl border">{list.data.map((n) => <div key={n.id} className="flex items-center justify-between gap-2 px-3 py-2 text-sm"><span className="num">{n.number}</span><span className="text-xs text-soft">{n.agent ? 'In use' : 'Not used yet'}</span><Button size="sm" variant="ghost" className="text-bad" onClick={() => takeBack(n.id)}>Take back</Button></div>)}</div>}
+      <div className="mb-2 text-[13px] font-medium">Phone numbers ({d?.numbers.length ?? 0})</div>
+      {!d?.numbers.length ? <p className="mb-2 text-sm text-soft">This account has no numbers.</p> : <div className="mb-2 space-y-2">{d.numbers.map((n) => (
+        <div key={n.id} className="rounded-xl border p-3 text-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div><span className="num font-medium">{n.number}</span><span className="ml-2 text-xs text-soft">{[n.country, n.kind, n.carrier, n.sandbox ? 'practice' : null, n.granted ? 'given by you' : null, n.monthly ? `${money(n.monthly)}/month` : null].filter(Boolean).join(' · ')}</span></div>
+            <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={n.active} onChange={(e) => fix(n.id, { active: e.target.checked })} />On</label>
+          </div>
+          <div className="mt-2 grid gap-2 sm:grid-cols-[1fr_auto]">
+            <select className="h-9 rounded-lg border bg-surface px-2 text-sm" value={n.ivr_id ? `ivr:${n.ivr_id}` : (n.agent_id ?? '')} onChange={(e) => fix(n.id, { answer: e.target.value })} aria-label="Answered by">
+              <option value="">Nobody answers</option>
+              <optgroup label="AI voice agents">{d.agents.map((a) => <option key={a.id} value={a.id}>{a.name}{a.live ? '' : ' (not live)'}</option>)}</optgroup>
+              {!!d.menus.length && <optgroup label="Phone menus">{d.menus.map((m) => <option key={m.id} value={`ivr:${m.id}`}>{m.name}{m.status !== 'live' ? ' (not live)' : ''}</option>)}</optgroup>}
+            </select>
+            <div className="flex gap-1">
+              {n.fallback && <Button size="sm" variant="ghost" onClick={() => fix(n.id, { clear_fallback: true })} title={`Fallback ${n.fallback}`}>Clear fallback</Button>}
+              {n.hours && <Button size="sm" variant="ghost" onClick={() => fix(n.id, { clear_hours: true })}>Clear business hours</Button>}
+              {n.granted && <Button size="sm" variant="ghost" className="text-bad" onClick={() => takeBack(n.id)}>Take back</Button>}
+            </div>
+          </div>
+          {n.issues.map((t) => <p key={t} className="mt-1.5 text-xs text-warn">{t}</p>)}
+        </div>))}</div>}
       <div className="grid gap-2 sm:grid-cols-[1fr_auto]">
-        <Input placeholder="+14155550123 (a number on your Plivo account)" value={num} onChange={(e) => setNum(e.target.value)} />
+        <Input placeholder="Give a number: +14155550123 (on your Plivo account)" value={num} onChange={(e) => setNum(e.target.value)} />
         <Button variant="primary" disabled={!/^\+[1-9]\d{7,14}$/.test(num.replace(/[\s()-]/g, '')) || busy} onClick={give}>{busy ? 'Giving…' : 'Give number'}</Button>
       </div>
-      <p className="mt-1 text-xs text-soft">We point the number at the platform for you. The customer pays no rent for it, and removing it never releases it at your carrier.</p>
+      <p className="mt-1 text-xs text-soft">A given number is pointed at the platform for you, costs the customer no rent, and is never released at your carrier when taken back. Every change here is saved in the account’s log.</p>
     </div>
   )
 }
@@ -246,7 +270,7 @@ export default function AdminPage() {
                 <div className="flex items-end"><Button variant="primary" className="w-full sm:w-auto" disabled={!Number(amount) || note.trim().length < 3 || adjust.isPending} onClick={() => adjust.mutate()}>Apply</Button></div>
               </div>
             </div>
-            <GiveNumber id={d.id} />
+            <AccountNumbers id={d.id} />
             {d.account && <AccountControls id={d.id} a={d.account} onChanged={refresh} onOpen={setOpen} />}
             <div><div className="mb-2 text-[13px] font-medium">Team</div><TeamRoles id={d.id} members={d.members} onChanged={refresh} /></div>
             <div><div className="mb-2 text-[13px] font-medium">Agents ({d.agents.length})</div>{d.agents.length === 0 ? <p className="text-sm text-soft">No agents yet.</p> : <div className="divide-y rounded-xl border">{d.agents.map((a) => <div key={a.id} className="flex items-center justify-between gap-3 px-3 py-2 text-sm"><span className="truncate font-medium">{a.name}</span><Badge>{a.status}</Badge></div>)}</div>}</div>

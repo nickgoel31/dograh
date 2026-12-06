@@ -243,15 +243,111 @@ def _granted(row) -> dict:
     return {"id": row.id, "number": row.address, "active": bool(row.is_active), "agent": row.inbound_workflow_id is not None or bool((row.extra_metadata or {}).get("ivr_id"))}
 
 
+async def _number_rows(session, ws: ProductWorkspaceModel) -> list[dict]:
+    """Every number of an account, as support needs to see it: who answers it, where it came from, and what looks wrong."""
+    from api.db.models import TelephonyConfigurationModel, TelephonyPhoneNumberModel
+    from api.db.product_models import ProductAgentModel, ProductIvrModel
+
+    rows = (await session.scalars(select(TelephonyPhoneNumberModel).where(TelephonyPhoneNumberModel.organization_id == ws.live_org_id).order_by(TelephonyPhoneNumberModel.id))).all()
+    cfgs = {c.id: c for c in (await session.scalars(select(TelephonyConfigurationModel).where(TelephonyConfigurationModel.organization_id == ws.live_org_id))).all()}
+    agents = (await session.scalars(select(ProductAgentModel).where(ProductAgentModel.workspace_id == ws.id))).all()
+    by_wf = {a.live_workflow_id: a for a in agents if a.live_workflow_id}
+    menus = {m.public_id: m for m in (await session.scalars(select(ProductIvrModel).where(ProductIvrModel.workspace_id == ws.id))).all()}
+    out = []
+    for r in rows:
+        m = r.extra_metadata or {}
+        a = by_wf.get(r.inbound_workflow_id) if r.inbound_workflow_id else None
+        menu = menus.get(m.get("ivr_id")) if m.get("ivr_id") else None
+        issues = []
+        if not r.is_active:
+            issues.append("The number is switched off or still pending, so calls to it are not answered.")
+        if a is None and menu is None:
+            issues.append("Nothing answers this number yet.")
+        if a is not None and a.status != "live":
+            issues.append(f"The agent {a.name} is not live, so callers won't reach it.")
+        if menu is not None and menu.status != "live":
+            issues.append(f"The menu {menu.name} is not live, so callers hear that the line is not taking calls.")
+        if r.inbound_workflow_id and a is None:
+            issues.append("It points at an agent that was deleted or is no longer live.")
+        out.append({"id": r.id, "number": r.address, "country": r.country_code, "kind": m.get("kind", "local"), "active": bool(r.is_active), "granted": bool(m.get("granted")),
+                    "carrier": m.get("carrier") or (cfgs[r.telephony_configuration_id].provider if r.telephony_configuration_id in cfgs else None), "sandbox": bool(m.get("sandbox")),
+                    "monthly": float(m.get("monthly") or 0), "agent_id": a.public_id if a else None, "agent_name": a.name if a else None, "ivr_id": menu.public_id if menu else None,
+                    "ivr_name": menu.name if menu else None, "fallback": m.get("fallback"), "hours": bool((m.get("hours") or {}).get("enabled")), "issues": issues,
+                    "agent": r.inbound_workflow_id is not None or bool(m.get("ivr_id"))})
+    return out
+
+
 @router.get("/workspaces/{public_id}/numbers")
-async def given_numbers(public_id: str, base=Depends(require_admin)):
-    """Numbers the platform owner gave this account by hand (not bought by the customer)."""
-    from api.db.models import TelephonyPhoneNumberModel
+async def account_numbers(public_id: str, base=Depends(require_admin)):
+    """All of a customer's phone numbers, with what answers each one and anything that looks wrong, plus the agents and menus a number can be pointed at."""
+    from api.db.product_models import ProductAgentModel, ProductIvrModel
 
     session, _ = base
     ws = await _workspace(session, public_id)
-    rows = (await session.scalars(select(TelephonyPhoneNumberModel).where(TelephonyPhoneNumberModel.organization_id == ws.live_org_id).order_by(TelephonyPhoneNumberModel.id))).all()
-    return [_granted(r) for r in rows if (r.extra_metadata or {}).get("granted")]
+    agents = (await session.scalars(select(ProductAgentModel).where(ProductAgentModel.workspace_id == ws.id).order_by(ProductAgentModel.id))).all()
+    menus = (await session.scalars(select(ProductIvrModel).where(ProductIvrModel.workspace_id == ws.id).order_by(ProductIvrModel.id))).all()
+    return {"numbers": await _number_rows(session, ws),
+            "agents": [{"id": a.public_id, "name": a.name, "live": a.live_workflow_id is not None and a.status == "live"} for a in agents],
+            "menus": [{"id": m.public_id, "name": m.name, "status": m.status} for m in menus]}
+
+
+class FixNumberIn(BaseModel):
+    answer: str | None = None  # "" = nobody; an agent id (agt_...) or "ivr:<menu id>"
+    active: bool | None = None
+    fallback: str | None = Field(default=None, pattern=r"^\+[1-9]\d{7,14}$")
+    clear_fallback: bool = False
+    clear_hours: bool = False
+
+
+@router.patch("/workspaces/{public_id}/numbers/{number_id}")
+async def fix_number(public_id: str, number_id: int, body: FixNumberIn, base=Depends(require_admin)):
+    """Support: change what answers a customer's number, switch it on or off, or clear a fallback or business hours that are in the way. Every change is logged."""
+    from api.db.models import TelephonyPhoneNumberModel
+    from api.db.product_models import ProductAgentModel, ProductIvrModel
+
+    session, admin = base
+    ws = await _workspace(session, public_id)
+    row = await session.scalar(select(TelephonyPhoneNumberModel).where(TelephonyPhoneNumberModel.id == number_id, TelephonyPhoneNumberModel.organization_id == ws.live_org_id))
+    if row is None:
+        raise product_error(404, "number_not_found", "That number isn't on this account.")
+    meta, did = dict(row.extra_metadata or {}), {}
+    if body.answer is not None:
+        if body.answer == "":
+            row.inbound_workflow_id = None
+            meta.pop("ivr_id", None)
+        elif body.answer.startswith("ivr:"):
+            menu = await session.scalar(select(ProductIvrModel).where(ProductIvrModel.public_id == body.answer[4:], ProductIvrModel.workspace_id == ws.id))
+            if menu is None:
+                raise product_error(404, "ivr_not_found", "That menu isn't on this account.")
+            if meta.get("carrier") == "smartflo" or meta.get("sandbox"):
+                raise product_error(400, "no_menu_here", "A menu can't answer this kind of number.")
+            row.inbound_workflow_id, meta["ivr_id"] = None, menu.public_id
+        else:
+            agent = await session.scalar(select(ProductAgentModel).where(ProductAgentModel.public_id == body.answer, ProductAgentModel.workspace_id == ws.id))
+            if agent is None:
+                raise product_error(404, "agent_not_found", "That agent isn't on this account.")
+            if agent.live_workflow_id is None:
+                raise product_error(400, "not_live_yet", "That agent has never been put live, so a number can't be connected to it.")
+            row.inbound_workflow_id = agent.live_workflow_id
+            meta.pop("ivr_id", None)
+        did["answer"] = body.answer
+    if body.active is not None:
+        row.is_active = body.active
+        did["active"] = body.active
+    if body.clear_fallback:
+        meta.pop("fallback", None)
+        did["fallback"] = None
+    elif body.fallback is not None:
+        meta["fallback"] = body.fallback
+        did["fallback"] = body.fallback
+    if body.clear_hours:
+        meta.pop("hours", None)
+        did["hours"] = "cleared"
+    row.extra_metadata = meta  # a new dict, so the change is saved
+    if did:
+        await audit.record(session, ws.id, admin.id, "admin.number_changed", row.address, {"by": admin.email, **did})
+    await session.commit()
+    return next(n for n in await _number_rows(session, ws) if n["id"] == row.id)
 
 
 @router.post("/workspaces/{public_id}/numbers", status_code=201)

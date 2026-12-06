@@ -218,11 +218,60 @@ async def test_the_platform_owner_can_give_a_customer_a_testing_number_and_take_
         made = (await client.post(url, json={"number": "+14155550199"}, headers=owner)).json()
         assert made["number"] == "+14155550199" and linked and linked[0][0] == "+14155550199"
         assert (await client.post(url, json={"number": "+14155550199"}, headers=owner)).json()["detail"]["code"] == "number_taken"  # one number, one account
-        assert [n["number"] for n in (await client.get(url, headers=owner)).json()] == ["+14155550199"]
+        got = (await client.get(url, headers=owner)).json()
+        assert [n["number"] for n in got["numbers"]] == ["+14155550199"] and got["numbers"][0]["granted"] and "Nothing answers this number yet." in got["numbers"][0]["issues"]
         mine = (await client.get("/product/numbers", headers={**cust, "X-Environment": "live"})).json()  # the customer sees it, with no rent
         assert [n["number"] for n in mine] == ["+14155550199"] and mine[0]["monthly"] == 0
         assert (await client.delete(f"{url}/{made['id']}", headers=owner)).status_code == 204
-        assert (await client.get(url, headers=owner)).json() == []
+        assert (await client.get(url, headers=owner)).json()["numbers"] == []
         assert (await client.delete(f"{url}/{made['id']}", headers=owner)).status_code == 404
+    finally:
+        os.environ.pop("PRODUCT_ADMIN_EMAILS", None)
+
+
+async def test_the_platform_owner_can_see_and_fix_a_customers_numbers_for_support(client, monkeypatch):
+    import os
+
+    from sqlalchemy import select
+
+    from api.db import models
+    from api.db.models import UserModel
+
+    from api.product import ivr_router
+
+    client._transport.app.include_router(ivr_router.router)
+    cust = bearer((await signup(client, "help@x.com"))[1])
+    owner = bearer((await signup(client, "boss2@twjlabs.com"))[1])
+    os.environ["PRODUCT_ADMIN_EMAILS"] = "boss2@twjlabs.com"
+    try:
+        async with client.session_factory() as s:
+            (await s.execute(select(UserModel).where(UserModel.email == "boss2@twjlabs.com"))).scalar_one().is_superuser = True
+            from api.db import product_models
+
+            await s.commit()
+        wid = (await client.get("/product/admin/workspaces?q=help@x.com", headers=owner)).json()["workspaces"][0]["id"]
+        async with client.session_factory() as s:
+            w = (await s.execute(select(product_models.ProductWorkspaceModel).where(product_models.ProductWorkspaceModel.public_id == wid))).scalar_one()
+            cfg = models.TelephonyConfigurationModel(organization_id=w.live_org_id, name="c", provider="plivo", credentials={})
+            s.add(cfg)
+            await s.flush()
+            row = models.TelephonyPhoneNumberModel(organization_id=w.live_org_id, telephony_configuration_id=cfg.id, address="+14155550177", address_normalized="+14155550177", address_type="pstn",
+                                                   is_active=False, extra_metadata={"kind": "local", "carrier": "plivo", "fallback": "+919800000001", "hours": {"enabled": True}})
+            s.add(row)
+            await s.commit()
+            nid = row.id
+        h = {**cust, "X-Environment": "live"}
+        menu = (await client.post("/product/ivr", json={"name": "Front"}, headers=h)).json()["id"]
+        url = f"/product/admin/workspaces/{wid}/numbers"
+        got = (await client.get(url, headers=owner)).json()
+        n = got["numbers"][0]
+        assert n["carrier"] == "plivo" and n["fallback"] == "+919800000001" and n["hours"] is True and any("switched off" in i for i in n["issues"]) and got["menus"][0]["id"] == menu
+        assert (await client.patch(f"{url}/{nid}", json={"active": True}, headers=cust)).status_code == 403
+        assert (await client.patch(f"{url}/{nid}", json={"answer": "ivr:ivr_nope"}, headers=owner)).json()["detail"]["code"] == "ivr_not_found"
+        fixed = (await client.patch(f"{url}/{nid}", json={"active": True, "answer": f"ivr:{menu}", "clear_fallback": True, "clear_hours": True}, headers=owner)).json()
+        assert fixed["active"] and fixed["ivr_id"] == menu and fixed["fallback"] is None and fixed["hours"] is False
+        assert (await client.get("/product/numbers", headers=h)).json()[0]["ivr_id"] == menu  # the customer sees the same fix
+        gone = (await client.patch(f"{url}/{nid}", json={"answer": ""}, headers=owner)).json()
+        assert gone["ivr_id"] is None and "Nothing answers this number yet." in gone["issues"]
     finally:
         os.environ.pop("PRODUCT_ADMIN_EMAILS", None)
