@@ -50,11 +50,12 @@ export default function RealNumbers() {
         {isPending ? <TableSkeleton rows={4} /> : list.length === 0 ? (
           <div className="p-6"><EmptyState emoji="📞" title="No numbers yet" text={mode === 'test' ? 'Practice numbers are free and never ring a real phone.' : 'Get a number so real people can call your agent.'} action={<Button variant="primary" size="lg" onClick={() => setBuy(true)}>Get a number</Button>} /></div>
         ) : (
-          <div className="overflow-x-auto"><table className="w-full text-sm"><thead className="border-b bg-muted/50 text-left text-xs text-soft"><tr>{['Number', 'Answered by', 'Status', 'Spam check', ...(sees.pricing ? ['Per month'] : []), ''].map((h) => <th key={h} className="px-4 py-3 font-medium">{h}</th>)}</tr></thead>
+          <div className="overflow-x-auto"><table className="w-full text-sm"><thead className="border-b bg-muted/50 text-left text-xs text-soft"><tr>{['Number', 'Incoming calls', 'Outgoing calls', 'Status', 'Spam check', ...(sees.pricing ? ['Per month'] : []), ''].map((h) => <th key={h} className="px-4 py-3 font-medium">{h}</th>)}</tr></thead>
             <tbody>{list.map((n) => (
               <tr key={n.id} className="border-b last:border-0">
                 <td className="px-4 py-3"><div className="num font-medium">{n.number}</div><div className="text-xs text-soft">{n.country} · {n.type}{n.sandbox && ' · practice'}</div>{n.shared && <div className="mt-1"><Badge>Main account’s number · outbound calls only</Badge></div>}</td>
                 <td className="px-4 py-3">{n.shared ? <span className="text-soft">The main account decides</span> : n.agent_name ?? (n.ivr_id ? <span>Phone menu</span> : <span className="text-soft">Nobody yet</span>)}</td>
+                <td className="px-4 py-3 text-soft">{n.shared ? 'Agents and campaigns' : ((n as N & { outbound_menus?: string[] }).outbound_menus?.length ? `Menus: ${(n as N & { outbound_menus?: string[] }).outbound_menus!.join(', ')} + agents and campaigns` : 'Any agent, menu or campaign')}</td>
                 <td className="px-4 py-3"><StatusBadge status={n.status as never} /></td>
                 <td className="px-4 py-3"><span className="inline-flex items-center gap-1 text-soft" title="We don't check this yet"><ShieldQuestion size={14} />Not monitored yet</span></td>
                 {sees.pricing && <td className="num px-4 py-3">{n.monthly ? money(n.monthly) : '—'}</td>}
@@ -150,7 +151,13 @@ function SettingsDialog({ n, agents, onClose, onSaved }: { n: N; agents: { id: s
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()} side title={n.number} description="Settings for this number">
       <div className="space-y-6">
-        <Field label="Answered by"><Select value={agent} onChange={(e) => setAgent(e.target.value)}><option value="">Nobody yet</option><optgroup label="AI voice agents">{agents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</optgroup>{!!menus.data?.length && <optgroup label="Phone menus (Swarvo IVR)">{menus.data.map((m) => <option key={m.id} value={`ivr:${m.id}`}>{m.name}{m.status !== 'live' ? ' (not live yet)' : ''}</option>)}</optgroup>}</Select></Field>
+        <Field label="Incoming calls: who answers this number"><Select value={agent} onChange={(e) => setAgent(e.target.value)}><option value="">Nobody yet</option><optgroup label="AI voice agents">{agents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</optgroup>{!!menus.data?.length && <optgroup label="Phone menus (Swarvo IVR)">{menus.data.map((m) => <option key={m.id} value={`ivr:${m.id}`}>{m.name}{m.status !== 'live' ? ' (not live yet)' : ''}</option>)}</optgroup>}</Select>
+          <p className="mt-1 text-xs text-soft">Only one agent or one menu can answer this number.</p></Field>
+        <div className="rounded-xl border bg-muted/40 p-3 text-[13px]">
+          <div className="font-medium">Outgoing calls</div>
+          <p className="mt-0.5 text-xs text-soft">Any number of agents, campaigns and menus can ring people from this number at the same time, whatever answers it. To make a menu use this number, open that menu’s settings and pick it under “Call people from”.</p>
+          {!!(n as N & { outbound_menus?: string[] }).outbound_menus?.length && <p className="mt-1.5 text-xs">Menus calling out from here: <b>{(n as N & { outbound_menus?: string[] }).outbound_menus!.join(', ')}</b></p>}
+        </div>
         <div>
           <div className="mb-2 flex items-center justify-between"><span className="text-[13px] font-medium">Business hours</span><Switch checked={h.enabled} onChange={(v) => setH({ ...h, enabled: v })} label="Use business hours" /></div>
           {h.enabled && <div className="space-y-3">

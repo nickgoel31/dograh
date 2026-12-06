@@ -8,10 +8,10 @@ export type IvrNode = {
   audio?: string | null // a recording the person made or uploaded, played instead of the voice reading `say`
 }
 export type IvrFlow = { start: string; nodes: Record<string, IvrNode> }
-export type IvrSettings = { voice: string; language: string; pulse: 30 | 60; max_seconds: number | null; hours: { enabled: boolean; tz: string; windows: { days: number[]; start: string; end: string }[]; closed_message: string } | null; paused_message: string }
+export type IvrSettings = { voice: string; language: string; pulse: 30 | 60; max_seconds: number | null; hours: { enabled: boolean; tz: string; windows: { days: number[]; start: string; end: string }[]; closed_message: string } | null; paused_message: string; outbound_number?: string | null }
 export type Ivr = { id: string; name: string; status: 'draft' | 'live' | 'paused'; flow: IvrFlow; settings: IvrSettings; problems: string[]; numbers: string[]; calls: number; pulse_locked?: boolean; updated: string | null }
 export type IvrOptions = { voices: { id: string; label: string; languages: string[]; native?: string[] }[]; languages: Record<string, string>; types: string[]; pricing: { pulse: number; per_minute: number }[] }
-export type IvrCall = { id: number; ivr: string; ivr_id: string; from: string; to: string; started: string | null; seconds: number; outcome: string; path: string[]; pressed: string[]; voicemail_url: string | null; cost: number | null; billed: boolean | null; test?: boolean }
+export type IvrCall = { id: number; ivr: string; ivr_id: string; from: string; to: string; started: string | null; seconds: number; outcome: string; path: string[]; pressed: string[]; voicemail_url: string | null; cost: number | null; billed: boolean | null; test?: boolean; campaign?: string | null }
 export type IvrCallStep = { at: string | null; node: string; label: string; type: string | null; event: string | null; digits: string; speech: string }
 export type IvrCallDetail = IvrCall & { steps: IvrCallStep[]; answers: Record<string, string>; minutes: number; agent_run: number | null }
 export type IvrCallFilter = { ivr?: string; outcome?: string; search?: string; start?: string; end?: string }
@@ -21,6 +21,15 @@ export type IvrStep = { say: (string | { audio: string; text: string })[]; then:
 export type IvrOverview = { menus: number; calls: number; outcomes: Record<string, number>; spent: number }
 
 export type IvrLive = { id: number; ivr: string; ivr_id: string; from: string; to: string; started: string | null; seconds: number; outcome: string; where: string; step: string; pressed: string[] }
+export type IvrCampaign = { id: string; name: string; ivr_id: string; ivr_name: string; status: 'scheduled' | 'running' | 'paused' | 'done'; number: string | null; total: number; dialed: number; answered: number; no_answer: number; failed: number; waiting: number }
+export type IvrCampaignNew = { name: string; ivr_id: string; number_id?: string | null; csv_text: string; timezone: string; slots: { day_of_week: number; start_time: string; end_time: string }[]; max_retries: number; retry_delay_minutes: number; consent_confirmed: boolean; dnc_checked: boolean }
+export const ivrCampaigns = {
+  list: () => http<IvrCampaign[]>('/ivr-campaigns'),
+  create: (b: IvrCampaignNew) => http<IvrCampaign>('/ivr-campaigns', { method: 'POST', json: b }),
+  act: (id: string, a: 'start' | 'pause' | 'resume') => http<IvrCampaign>(`/ivr-campaigns/${id}/${a}`, { method: 'POST' }),
+  remove: (id: string) => http<void>(`/ivr-campaigns/${id}`, { method: 'DELETE' }),
+  results: (id: string) => http<Blob>(`/ivr-campaigns/${id}/results.csv`, { blob: true }),
+}
 export const ivrApi = {
   speech: (text: string, voice: string, language: string) => http<Blob>('/ivr/speech', { method: 'POST', json: { text, voice, language }, blob: true, timeoutMs: 30000 }),
   live: () => http<IvrLive[]>('/ivr/live'),

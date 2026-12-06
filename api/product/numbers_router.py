@@ -42,6 +42,7 @@ class NumberOut(BaseModel):
     ivr_id: str | None = None
     carrier: str | None = None  # set for numbers brought from another carrier
     setup: dict | None = None  # how to point the carrier at us (Tata Smartflo), shown after the number is brought over
+    outbound_menus: list[str] = Field(default_factory=list)  # menus that ring people from this number (any number can also be used by agents and campaigns for outbound calls)
     shared: bool = False  # the main account's number, lent to this sub-account for outbound calls only (it cannot be changed or answered here)
 
 
@@ -137,6 +138,13 @@ async def list_numbers(ctx: Ctx = Depends(get_ctx)):
     )).all()
     agents = await _agents_by_workflow(ctx)
     out = [_out(r, agents) for r in rows]
+    from api.db.product_models import ProductIvrModel
+
+    for m in (await ctx.session.scalars(select(ProductIvrModel).where(ProductIvrModel.workspace_id == ctx.workspace.id))).all():
+        want = (m.settings or {}).get("outbound_number")
+        for n in out:
+            if want and n.id == want:
+                n.outbound_menus.append(m.name)
     if ctx.environment == "live" and ctx.workspace.parent_workspace_id and ctx.workspace.use_parent_numbers:
         out += await _lent_numbers(ctx)
     if not ctx.sees_pricing:

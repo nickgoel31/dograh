@@ -149,6 +149,9 @@ async def client(monkeypatch):
         app = c._transport.app  # type: ignore[attr-defined]
         app.include_router(ivr_router.router)
         app.include_router(ivr_router.public)
+        from api.product import ivr_campaigns_router
+
+        app.include_router(ivr_campaigns_router.router)
 
         async def base():
             return "https://api.test", "wss://api.test"
@@ -497,3 +500,80 @@ async def test_simulator_speech_is_made_once_then_replayed_free(client):
     assert a == b and made == [("Matthew", "en-US", "Press 1 for sales")]  # the second time costs nothing
     # an English (India) menu read by Matthew asks for his own language
     assert ivr_mod.speak_language("Polly.Matthew", "en-IN") == "en-US" and ivr_mod.speak_language("Polly.Aditi", "hi-IN") == "hi-IN"
+
+
+# ---------- campaigns that play a menu ----------
+CAMP_CSV = "phone,name\n9876543210,Asha\n9876543211,Ravi\n"
+
+
+@pytest.mark.asyncio
+async def test_a_menu_campaign_rings_a_list_and_plays_the_menu(client):
+    from api.product import ivr_campaigns as svc
+
+    _, tok = await signup(client, "camp@x.com")
+    h = bearer(tok)
+    live = {**h, "X-Environment": "live"}
+    pid = (await client.post("/product/ivr", json={"name": "Reminder"}, headers=h)).json()["id"]
+    body = {"name": "Dues", "ivr_id": pid, "csv_text": CAMP_CSV, "timezone": "Asia/Kolkata", "max_retries": 1, "retry_delay_minutes": 10,
+            "slots": [{"day_of_week": 1, "start_time": "10:00", "end_time": "17:00"}], "consent_confirmed": True, "dnc_checked": True}
+    assert (await client.post("/product/ivr-campaigns", json=body, headers=h)).json()["detail"]["code"] == "live_only"
+    assert (await client.post("/product/ivr-campaigns", json=body, headers=live)).json()["detail"]["code"] == "ivr_not_live"
+    await client.post(f"/product/ivr/{pid}/status?status=live", headers=h)
+    assert (await client.post("/product/ivr-campaigns", json=body, headers=live)).json()["detail"]["code"] == "no_number"
+    num_id, *_ = await _number(client)
+    assert (await client.post("/product/ivr-campaigns", json={**body, "consent_confirmed": False}, headers=live)).json()["detail"]["code"] == "compliance_blocked"
+    assert (await client.post("/product/ivr-campaigns", json={**body, "number_id": "num_nope"}, headers=live)).json()["detail"]["code"] == "bad_number"
+
+    made = (await client.post("/product/ivr-campaigns", json={**body, "number_id": num_id}, headers=live)).json()
+    assert made["status"] == "scheduled" and made["total"] == 2 and made["number"] == "+14155550100" and made["ivr_name"] == "Reminder"
+    placed = []
+
+    async def fake_dial(config, from_number, to_number, answer_url):
+        placed.append((from_number, to_number, answer_url))
+
+    tue = datetime(2026, 12, 8, 6, 0, tzinfo=UTC)  # a Tuesday, 11:30 in India
+    async with client.session_factory() as s:
+        assert await svc.tick(s, "https://api.test", tue, fake_dial) == 0  # not started yet: nothing rings
+    assert (await client.post(f"/product/ivr-campaigns/{made['id']}/start", headers=live)).json()["status"] == "running"
+    async with client.session_factory() as s:
+        assert await svc.tick(s, "https://api.test", tue - timedelta(days=1), fake_dial) == 0  # Monday: outside the calling window
+        assert await svc.tick(s, "https://api.test", tue, fake_dial) == 2
+        assert await svc.tick(s, "https://api.test", tue, fake_dial) == 0  # still ringing: nobody is rung twice at once
+    assert {p[1] for p in placed} == {"+919876543210", "+919876543211"} and all(p[0] == "+14155550100" for p in placed)
+
+    # the first person picks up: the menu starts for them with their details
+    path = placed[0][2].replace("https://api.test/api/v1", "")
+    r = await client.post(path, data={"CallUUID": "c-1", "From": "+14155550100", "To": placed[0][1], "Direction": "outbound"})
+    assert "GetInput" in r.text or "Speak" in r.text
+    assert "went wrong" in (await client.post(path.replace("ct=", "ct=9"), data={"CallUUID": "c-x", "From": "x", "To": "y"})).text  # an altered address does nothing
+    calls = (await client.get(f"/product/ivr/{pid}/calls", headers=h)).json()
+    assert calls[0]["campaign"] and calls[0]["test"] is False
+    detail = (await client.get(f"/product/ivr/calls/{calls[0]['id']}", headers=h)).json()
+    assert "_campaign" not in detail["answers"]
+
+    # the other never picks up: tried again later, then given up on
+    async with client.session_factory() as s:
+        later = tue + timedelta(minutes=3)
+        assert await svc.tick(s, "https://api.test", later, fake_dial) == 0  # waits ten minutes before trying again
+        assert await svc.tick(s, "https://api.test", later + timedelta(minutes=11), fake_dial) == 1
+        assert await svc.tick(s, "https://api.test", later + timedelta(minutes=30), fake_dial) == 0
+        await svc.tick(s, "https://api.test", later + timedelta(minutes=60), fake_dial)
+    done = (await client.get("/product/ivr-campaigns", headers=live)).json()[0]
+    assert done["answered"] == 1 and done["no_answer"] == 1 and done["status"] == "done" and done["dialed"] == 2
+
+    csv_text = (await client.get(f"/product/ivr-campaigns/{made['id']}/results.csv", headers=live)).text
+    assert "phone,name,status,tries" in csv_text and "answered" in csv_text and "no_answer" in csv_text
+    assert (await client.delete(f"/product/ivr-campaigns/{made['id']}", headers=live)).status_code == 204
+
+
+@pytest.mark.asyncio
+async def test_a_menu_can_ring_out_from_a_chosen_number(client):
+    _, tok = await signup(client, "out@x.com")
+    h = bearer(tok)
+    pid = (await client.post("/product/ivr", json={"name": "Out"}, headers=h)).json()["id"]
+    num_id, *_ = await _number(client)
+    assert (await client.patch(f"/product/ivr/{pid}", json={"settings": {"outbound_number": "num_nope"}}, headers=h)).json()["detail"]["code"] == "bad_menu"
+    assert (await client.patch(f"/product/ivr/{pid}", json={"settings": {"outbound_number": num_id}}, headers=h)).json()["settings"]["outbound_number"] == num_id
+    listed = (await client.get("/product/numbers", headers={**h, "X-Environment": "live"})).json()
+    assert listed[0]["outbound_menus"] == ["Out"]
+    assert (await client.patch(f"/product/ivr/{pid}", json={"settings": {"outbound_number": None}}, headers=h)).json()["settings"]["outbound_number"] is None

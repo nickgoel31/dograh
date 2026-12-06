@@ -50,7 +50,7 @@ def speak_language(voice: str, language: str) -> str:
     native = next((v["native"] for v in VOICES if v["id"] == voice), [language])
     return language if language in native else native[0]
 LANGUAGES = {"en-IN": "English (India)", "hi-IN": "Hindi", "en-US": "English (US)", "en-GB": "English (UK)", "en-AU": "English (Australia)"}
-DEFAULT_SETTINGS = {"voice": "Polly.Aditi", "language": "en-IN", "pulse": 60, "hours": None, "max_seconds": None, "paused_message": "Sorry, this line isn't taking calls right now. Please try again later."}
+DEFAULT_SETTINGS = {"voice": "Polly.Aditi", "language": "en-IN", "pulse": 60, "hours": None, "max_seconds": None, "outbound_number": None, "paused_message": "Sorry, this line isn't taking calls right now. Please try again later."}
 LIVE_FOR = timedelta(seconds=90)  # a call with no step for this long is over; it is billed then
 
 
@@ -101,6 +101,9 @@ def clean_settings(raw: dict, current: dict) -> dict:
         s["max_seconds"] = v
     if "hours" in raw:
         s["hours"] = hours_mod.validate_hours(raw["hours"]) if raw["hours"] else None
+    if "outbound_number" in raw:  # the number this menu rings people from (test calls and campaigns); the router checks it is the account's own
+        v = raw["outbound_number"]
+        s["outbound_number"] = str(v)[:40] if v else None
     if "paused_message" in raw:
         s["paused_message"] = str(raw["paused_message"] or "")[:200] or DEFAULT_SETTINGS["paused_message"]
     # a voice that can't speak the language would mispronounce everything: pick one that can
@@ -170,19 +173,24 @@ def say_and_hangup(text: str, settings: dict | None = None) -> str:
 
 
 # ---------------- a call's life ----------------
-def start_url(base: str, pid: str, config_id: int, number_id: int) -> str:
-    """The address Plivo asks for the first step when a test call is answered. The ids it carries are part of the signature."""
-    node = f"{config_id}:{number_id}"
-    q = urlencode({"cfg": config_id, "num": number_id, "sig": _sig(pid, "start", node, 0)})
+def _start_node(config_id: int, number_id: int, contact_id: int) -> str:
+    return f"{config_id}:{number_id}" + (f":{contact_id}" if contact_id else "")
+
+
+def start_url(base: str, pid: str, config_id: int, number_id: int, contact_id: int = 0) -> str:
+    """The address Plivo asks for the first step when an outgoing call is answered. The ids it carries (and the campaign contact, if any) are part of the signature."""
+    q = urlencode({"cfg": config_id, "num": number_id, **({"ct": contact_id} if contact_id else {}), "sig": _sig(pid, "start", _start_node(config_id, number_id, contact_id), 0)})
     return f"{base}/api/v1/ivr/plivo/{pid}/start?{q}"
 
 
-def start_sig_ok(pid: str, config_id: int, number_id: int, sig: str) -> bool:
-    return sig_ok(pid, "start", f"{config_id}:{number_id}", 0, sig)
+def start_sig_ok(pid: str, config_id: int, number_id: int, sig: str, contact_id: int = 0) -> bool:
+    return sig_ok(pid, "start", _start_node(config_id, number_id, contact_id), 0, sig)
 
 
-async def caller_number(session, ws: ProductWorkspaceModel, ivr: ProductIvrModel):
-    """The workspace's own Plivo number a test call is placed from (the one this menu answers, else any): (configuration, number row), or (None, None)."""
+async def caller_number(session, ws: ProductWorkspaceModel, ivr: ProductIvrModel, prefer: str | None = None):
+    """The workspace's own Plivo number an outgoing call is placed from: the one asked for, else the one chosen in the menu's settings,
+    else the one this menu answers, else any. (configuration, number row), or (None, None)."""
+    from api.product.ids import encode_id
     from api.db.models import TelephonyConfigurationModel, TelephonyPhoneNumberModel
 
     rows = (await session.execute(
@@ -190,6 +198,10 @@ async def caller_number(session, ws: ProductWorkspaceModel, ivr: ProductIvrModel
         .join(TelephonyConfigurationModel, TelephonyConfigurationModel.id == TelephonyPhoneNumberModel.telephony_configuration_id)
         .where(TelephonyPhoneNumberModel.organization_id == ws.live_org_id, TelephonyPhoneNumberModel.is_active.is_(True), TelephonyConfigurationModel.provider == "plivo")
         .order_by(TelephonyPhoneNumberModel.id))).all()
+    for want in (prefer, settings_of(ivr).get("outbound_number")):
+        for row, cfg in rows:
+            if want and encode_id("num", row.id) == want:
+                return cfg, row
     for row, cfg in rows:
         if (row.extra_metadata or {}).get("ivr_id") == ivr.public_id:
             return cfg, row
@@ -206,7 +218,7 @@ async def dial_out(config, from_number: str, to_number: str, answer_url: str) ->
     await provider.initiate_call(to_number=to_number, webhook_url=answer_url, workflow_run_id=None, from_number=from_number)
 
 
-async def begin(session, ivr: ProductIvrModel, *, org_id: int, number_id: int | None, config_id: int | None, call_uuid: str, from_number: str, to_number: str, base: str, test: bool = False) -> str:
+async def begin(session, ivr: ProductIvrModel, *, org_id: int, number_id: int | None, config_id: int | None, call_uuid: str, from_number: str, to_number: str, base: str, test: bool = False, extra_vars: dict | None = None) -> str:
     """A call arrived on a number that points at this IVR (or a test call to the owner). Returns the XML for the first step."""
     s = settings_of(ivr)
     if ivr.status != "live" and not test:  # a test call may try a menu that is still a draft
@@ -215,7 +227,7 @@ async def begin(session, ivr: ProductIvrModel, *, org_id: int, number_id: int | 
     call = await session.scalar(select(ProductIvrCallModel).where(ProductIvrCallModel.call_uuid == call_uuid))
     if call is None:
         call = ProductIvrCallModel(ivr_id=ivr_pk, workspace_id=ws_id, org_id=org_id, number_id=number_id, config_id=config_id, call_uuid=call_uuid,
-                                   from_number=from_number, to_number=to_number, trail=[], vars={"caller": "".join(c for c in from_number if c.isdigit())[-10:], **({"_test": "yes"} if test else {})})
+                                   from_number=from_number, to_number=to_number, trail=[], vars={**(extra_vars or {}), "caller": "".join(c for c in from_number if c.isdigit())[-10:], **({"_test": "yes"} if test else {})})
         session.add(call)
     st = eng.step(flow, flow["start"], vars=call.vars, is_open=open_checker(s), hours=s.get("hours"))
     _log(call, st, "start")

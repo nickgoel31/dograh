@@ -323,6 +323,14 @@ async def ops_tick(x_ops_secret: str | None = Header(default=None), session=Depe
         await session.rollback()
         out["ivr_charged"] = -1
     try:
+        from api.product import ivr_campaigns
+        from api.utils.common import get_backend_endpoints
+
+        out["ivr_campaign_calls"] = await ivr_campaigns.tick(session, (await get_backend_endpoints())[0])
+    except Exception:  # noqa: BLE001 - the rest of the job still runs
+        await session.rollback()
+        out["ivr_campaign_calls"] = -1
+    try:
         from api.product import chat_engine
 
         out["chat_settled"] = await chat_engine.settle_pending(session, wallet)

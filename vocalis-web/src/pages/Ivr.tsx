@@ -204,6 +204,21 @@ export function CallLimit({ seconds, onChange, max = 14400, min = 10, alwaysOn }
   )
 }
 
+/** The number this menu rings people from (test calls and campaigns). Any number can also answer one menu, and be used for outgoing calls by every other menu, agent and campaign. */
+function OutboundNumber({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const nums = useQuery({ queryKey: ['numbers', 'live'], queryFn: () => http<{ id: string; number: string; shared?: boolean; sandbox?: boolean }[]>('/numbers', { headers: { 'X-Environment': 'live' } }) })
+  const own = (nums.data ?? []).filter((n) => !n.shared && !n.sandbox)
+  return (
+    <Field label="Call people from (outgoing calls)">
+      <Select value={value} onChange={(e) => onChange(e.target.value)}>
+        <option value="">Automatic: the number that answers this menu</option>
+        {own.map((n) => <option key={n.id} value={n.id}>{n.number}</option>)}
+      </Select>
+      <p className="mt-1 text-xs text-soft">Used for test calls and campaigns. This does not stop the number from answering a menu or agent: one number can ring out for many menus, agents and campaigns, and answer just one.</p>
+    </Field>
+  )
+}
+
 function SettingsPanel({ s, onChange, locked }: { s: IvrSettings; onChange: (p: Partial<IvrSettings>) => void; locked?: boolean }) {
   const opts = useQuery({ queryKey: ['ivr-options'], queryFn: ivrApi.options, staleTime: 600000 })
   const h = s.hours ?? { enabled: false, tz: 'Asia/Kolkata', windows: [{ days: [0, 1, 2, 3, 4], start: '09:00', end: '18:00' }], closed_message: '' }
@@ -228,6 +243,7 @@ function SettingsPanel({ s, onChange, locked }: { s: IvrSettings; onChange: (p: 
         </div>
       </Field>
       <CallLimit seconds={s.max_seconds ?? null} onChange={(v) => onChange({ max_seconds: v })} />
+      <OutboundNumber value={s.outbound_number ?? ''} onChange={(v) => onChange({ outbound_number: v || null })} />
       <div>
         <div className="mb-2 flex items-center justify-between"><span className="text-[13px] font-medium">Business hours <span className="font-normal text-soft">(used by “Open or closed?” steps)</span></span><Switch checked={h.enabled} onChange={(v) => setH({ enabled: v })} label="Use business hours" /></div>
         {h.enabled && <div className="space-y-3">
@@ -363,7 +379,7 @@ export function IvrCallsPage() {
         <Card className="divide-y">
           {q.data.map((c) => (
             <button key={c.id} onClick={() => setOpenId(c.id)} className="flex w-full flex-wrap items-center justify-between gap-3 p-4 text-left text-sm transition hover:bg-muted/50">
-              <div className="min-w-0"><div className="font-medium">{c.from || 'Unknown caller'} <span className="text-soft">→ {c.ivr}</span>{c.test && <Badge className="ml-2">Test</Badge>}</div>
+              <div className="min-w-0"><div className="font-medium">{c.from || 'Unknown caller'} <span className="text-soft">→ {c.ivr}</span>{c.test && <Badge className="ml-2">Test</Badge>}{c.campaign && <Badge className="ml-2">Campaign</Badge>}</div>
                 <div className="text-xs text-soft">{when(c.started)} · {mins(c.seconds)} · {OUTCOME[c.outcome] ?? c.outcome}{c.pressed.length ? ` · Pressed ${c.pressed.join(', ')}` : ''}{c.voicemail_url ? ' · 🎙️ Voicemail' : ''}</div></div>
               <span className="num text-soft">{sees.pricing ? (c.billed ? money(c.cost ?? 0) : 'Not billed yet') : ''}</span>
             </button>))}

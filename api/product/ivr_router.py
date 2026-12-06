@@ -16,6 +16,7 @@ from api.product import ivr_audio
 from api.product import ivr_engine as eng
 from api.product.deps import Ctx, get_ctx, get_session, require
 from api.product.errors import product_error
+from api.product.ids import encode_id
 from api.product.ids import new_public_id
 from api.product.roles import Perm
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -170,7 +171,7 @@ def _row(c: ProductIvrCallModel, ivr: ProductIvrModel, price: bool = True) -> di
     return {"id": c.id, "ivr": ivr.name, "ivr_id": ivr.public_id, "from": c.from_number, "to": c.to_number, "started": c.started_at.isoformat() if c.started_at else None,
             "seconds": ivr_mod.duration_seconds(c), "outcome": c.outcome, "path": [t["node"] for t in (c.trail or [])], "pressed": _keys(c),
             "voicemail_url": c.voicemail_url, "cost": c.amount if price else None, "billed": c.billed if price else None,
-            "test": (c.vars or {}).get("_test") == "yes"}
+            "test": (c.vars or {}).get("_test") == "yes", "campaign": (c.vars or {}).get("_campaign")}
 
 
 @router.get("/calls")
@@ -194,7 +195,7 @@ async def export_calls(ivr: str | None = None, outcome: str | None = None, searc
     for c, m in rows:
         lab = _labels(m.flow)
         steps = " > ".join(lab.get(t["node"], t["node"]) for t in (c.trail or []))
-        answers = "; ".join(f"{k}={v}" for k, v in (c.vars or {}).items() if k not in ("caller", "_test"))
+        answers = "; ".join(f"{k}={v}" for k, v in (c.vars or {}).items() if k not in ("caller", "_test", "_campaign"))
         w.writerow([c.id, c.started_at.isoformat(timespec="seconds") if c.started_at else "", m.name, _cell(c.from_number), _cell(c.to_number), ivr_mod.duration_seconds(c), c.outcome,
                     steps, ", ".join(_keys(c)), answers, c.voicemail_url or "", *(["yes" if c.billed else "no", f"{c.amount:.2f}"] if ctx.sees_pricing else [])])
     return Response("﻿" + buf.getvalue(), media_type="text/csv; charset=utf-8", headers={"Content-Disposition": 'attachment; filename="ivr-calls.csv"'})
@@ -262,7 +263,7 @@ async def call_detail(call_id: int, ctx: Ctx = Depends(get_ctx)):
     lab, nodes = _labels(m.flow), (m.flow or {}).get("nodes") or {}
     steps = [{"at": t.get("at"), "node": t["node"], "label": lab.get(t["node"], t["node"]), "type": (nodes.get(t["node"]) or {}).get("type"), "event": t.get("event"),
               "digits": t.get("digits") or "", "speech": t.get("speech") or ""} for t in (c.trail or [])]
-    return {**_row(c, m, ctx.sees_pricing), "steps": steps, "answers": {k: v for k, v in (c.vars or {}).items() if k not in ("caller", "_test")}, "minutes": c.minutes if ctx.sees_pricing else None, "agent_run": c.run_id}
+    return {**_row(c, m, ctx.sees_pricing), "steps": steps, "answers": {k: v for k, v in (c.vars or {}).items() if k not in ("caller", "_test", "_campaign")}, "minutes": c.minutes if ctx.sees_pricing else None, "agent_run": c.run_id}
 
 
 @router.get("/overview")
@@ -348,6 +349,10 @@ async def change(ivr_id: str, body: ChangeBody, ctx: Ctx = Depends(require(Perm.
                 row.status = "draft"  # a menu with a dead end never stays live
         if body.settings is not None:
             row.settings = ivr_mod.clean_settings(body.settings, ivr_mod.settings_of(row))
+            if row.settings.get("outbound_number"):
+                cfg, num = await ivr_mod.caller_number(ctx.session, ctx.workspace, row, prefer=row.settings["outbound_number"])
+                if num is None or encode_id("num", num.id) != row.settings["outbound_number"]:
+                    raise ValueError("Choose one of your own phone numbers to call from.")
     except (eng.FlowError, ValueError) as e:
         raise product_error(400, "bad_menu", str(e))
     row.updated_at = datetime.now(UTC)
@@ -476,12 +481,12 @@ async def plivo_step(pid: str, request: Request, k: str, node: str = "", tries: 
 
 
 @public.post("/plivo/{pid}/start")
-async def plivo_start(pid: str, request: Request, cfg: int, num: int, sig: str = "", session: AsyncSession = Depends(get_session)):
-    """A test call was answered: begin the menu for the person who was rung."""
+async def plivo_start(pid: str, request: Request, cfg: int, num: int, ct: int = 0, sig: str = "", session: AsyncSession = Depends(get_session)):
+    """An outgoing call (a test call, or one of a campaign) was answered: begin the menu for the person who was rung."""
     from api.db.product_models import ProductWorkspaceModel
     from api.utils.common import get_backend_endpoints
 
-    if not ivr_mod.start_sig_ok(pid, cfg, num, sig):
+    if not ivr_mod.start_sig_ok(pid, cfg, num, sig, ct):
         logger.warning(f"IVR test start with a bad signature for {pid}")
         return _xml(ivr_mod.say_and_hangup("Sorry, something went wrong. Goodbye."))
     form = dict(await request.form())
@@ -490,8 +495,13 @@ async def plivo_start(pid: str, request: Request, cfg: int, num: int, sig: str =
     if ivr is None or ws is None or not form.get("CallUUID"):
         return _xml(ivr_mod.say_and_hangup("Sorry, something went wrong. Goodbye."))
     base, _ = await get_backend_endpoints()
+    extra: dict = {}
+    if ct:
+        from api.product import ivr_campaigns
+
+        extra = await ivr_campaigns.answered(session, ct, ivr.id, str(form["CallUUID"]))
     body = await ivr_mod.begin(session, ivr, org_id=ws.live_org_id, number_id=num, config_id=cfg, call_uuid=str(form["CallUUID"]),
-                               from_number=str(form.get("To") or ""), to_number=str(form.get("From") or ""), base=base, test=True)
+                               from_number=str(form.get("To") or ""), to_number=str(form.get("From") or ""), base=base, test=not ct, extra_vars=extra)
     return _xml(body)
 
 

@@ -918,6 +918,42 @@ class ProductIvrCallModel(Base):
     __table_args__ = (Index("ix_ivr_calls_ivr_started", "ivr_id", "started_at"),)
 
 
+class ProductIvrCampaignModel(Base):
+    """A campaign that rings a list of people and plays them a Swarvo IVR menu (the voice-agent campaigns run on the platform's own dialer)."""
+
+    __tablename__ = "product_ivr_campaigns"
+
+    id = Column(Integer, primary_key=True)
+    public_id = Column(String(24), unique=True, nullable=False, index=True)
+    workspace_id = Column(Integer, ForeignKey("product_workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
+    ivr_id = Column(Integer, ForeignKey("product_ivrs.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = Column(String(120), nullable=False)
+    status = Column(String(10), nullable=False, default="scheduled")  # scheduled | running | paused | done
+    timezone = Column(String(40), nullable=False, default="Asia/Kolkata")
+    slots = Column(JSON, nullable=False, default=list)  # [{day_of_week 0=Mon, start_time, end_time}]
+    retry = Column(JSON, nullable=False, default=dict)  # {max_retries, delay_minutes}
+    number_id = Column(Integer, nullable=True)  # the number it calls from; empty = the menu's own outbound number
+    created_at = Column(DateTime(timezone=True), default=_now)
+
+
+class ProductIvrCampaignContactModel(Base):
+    """One person in an IVR campaign and how their call went."""
+
+    __tablename__ = "product_ivr_campaign_contacts"
+
+    id = Column(Integer, primary_key=True)
+    campaign_id = Column(Integer, ForeignKey("product_ivr_campaigns.id", ondelete="CASCADE"), nullable=False, index=True)
+    phone = Column(String(24), nullable=False)
+    vars = Column(JSON, nullable=False, default=dict)  # the other columns of the list (name ...), usable in the menu as {name}
+    status = Column(String(10), nullable=False, default="pending")  # pending | calling | answered | no_answer | failed
+    attempts = Column(Integer, nullable=False, default=0)
+    next_at = Column(DateTime(timezone=True), nullable=True)  # not before this time (a retry waits)
+    last_at = Column(DateTime(timezone=True), nullable=True)
+    call_uuid = Column(String(64), nullable=True)
+
+    __table_args__ = (Index("ix_ivr_camp_contacts_state", "campaign_id", "status"),)
+
+
 class ProductFollowupModel(Base):
     """A message to send on WhatsApp after a call, for one AI agent, one IVR menu, or all of them."""
 

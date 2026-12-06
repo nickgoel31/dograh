@@ -32,6 +32,8 @@ TABLES = [
     product_models.ProductIvrCallModel.__table__,
     product_models.ProductIvrAudioModel.__table__,
     product_models.ProductIvrSpeechModel.__table__,
+    product_models.ProductIvrCampaignModel.__table__,
+    product_models.ProductIvrCampaignContactModel.__table__,
     product_models.ProductFollowupModel.__table__,
     product_models.ProductFollowupSendModel.__table__,
     models.ModelProfileModel.__table__,
