@@ -275,3 +275,53 @@ async def test_the_platform_owner_can_see_and_fix_a_customers_numbers_for_suppor
         assert gone["ivr_id"] is None and "Nothing answers this number yet." in gone["issues"]
     finally:
         os.environ.pop("PRODUCT_ADMIN_EMAILS", None)
+
+
+async def test_the_platform_owner_can_email_customers_and_resend_is_a_mail_option(client, monkeypatch):
+    import os
+
+    from sqlalchemy import select
+
+    from api.db.models import UserModel
+    from api.product import emailer
+
+    # Resend: only when a key and a sender are set, and a failure never raises
+    monkeypatch.setenv("PRODUCT_RESEND_API_KEY", "re_test")
+    monkeypatch.setenv("PRODUCT_EMAIL_FROM", "Swarvo <hello@x.com>")
+    r = emailer.ResendMailer()
+    posted = []
+
+    async def post(payload):
+        posted.append(payload)
+        return 200
+
+    monkeypatch.setattr(r, "_post", post)
+    assert r.enabled and await r.send("a@b.com", "Hi", "text", "<p>html</p>") and posted[0]["to"] == ["a@b.com"] and posted[0]["from"] == "Swarvo <hello@x.com>"
+
+    async def boom(payload):
+        raise RuntimeError("down")
+
+    monkeypatch.setattr(r, "_post", boom)
+    assert await r.send("a@b.com", "Hi", "t") is False
+    monkeypatch.delenv("PRODUCT_RESEND_API_KEY")
+    assert emailer.ResendMailer().enabled is False
+
+    cust = bearer((await signup(client, "reader@x.com"))[1])
+    owner = bearer((await signup(client, "boss3@twjlabs.com"))[1])
+    os.environ["PRODUCT_ADMIN_EMAILS"] = "boss3@twjlabs.com"
+    try:
+        async with client.session_factory() as s:
+            (await s.execute(select(UserModel).where(UserModel.email == "boss3@twjlabs.com"))).scalar_one().is_superuser = True
+            await s.commit()
+        body = {"audience": "all", "subject": "Maintenance tonight", "message": "We will restart at 2 am.\nCalls may drop for a minute."}
+        assert (await client.post("/product/admin/email", json=body, headers=cust)).status_code == 403
+        assert (await client.post("/product/admin/email", json={**body, "subject": "x"}, headers=owner)).status_code == 422
+        test = (await client.post("/product/admin/email", json={**body, "test": True}, headers=owner)).json()
+        assert test == {"queued": 1, "test": True}
+        real = (await client.post("/product/admin/email", json=body, headers=owner)).json()
+        assert real["queued"] >= 2 and real["test"] is False
+        subjects = [(to, subj) for to, subj, _ in client.mailer.sent if "Maintenance" in subj]
+        assert ("boss3@twjlabs.com", "[Test] Maintenance tonight") in subjects and ("reader@x.com", "Maintenance tonight") in subjects
+        assert (await client.post("/product/admin/email", json={"audience": "list", "emails": ["nope"], "subject": "Hello there", "message": "Hello"}, headers=owner)).json()["detail"]["code"] == "nobody"
+    finally:
+        os.environ.pop("PRODUCT_ADMIN_EMAILS", None)

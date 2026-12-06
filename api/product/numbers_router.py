@@ -351,9 +351,19 @@ async def bring(body: BringBody, ctx: Ctx = Depends(require(Perm.BILLING_MANAGE)
         cfg = await _smartflo_config(ctx, details, body.number)
         setup = smartflo_setup(cfg.credentials["endpoint_key"])
     else:
-        creds = {**{k: v for k, v in details.items() if v}, "from_numbers": [body.number]}
-        cfg = TelephonyConfigurationModel(organization_id=ctx.org_id, name=f"Your {spec['name']} account", provider=body.carrier, credentials=creds, is_default_outbound=False)
-        ctx.session.add(cfg)
+        given = {k: v for k, v in details.items() if v}
+        have = (await ctx.session.scalars(select(TelephonyConfigurationModel).where(TelephonyConfigurationModel.organization_id == ctx.org_id, TelephonyConfigurationModel.provider == body.carrier))).all()
+        cfg = next((c for c in have if all((c.credentials or {}).get(k) == v for k, v in given.items())), None)  # the same carrier account again: another number joins the same connection
+        if cfg is not None:
+            creds = dict(cfg.credentials or {})
+            creds["from_numbers"] = [*dict.fromkeys([*(creds.get("from_numbers") or []), body.number])]
+            cfg.credentials = creds
+        else:
+            taken = {c.name for c in await ctx.session.scalars(select(TelephonyConfigurationModel).where(TelephonyConfigurationModel.organization_id == ctx.org_id))}
+            name = f"Your {spec['name']} account"
+            name = name if name not in taken else next(f"{name} ({i})" for i in range(2, 1000) if f"{name} ({i})" not in taken)  # connection names are unique in an account
+            cfg = TelephonyConfigurationModel(organization_id=ctx.org_id, name=name, provider=body.carrier, credentials={**given, "from_numbers": [body.number]}, is_default_outbound=False)
+            ctx.session.add(cfg)
         await ctx.session.flush()
     row = TelephonyPhoneNumberModel(organization_id=ctx.org_id, telephony_configuration_id=cfg.id, address=body.number, address_normalized=n.canonical, address_type=n.address_type, country_code=n.country_code,
                                     is_active=True, extra_metadata={"kind": "local", "byo": True, "carrier": body.carrier, "sandbox": False, "monthly": 0.0, "reputation": "unknown"})

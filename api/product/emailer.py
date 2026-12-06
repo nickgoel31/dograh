@@ -1,6 +1,7 @@
 """Sending email (invites, password reset, verification, receipts, alerts).
 
-Configure with PRODUCT_SMTP_HOST, PRODUCT_SMTP_PORT (587), PRODUCT_SMTP_USER, PRODUCT_SMTP_PASSWORD and PRODUCT_EMAIL_FROM
+Easiest: Resend (resend.com). Set PRODUCT_RESEND_API_KEY and PRODUCT_EMAIL_FROM (an address on a domain verified in Resend, e.g. ``Swarvo AI <hello@swarvoai.com>``).
+Or any SMTP server: configure with PRODUCT_SMTP_HOST, PRODUCT_SMTP_PORT (587), PRODUCT_SMTP_USER, PRODUCT_SMTP_PASSWORD and PRODUCT_EMAIL_FROM
 (for example ``Swarvo AI <hello@swarvoai.com>``). Without them nothing is sent and callers fall back to showing a link.
 """
 
@@ -53,7 +54,35 @@ class SmtpMailer:
             return False
 
 
-_mailer = SmtpMailer()
+class ResendMailer:
+    """Sends through Resend's web API (no SMTP port needed, which some hosts block)."""
+
+    def __init__(self):
+        self.key = os.getenv("PRODUCT_RESEND_API_KEY", "")
+        self.sender = os.getenv("PRODUCT_EMAIL_FROM", "")
+
+    @property
+    def enabled(self) -> bool:
+        return bool(self.key and self.sender)
+
+    async def _post(self, payload: dict) -> int:
+        import httpx
+
+        async with httpx.AsyncClient(timeout=15) as c:
+            r = await c.post("https://api.resend.com/emails", json=payload, headers={"Authorization": f"Bearer {self.key}"})
+            return r.status_code
+
+    async def send(self, to, subject, text, html=None) -> bool:
+        if not self.enabled:
+            return False
+        try:
+            status = await self._post({"from": self.sender, "to": [to], "subject": subject, "text": text, **({"html": html} if html else {})})
+            return 200 <= status < 300
+        except Exception:  # noqa: BLE001 - a mail problem must never break the request that triggered it
+            return False
+
+
+_mailer: Mailer = ResendMailer() if os.getenv("PRODUCT_RESEND_API_KEY") else SmtpMailer()
 
 
 def get_mailer() -> Mailer:

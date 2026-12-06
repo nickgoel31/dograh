@@ -111,6 +111,35 @@ function SupportAdmin() {
   )
 }
 
+/** Write to your customers: news, maintenance notices, a personal note. Send yourself a test first. */
+function EmailCustomers() {
+  const [audience, setAudience] = React.useState<'all' | 'list'>('all')
+  const [emails, setEmails] = React.useState('')
+  const [subject, setSubject] = React.useState('')
+  const [message, setMessage] = React.useState('')
+  const [busy, setBusy] = React.useState(false)
+  const ok = subject.trim().length >= 3 && message.trim().length >= 3 && (audience === 'all' || emails.includes('@'))
+  const send = async (test: boolean) => {
+    if (!test && !window.confirm(audience === 'all' ? 'Send this to every customer?' : 'Send this to the listed addresses?')) return
+    setBusy(true)
+    try {
+      const r = await http<{ queued: number }>('/admin/email', { method: 'POST', json: { audience, emails: emails.split(/[\s,;]+/).filter(Boolean), subject, message, test } })
+      toast.success(test ? 'A test copy is on its way to you' : `Sending to ${r.queued} ${r.queued === 1 ? 'person' : 'people'}`)
+    } catch (e) { say(e) } finally { setBusy(false) }
+  }
+  return (
+    <Card className="mt-6 space-y-3 p-5">
+      <div className="text-[14px] font-semibold">Email customers</div>
+      <div className="flex gap-2">{([['all', 'Every customer'], ['list', 'Specific addresses']] as const).map(([k, l]) => <button key={k} type="button" aria-pressed={audience === k} onClick={() => setAudience(k)} className={`rounded-md border px-3 py-1 text-sm ${audience === k ? 'border-accent bg-accent-soft text-accent' : 'text-soft'}`}>{l}</button>)}</div>
+      {audience === 'list' && <Field label="Addresses (separated by commas or new lines)"><Textarea value={emails} onChange={(e) => setEmails(e.target.value)} rows={2} /></Field>}
+      <Field label="Subject"><Input value={subject} onChange={(e) => setSubject(e.target.value)} maxLength={150} /></Field>
+      <Field label="Message"><Textarea value={message} onChange={(e) => setMessage(e.target.value)} rows={5} maxLength={5000} placeholder="Write it like a normal email. New lines become paragraphs." /></Field>
+      <div className="flex flex-wrap items-center gap-2"><Button disabled={!ok || busy} onClick={() => send(true)}>Send me a test</Button><Button variant="primary" disabled={!ok || busy} onClick={() => send(false)}>Send</Button>
+        <span className="text-xs text-soft">One email a second or so, so a long list takes a while. Use it for service news, not for advertising.</span></div>
+    </Card>
+  )
+}
+
 type AdminNumber = { id: number; number: string; country: string | null; kind: string; active: boolean; granted: boolean; carrier: string | null; sandbox: boolean; monthly: number; agent_id: string | null; agent_name: string | null; ivr_id: string | null; ivr_name: string | null; fallback: string | null; hours: boolean; issues: string[]; agent: boolean }
 type AdminNumbers = { numbers: AdminNumber[]; agents: { id: string; name: string; live: boolean }[]; menus: { id: string; name: string; status: string }[] }
 
@@ -213,6 +242,7 @@ export default function AdminPage() {
         <label className="flex items-center gap-2.5 text-sm font-medium">Everyone<Switch checked={!!swarvo.data?.everyone} onChange={(v) => setEveryone.mutate(v)} label="swarvo-tts for everyone" /></label>
       </Card>
 
+      <EmailCustomers />
       <PixelAdmin />
       <SupportAdmin />
 

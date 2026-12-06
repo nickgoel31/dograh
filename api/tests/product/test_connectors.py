@@ -124,6 +124,11 @@ async def test_bring_your_own_number(client, monkeypatch):
     assert (await client.post("/product/numbers/bring", json={**body, "number": "+14155550000"}, headers=live)).status_code == 400
     assert (await client.post("/product/numbers/bring", json=body, headers=bearer(tok))).status_code == 400  # practice mode
     assert (await client.post("/product/numbers/bring", json={"carrier": "vobiz", "number": "+14155550199", "details": {}}, headers=live)).status_code == 400  # missing details
+    # a second number from the same carrier account, and one from a different account of the same carrier, both work
+    second = await client.post("/product/numbers/bring", json={**body, "number": "+14155550124"}, headers=live)
+    assert second.status_code == 201, second.text
+    elsewhere = await client.post("/product/numbers/bring", json={**body, "number": "+14155550125", "details": {"auth_id": "MA999", "auth_token": "tok999"}}, headers=live)
+    assert elsewhere.status_code == 201, elsewhere.text
     other = await client.post("/product/numbers/bring", json={"carrier": "vonage", "number": "+14155550188", "details": {"api_key": "k", "api_secret": "s", "application_id": "a", "private_key": "p"}}, headers=live)
     assert other.status_code == 201, other.text
     names = [c["id"] for c in (await client.get("/product/numbers/carriers", headers=live)).json()]

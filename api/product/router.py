@@ -130,6 +130,9 @@ async def signup(
         from api.product.account_router import send_verification
 
         await send_verification(session, mailer, user)
+        await mailer.send(email, f"Welcome to {config.PRODUCT_NAME}", f"Welcome, {body.name}! Your account is ready: {emailer.app_url()}/",
+                          emailer.wrap(f"Welcome, {body.name}", "<p>Your account is ready. Build an agent or a phone menu, connect a number, and take your first call. If you need help, the chat bubble in the corner answers any time.</p>",
+                                       ("Open your account", f"{emailer.app_url()}/")))
     await session.commit()
     _set_session(response, user)
     return await _me(session, user, None, config.DEFAULT_ENVIRONMENT)

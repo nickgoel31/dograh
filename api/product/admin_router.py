@@ -8,7 +8,7 @@ import os
 import uuid
 from datetime import UTC, datetime, timedelta
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 
@@ -234,6 +234,64 @@ async def swarvo_workspace(public_id: str, body: SwarvoIn, base=Depends(require_
     return {"id": ws.public_id, "swarvo_tts": body.enabled}
 
 
+class EmailIn(BaseModel):
+    audience: str = Field(pattern="^(all|one|list)$")  # every main account's owner, one customer, or a list of addresses
+    workspace_id: str | None = None
+    emails: list[str] = Field(default_factory=list, max_length=200)
+    subject: str = Field(min_length=3, max_length=150)
+    message: str = Field(min_length=3, max_length=5000)
+    test: bool = False  # send only to yourself first, to see how it looks
+
+
+async def _send_all(mailer, items: list[tuple[str, str, str, str]]) -> None:
+    import asyncio
+
+    for to, subject, text, html in items:
+        await mailer.send(to, subject, text, html)
+        await asyncio.sleep(0.6)  # the email service allows only a couple of messages a second
+
+
+@router.post("/email")
+async def email_customers(body: EmailIn, tasks: BackgroundTasks, base=Depends(require_admin), mailer: emailer.Mailer = Depends(emailer.get_mailer)):
+    """Write to your customers: product news, maintenance notices, a personal note. `test` sends one copy to you only. Messages go out one by one in the background."""
+    import html as h
+
+    session, admin = base
+    if not mailer.enabled:
+        raise product_error(503, "email_off", "Email isn't set up yet. Add PRODUCT_RESEND_API_KEY and PRODUCT_EMAIL_FROM on the server.")
+    to: dict[str, int | None] = {}  # address -> workspace to note it in
+    if body.test:
+        to[admin.email] = None
+    elif body.audience == "one":
+        ws = await _workspace(session, body.workspace_id or "")
+        owner = await session.get(UserModel, ws.owner_user_id)
+        if owner and owner.email:
+            to[owner.email] = ws.id
+    elif body.audience == "list":
+        for e in body.emails:
+            e = e.strip().lower()
+            if "@" in e and "." in e.split("@")[-1]:
+                to[e] = None
+    else:
+        for ws in (await session.scalars(select(ProductWorkspaceModel).where(ProductWorkspaceModel.parent_workspace_id.is_(None)))).all():
+            owner = await session.get(UserModel, ws.owner_user_id)
+            if owner and owner.email:
+                to.setdefault(owner.email, ws.id)
+    if not to:
+        raise product_error(400, "nobody", "There is nobody to send this to.")
+    if len(to) > 500:
+        raise product_error(400, "too_many", "That is more than 500 people in one go. Send it in parts.")
+    paragraphs = "".join(f"<p>{h.escape(line)}</p>" for line in body.message.strip().splitlines() if line.strip())
+    page = emailer.wrap(h.escape(body.subject), paragraphs)
+    items = [(e, ("[Test] " if body.test else "") + body.subject, body.message.strip(), page) for e in to]
+    tasks.add_task(_send_all, mailer, items)
+    if not body.test:
+        for ws_id in {w for w in to.values() if w}:
+            await audit.record(session, ws_id, admin.id, "admin.email_sent", body.subject[:120], {"by": admin.email})
+        await session.commit()
+    return {"queued": len(items), "test": body.test}
+
+
 class GiveNumberIn(BaseModel):
     number: str = Field(pattern=r"^\+[1-9]\d{7,14}$")  # a number already on the platform's own carrier account, e.g. +14155550123
     point_to_platform: bool = True  # set the number up at the carrier so calls to it reach this account
@@ -351,7 +409,7 @@ async def fix_number(public_id: str, number_id: int, body: FixNumberIn, base=Dep
 
 
 @router.post("/workspaces/{public_id}/numbers", status_code=201)
-async def give_number(public_id: str, body: GiveNumberIn, base=Depends(require_admin)):
+async def give_number(public_id: str, body: GiveNumberIn, base=Depends(require_admin), mailer: emailer.Mailer = Depends(emailer.get_mailer)):
     """Give a customer a number that is on the platform's own carrier account (a free testing number, for example). The customer sees it in Phone Numbers, pays no rent for it,
     and it is never released at the carrier when they remove it."""
     from api.db.models import TelephonyPhoneNumberModel
@@ -386,6 +444,11 @@ async def give_number(public_id: str, body: GiveNumberIn, base=Depends(require_a
     session.add(row)
     await audit.record(session, ws.id, admin.id, "admin.number_given", body.number, {"by": admin.email})
     await session.commit()
+    owner = await session.get(UserModel, ws.owner_user_id)
+    if owner is not None and owner.email:
+        await mailer.send(owner.email, "A phone number was added to your account", f"We added {body.number} to your account. Open Phone Numbers to connect it to an agent or a menu.",
+                          emailer.wrap("A phone number was added", f"<p>We added <b>{body.number}</b> to your account at no charge. Open <b>Phone Numbers</b> to connect it to an agent or a menu.</p>",
+                                       ("Open Phone Numbers", f"{emailer.app_url()}/numbers")))
     return _granted(row)
 
 
