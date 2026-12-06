@@ -234,6 +234,80 @@ async def swarvo_workspace(public_id: str, body: SwarvoIn, base=Depends(require_
     return {"id": ws.public_id, "swarvo_tts": body.enabled}
 
 
+class GiveNumberIn(BaseModel):
+    number: str = Field(pattern=r"^\+[1-9]\d{7,14}$")  # a number already on the platform's own carrier account, e.g. +14155550123
+    point_to_platform: bool = True  # set the number up at the carrier so calls to it reach this account
+
+
+def _granted(row) -> dict:
+    return {"id": row.id, "number": row.address, "active": bool(row.is_active), "agent": row.inbound_workflow_id is not None or bool((row.extra_metadata or {}).get("ivr_id"))}
+
+
+@router.get("/workspaces/{public_id}/numbers")
+async def given_numbers(public_id: str, base=Depends(require_admin)):
+    """Numbers the platform owner gave this account by hand (not bought by the customer)."""
+    from api.db.models import TelephonyPhoneNumberModel
+
+    session, _ = base
+    ws = await _workspace(session, public_id)
+    rows = (await session.scalars(select(TelephonyPhoneNumberModel).where(TelephonyPhoneNumberModel.organization_id == ws.live_org_id).order_by(TelephonyPhoneNumberModel.id))).all()
+    return [_granted(r) for r in rows if (r.extra_metadata or {}).get("granted")]
+
+
+@router.post("/workspaces/{public_id}/numbers", status_code=201)
+async def give_number(public_id: str, body: GiveNumberIn, base=Depends(require_admin)):
+    """Give a customer a number that is on the platform's own carrier account (a free testing number, for example). The customer sees it in Phone Numbers, pays no rent for it,
+    and it is never released at the carrier when they remove it."""
+    from api.db.models import TelephonyPhoneNumberModel
+    from api.product import number_providers as providers
+    from api.product.numbers_router import _inbound_url
+    from api.utils.telephony_address import normalize_telephony_address
+
+    session, admin = base
+    ws = await _workspace(session, public_id)
+    n = normalize_telephony_address(body.number)
+    if await session.scalar(select(TelephonyPhoneNumberModel.id).where(TelephonyPhoneNumberModel.address_normalized == n.canonical)):
+        raise product_error(409, "number_taken", "That number is already on an account. Remove it there first.")
+    live = providers.live_config()
+    prov = providers.provider_for("live")
+    if live is None or prov is None:
+        raise product_error(503, "numbers_unavailable", "Live phone numbers aren't set up yet, so there is no carrier account to take the number from.")
+    if body.point_to_platform:
+        try:
+            await prov.link_existing(body.number, _inbound_url())
+        except providers.NumberError as e:
+            raise product_error(400, "link_failed", str(e))
+    name, creds = live
+    from api.db.models import TelephonyConfigurationModel as Cfg
+
+    cfg = await session.scalar(select(Cfg).where(Cfg.organization_id == ws.live_org_id, Cfg.provider == name).limit(1))
+    if cfg is None:
+        cfg = Cfg(organization_id=ws.live_org_id, name="Phone numbers", provider=name, credentials=creds, is_default_outbound=True)
+        session.add(cfg)
+        await session.flush()
+    row = TelephonyPhoneNumberModel(organization_id=ws.live_org_id, telephony_configuration_id=cfg.id, address=body.number, address_normalized=n.canonical, address_type=n.address_type,
+                                    country_code=n.country_code, is_active=True, extra_metadata={"kind": "local", "granted": True, "sandbox": False, "monthly": 0.0, "reputation": "unknown"})
+    session.add(row)
+    await audit.record(session, ws.id, admin.id, "admin.number_given", body.number, {"by": admin.email})
+    await session.commit()
+    return _granted(row)
+
+
+@router.delete("/workspaces/{public_id}/numbers/{number_id}", status_code=204)
+async def take_number_back(public_id: str, number_id: int, base=Depends(require_admin)):
+    """Take a given number back. It stays on the platform's carrier account: only the link to the customer is removed."""
+    from api.db.models import TelephonyPhoneNumberModel
+
+    session, admin = base
+    ws = await _workspace(session, public_id)
+    row = await session.scalar(select(TelephonyPhoneNumberModel).where(TelephonyPhoneNumberModel.id == number_id, TelephonyPhoneNumberModel.organization_id == ws.live_org_id))
+    if row is None or not (row.extra_metadata or {}).get("granted"):
+        raise product_error(404, "number_not_found", "That isn't a number you gave this account.")
+    await audit.record(session, ws.id, admin.id, "admin.number_taken_back", row.address, {"by": admin.email})
+    await session.delete(row)
+    await session.commit()
+
+
 class BalanceIn(BaseModel):
     amount: float = Field(ge=-1_000_000, le=1_000_000)  # positive adds money, negative takes it away
     note: str = Field(min_length=3, max_length=120)

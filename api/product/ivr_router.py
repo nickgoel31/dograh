@@ -263,7 +263,44 @@ async def call_detail(call_id: int, ctx: Ctx = Depends(get_ctx)):
     lab, nodes = _labels(m.flow), (m.flow or {}).get("nodes") or {}
     steps = [{"at": t.get("at"), "node": t["node"], "label": lab.get(t["node"], t["node"]), "type": (nodes.get(t["node"]) or {}).get("type"), "event": t.get("event"),
               "digits": t.get("digits") or "", "speech": t.get("speech") or ""} for t in (c.trail or [])]
-    return {**_row(c, m, ctx.sees_pricing), "steps": steps, "answers": {k: v for k, v in (c.vars or {}).items() if k not in ("caller", "_test", "_campaign")}, "minutes": c.minutes if ctx.sees_pricing else None, "agent_run": c.run_id}
+    lines = []
+    for st, t in zip(steps, c.trail or []):
+        said = eng.fill((nodes.get(t["node"]) or {}).get("say") or "", c.vars or {}).strip()
+        st["said"] = said
+        if st["digits"]:
+            lines.append(f"Caller pressed: {st['digits']}")
+        if st["speech"]:
+            lines.append(f"Caller said: {st['speech']}")
+        if said:
+            lines.append(f"Menu ({st['label']}): {said}")
+    return {**_row(c, m, ctx.sees_pricing), "transcript": chr(10).join(lines), "steps": steps, "answers": {k: v for k, v in (c.vars or {}).items() if k not in ("caller", "_test", "_campaign")}, "minutes": c.minutes if ctx.sees_pricing else None, "agent_run": c.run_id}
+
+
+@router.get("/{ivr_id}/ab")
+async def ab_results(ivr_id: str, ctx: Ctx = Depends(get_ctx)):
+    """How the two menus of an A/B test did, counting only calls since the test began: calls, how many reached the chosen result, and the average length."""
+    row = await _get(ctx, ivr_id)
+    ab = ivr_mod.settings_of(row).get("ab")
+    if not ab:
+        raise product_error(404, "no_test", "This menu has no A/B test running.")
+    other = await ctx.session.scalar(select(ProductIvrModel).where(ProductIvrModel.public_id == ab["with"], ProductIvrModel.workspace_id == ctx.workspace.id))
+    if other is None:
+        raise product_error(404, "no_test", "The other menu of this test was deleted.")
+    since = datetime.fromisoformat(ab["since"]) if ab.get("since") else datetime.now(UTC)
+    out = []
+    for m, share in ((row, 100 - int(ab["percent"])), (other, int(ab["percent"]))):
+        calls = (await ctx.session.execute(select(ProductIvrCallModel.outcome, ProductIvrCallModel.seconds, ProductIvrCallModel.vars).where(
+            ProductIvrCallModel.ivr_id == m.id, ProductIvrCallModel.started_at >= since))).all()
+        real = [c for c in calls if (c[2] or {}).get("_test") != "yes"]
+        hits = sum(1 for c in real if c[0] == ab["goal"])
+        out.append({"id": m.public_id, "name": m.name, "share": share, "calls": len(real), "hits": hits, "rate": round(100 * hits / len(real), 1) if real else 0.0,
+                    "avg_seconds": round(sum(int(c[1] or 0) for c in real) / len(real)) if real else 0})
+    a, b = out
+    leader = None
+    if a["calls"] >= 20 and b["calls"] >= 20 and abs(a["rate"] - b["rate"]) >= 5:
+        leader = (a if a["rate"] > b["rate"] else b)["id"]
+    return {"goal": ab["goal"], "goal_label": ivr_mod.AB_GOALS[ab["goal"]], "since": ab.get("since"), "menus": out, "leader": leader,
+            "note": "A winner shows once both menus have at least 20 calls and differ by 5 points or more." if leader is None else None}
 
 
 @router.get("/overview")
@@ -349,6 +386,11 @@ async def change(ivr_id: str, body: ChangeBody, ctx: Ctx = Depends(require(Perm.
                 row.status = "draft"  # a menu with a dead end never stays live
         if body.settings is not None:
             row.settings = ivr_mod.clean_settings(body.settings, ivr_mod.settings_of(row))
+            ab = row.settings.get("ab")
+            if ab:
+                other = await ctx.session.scalar(select(ProductIvrModel).where(ProductIvrModel.public_id == ab["with"], ProductIvrModel.workspace_id == ctx.workspace.id))
+                if other is None or other.id == row.id:
+                    raise ValueError("Choose another one of your own menus to test against.")
             if row.settings.get("outbound_number"):
                 cfg, num = await ivr_mod.caller_number(ctx.session, ctx.workspace, row, prefer=row.settings["outbound_number"])
                 if num is None or encode_id("num", num.id) != row.settings["outbound_number"]:

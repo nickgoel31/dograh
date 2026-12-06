@@ -15,6 +15,7 @@ import Home from '@/pages/Home'
 import { FollowupsPage } from '@/pages/Followups'
 import { SubAccountsPage } from '@/pages/SubAccounts'
 import { AccessGate } from '@/components/AccessGate'
+import UsagePage from '@/pages/Usage'
 import { IvrCampaignsPage } from '@/pages/IvrCampaigns'
 import { IvrBuilderPage, IvrCallsPage, IvrLivePage, IvrOverviewPage, IvrPricingPage } from '@/pages/Ivr'
 import { ApiDocsPage, ApiModelsPage, ApiOverviewPage, ApiPlaygroundPage, ApiPricingPage, ChatAgentsPage } from '@/pages/Platforms'
@@ -153,6 +154,7 @@ export default function App() {
           <Route path="ivr" element={<IvrOverviewPage />} />
           <Route path="ivr/calls" element={<IvrCallsPage />} />
           <Route path="ivr/live" element={<IvrLivePage />} />
+          <Route path="usage" element={<UsagePage />} />
           <Route path="ivr/campaigns" element={<IvrCampaignsPage />} />
           <Route path="ivr/pricing" element={<AccessGate need="pricing"><IvrPricingPage /></AccessGate>} />
           <Route path="ivr/:id" element={<IvrBuilderPage />} />

@@ -31,6 +31,7 @@ class CreateBody(ContactsBody):
     name: str = Field(min_length=1, max_length=120)
     ivr_id: str
     number_id: str | None = None  # call from this number; empty = the menu's own outbound number
+    start_at: datetime | None = None  # begin by itself at this local time (in `timezone`); empty = wait for Start
     timezone: str = "Asia/Kolkata"
     slots: list[SlotIn] = Field(min_length=1, max_length=14)
     max_retries: int = Field(default=2, ge=0, le=5)
@@ -46,6 +47,7 @@ class CampaignOut(BaseModel):
     ivr_name: str
     status: str
     number: str | None
+    start_at: str | None = None
     total: int = 0
     dialed: int = 0
     answered: int = 0
@@ -66,8 +68,25 @@ async def _out(ctx: Ctx, c: Campaign) -> CampaignOut:
 
     ivr = await ctx.session.get(ProductIvrModel, c.ivr_id)
     num = await ctx.session.get(TelephonyPhoneNumberModel, c.number_id) if c.number_id else None
-    return CampaignOut(id=c.public_id, name=c.name, ivr_id=ivr.public_id if ivr else "", ivr_name=ivr.name if ivr else "", status=c.status, number=num.address if num else None,
+    return CampaignOut(id=c.public_id, name=c.name, ivr_id=ivr.public_id if ivr else "", ivr_name=ivr.name if ivr else "", status=c.status, number=num.address if num else None, start_at=c.start_at.isoformat() if c.start_at else None,
                        **await svc.counters(ctx.session, c.id))
+
+
+class EstimateBody(BaseModel):
+    ivr_id: str
+    people: int = Field(ge=1, le=100_000)
+
+
+@router.post("/estimate")
+async def estimate(body: EstimateBody, ctx: Ctx = Depends(get_ctx)):
+    """What a campaign would about cost, before starting it."""
+    ivr = await ctx.session.scalar(select(ProductIvrModel).where(ProductIvrModel.public_id == body.ivr_id, ProductIvrModel.workspace_id == ctx.workspace.id))
+    if ivr is None:
+        raise product_error(404, "ivr_not_found", "We couldn't find that menu.")
+    est = await svc.estimate(ctx.session, ctx.workspace, ivr, body.people)
+    if not ctx.sees_pricing:  # prices are the main account's business
+        est = {k: v for k, v in est.items() if k not in ("expected", "most", "per_minute")}
+    return est
 
 
 @router.get("", response_model=list[CampaignOut])
@@ -102,7 +121,21 @@ async def create(body: CreateBody, ctx: Ctx = Depends(require(Perm.AGENTS_WRITE)
     valid = [v for v in r["valid"] if v["phone_number"] not in stop]
     if not valid:
         raise product_error(400, "bad_contacts", "None of the phone numbers in this file could be used." if not r["valid"] else "Everyone in this file is on your do-not-call list.")
-    row = Campaign(public_id=new_public_id("ivc"), workspace_id=ctx.workspace.id, ivr_id=ivr.id, name=body.name.strip(), status="scheduled", timezone=body.timezone, slots=slots,
+    start_at = None
+    if body.start_at is not None:
+        from datetime import timedelta
+        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+        try:
+            tz = ZoneInfo(body.timezone)
+        except (ZoneInfoNotFoundError, ValueError):
+            raise product_error(400, "bad_timezone", "We don't recognise that time zone.")
+        start_at = (body.start_at.replace(tzinfo=tz) if body.start_at.tzinfo is None else body.start_at).astimezone(UTC)
+        if start_at < datetime.now(UTC) - timedelta(minutes=1):
+            raise product_error(400, "in_the_past", "Pick a start time that hasn't passed yet.")
+        if start_at > datetime.now(UTC) + timedelta(days=90):
+            raise product_error(400, "too_far", "A campaign can be scheduled up to 90 days ahead.")
+    row = Campaign(public_id=new_public_id("ivc"), start_at=start_at, workspace_id=ctx.workspace.id, ivr_id=ivr.id, name=body.name.strip(), status="scheduled", timezone=body.timezone, slots=slots,
                    retry={"max_retries": body.max_retries, "delay_minutes": body.retry_delay_minutes}, number_id=num.id if body.number_id else None)
     ctx.session.add(row)
     await ctx.session.flush()

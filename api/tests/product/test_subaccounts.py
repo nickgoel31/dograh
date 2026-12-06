@@ -168,3 +168,22 @@ async def test_old_create_endpoint_also_makes_shared_wallet_sub_accounts(client)
     made = (await client.post("/product/team/sub-accounts", json={"name": "Client One"}, headers=h)).json()
     listed = (await client.get("/product/subaccounts", headers=h)).json()
     assert [x["id"] for x in listed] == [made["id"]] and listed[0]["billing"] == "shared"
+
+
+@pytest.mark.asyncio
+async def test_a_sub_account_sees_its_usage_and_the_minutes_its_limit_leaves(client):
+    h, parent_id, parent_org = await _parent(client)
+    sub = (await client.post("/product/subaccounts", json={"name": "Branch", "cap_minutes": 10}, headers=h)).json()
+    mine = _as(h, sub["id"])
+    got = (await client.get("/product/subaccounts/me/usage", headers=mine)).json()
+    assert got["sub_account"] is True and got["cap_minutes"] == 10 and got["left_minutes"] == 10 and got["used_minutes"] == 0 and got["days"] == []
+    async with client.session_factory() as s:
+        child = (await s.execute(select(product_models.ProductWorkspaceModel).where(product_models.ProductWorkspaceModel.public_id == sub["id"]))).scalar_one()
+        s.add(models.WalletLedgerModel(organization_id=child.live_org_id, entry_type="usage", workflow_run_id=1, billed_seconds=240, rate_snapshot=1.0, money_delta=-4.0, created_at=datetime.now(UTC)))
+        await s.commit()
+    got = (await client.get("/product/subaccounts/me/usage", headers=mine)).json()
+    assert got["used_minutes"] == 4 and got["left_minutes"] == 6 and got["calls"] == 1 and got["days"][0]["minutes"] == 4
+    await client.patch(f"/product/subaccounts/{sub['id']}", json={"clear_cap_minutes": True}, headers=h)
+    assert (await client.get("/product/subaccounts/me/usage", headers=mine)).json()["left_minutes"] is None  # no limit set: nothing to count down
+    main = (await client.get("/product/subaccounts/me/usage", headers={**h, config.ENVIRONMENT_HEADER: "live"})).json()
+    assert main["sub_account"] is False and main["cap_minutes"] is None

@@ -50,7 +50,8 @@ def speak_language(voice: str, language: str) -> str:
     native = next((v["native"] for v in VOICES if v["id"] == voice), [language])
     return language if language in native else native[0]
 LANGUAGES = {"en-IN": "English (India)", "hi-IN": "Hindi", "en-US": "English (US)", "en-GB": "English (UK)", "en-AU": "English (Australia)"}
-DEFAULT_SETTINGS = {"voice": "Polly.Aditi", "language": "en-IN", "pulse": 60, "hours": None, "max_seconds": None, "outbound_number": None, "paused_message": "Sorry, this line isn't taking calls right now. Please try again later."}
+DEFAULT_SETTINGS = {"voice": "Polly.Aditi", "language": "en-IN", "pulse": 60, "hours": None, "max_seconds": None, "outbound_number": None, "ab": None, "paused_message": "Sorry, this line isn't taking calls right now. Please try again later."}
+AB_GOALS = {"transferred": "Reached a person", "agent": "Reached the AI agent", "voicemail": "Left a message", "hangup": "Listened to the end"}
 LIVE_FOR = timedelta(seconds=90)  # a call with no step for this long is over; it is billed then
 
 
@@ -104,6 +105,17 @@ def clean_settings(raw: dict, current: dict) -> dict:
     if "outbound_number" in raw:  # the number this menu rings people from (test calls and campaigns); the router checks it is the account's own
         v = raw["outbound_number"]
         s["outbound_number"] = str(v)[:40] if v else None
+    if "ab" in raw:  # an A/B test: part of the calls go to another menu, and one result is counted
+        v = raw["ab"]
+        if not v:
+            s["ab"] = None
+        else:
+            goal, pct = v.get("goal"), v.get("percent")
+            if goal not in AB_GOALS or not isinstance(pct, int) or not 1 <= pct <= 99 or not str(v.get("with") or ""):
+                raise eng.FlowError("Choose the other menu, what share of calls it gets (1 to 99%), and the result to count.")
+            same = (current.get("ab") or {})
+            s["ab"] = {"with": str(v["with"])[:40], "percent": pct, "goal": goal,
+                       "since": same["since"] if same.get("with") == v["with"] and same.get("goal") == goal and "since" in same else datetime.now(UTC).isoformat(timespec="seconds")}
     if "paused_message" in raw:
         s["paused_message"] = str(raw["paused_message"] or "")[:200] or DEFAULT_SETTINGS["paused_message"]
     # a voice that can't speak the language would mispronounce everything: pick one that can
@@ -218,11 +230,24 @@ async def dial_out(config, from_number: str, to_number: str, answer_url: str) ->
     await provider.initiate_call(to_number=to_number, webhook_url=answer_url, workflow_run_id=None, from_number=from_number)
 
 
+async def ab_pick(session, ivr: ProductIvrModel) -> ProductIvrModel:
+    """With an A/B test running, some calls play the other menu instead (only if that menu is live and the account's own)."""
+    import random
+
+    ab = settings_of(ivr).get("ab")
+    if not ab or random.random() * 100 >= int(ab.get("percent") or 0):
+        return ivr
+    other = await session.scalar(select(ProductIvrModel).where(ProductIvrModel.public_id == ab.get("with"), ProductIvrModel.workspace_id == ivr.workspace_id))
+    return other if other is not None and other.status == "live" and other.id != ivr.id else ivr
+
+
 async def begin(session, ivr: ProductIvrModel, *, org_id: int, number_id: int | None, config_id: int | None, call_uuid: str, from_number: str, to_number: str, base: str, test: bool = False, extra_vars: dict | None = None) -> str:
     """A call arrived on a number that points at this IVR (or a test call to the owner). Returns the XML for the first step."""
     s = settings_of(ivr)
     if ivr.status != "live" and not test:  # a test call may try a menu that is still a draft
         return say_and_hangup(s["paused_message"], s)
+    if not test:
+        ivr = await ab_pick(session, ivr)
     flow, pid, ivr_pk, ws_id = ivr.flow, ivr.public_id, ivr.id, ivr.workspace_id  # read now: a commit expires loaded values on the platform's sessions
     call = await session.scalar(select(ProductIvrCallModel).where(ProductIvrCallModel.call_uuid == call_uuid))
     if call is None:

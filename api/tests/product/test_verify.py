@@ -183,3 +183,46 @@ async def test_the_code_goes_by_sms_when_whatsapp_fails(monkeypatch):
     import json
 
     assert json.loads(sms.content) == {"phoneNumber": "+919811112222", "variables": {"otp": "123456"}}
+
+
+async def test_the_platform_owner_can_give_a_customer_a_testing_number_and_take_it_back(client, monkeypatch):
+    import os
+
+    from sqlalchemy import select
+
+    from api.db import models
+    from api.db.models import UserModel
+    from api.product import number_providers as providers
+
+    linked = []
+
+    class Carrier:
+        name = "plivo"
+
+        async def link_existing(self, number, url):
+            linked.append((number, url))
+
+    monkeypatch.setattr(providers, "live_config", lambda: ("plivo", {"auth_id": "x", "auth_token": "y", "from_numbers": []}))
+    monkeypatch.setattr(providers, "provider_for", lambda env: Carrier())
+    cust = bearer((await signup(client, "client@x.com"))[1])
+    owner = bearer((await signup(client, "boss@twjlabs.com"))[1])
+    os.environ["PRODUCT_ADMIN_EMAILS"] = "boss@twjlabs.com"
+    try:
+        async with client.session_factory() as s:
+            (await s.execute(select(UserModel).where(UserModel.email == "boss@twjlabs.com"))).scalar_one().is_superuser = True
+            await s.commit()
+        wid = (await client.get("/product/admin/workspaces?q=client@x.com", headers=owner)).json()["workspaces"][0]["id"]
+        url = f"/product/admin/workspaces/{wid}/numbers"
+        assert (await client.post(url, json={"number": "98765"}, headers=cust)).status_code in (403, 422)  # a customer cannot give numbers, and a bad number is refused
+        assert (await client.post(url, json={"number": "+14155550199"}, headers=cust)).status_code == 403
+        made = (await client.post(url, json={"number": "+14155550199"}, headers=owner)).json()
+        assert made["number"] == "+14155550199" and linked and linked[0][0] == "+14155550199"
+        assert (await client.post(url, json={"number": "+14155550199"}, headers=owner)).json()["detail"]["code"] == "number_taken"  # one number, one account
+        assert [n["number"] for n in (await client.get(url, headers=owner)).json()] == ["+14155550199"]
+        mine = (await client.get("/product/numbers", headers={**cust, "X-Environment": "live"})).json()  # the customer sees it, with no rent
+        assert [n["number"] for n in mine] == ["+14155550199"] and mine[0]["monthly"] == 0
+        assert (await client.delete(f"{url}/{made['id']}", headers=owner)).status_code == 204
+        assert (await client.get(url, headers=owner)).json() == []
+        assert (await client.delete(f"{url}/{made['id']}", headers=owner)).status_code == 404
+    finally:
+        os.environ.pop("PRODUCT_ADMIN_EMAILS", None)

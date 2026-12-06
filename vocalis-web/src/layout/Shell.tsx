@@ -12,6 +12,7 @@ import { SupportChat } from '@/components/SupportChat'
 import { VerifyPhone, useVerify } from '@/components/VerifyPhone'
 import { BRAND } from '@/config/brand'
 import { useMe, useSees } from '@/lib/useMe'
+import { useMyUsage } from '@/pages/Usage'
 import { http } from '@/lib/api/http'
 import { pixelsApi } from '@/lib/api/pixels'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -40,7 +41,7 @@ const extra = [
   { to: '/chat', label: 'Overview', icon: MessageCircle }, { to: '/chat/agents', label: 'Agents', icon: Bot }, { to: '/chat/inbox', label: 'Inbox', icon: Mail }, { to: '/chat/channels', label: 'Channels', icon: Globe }, { to: '/chat/pricing', label: 'Pricing', icon: Coins }, { to: '/swarvo-api', label: 'Overview', icon: Code2 },
   { to: 'https://docs.swarvoai.com', label: 'Documentation', icon: BookOpen }, { to: '/swarvo-api/playground', label: 'Playground', icon: Mic2 }, { to: '/swarvo-api/models', label: 'Models', icon: Sparkles }, { to: '/swarvo-api/pricing', label: 'Pricing', icon: Coins },
   { to: '/developers', label: 'API keys & webhooks', icon: Key },
-  { to: '/followups', label: 'WhatsApp follow-ups', icon: MessageCircle }, { to: '/sub-accounts', label: 'Sub-accounts', icon: Users }, { to: '/ivr', label: 'Menus', icon: GitBranch }, { to: '/ivr/calls', label: 'Calls', icon: PhoneCall }, { to: '/ivr/live', label: 'Live calls', icon: Zap }, { to: '/ivr/campaigns', label: 'Campaigns', icon: Megaphone }, { to: '/ivr/pricing', label: 'Pricing', icon: Coins },
+  { to: '/followups', label: 'WhatsApp follow-ups', icon: MessageCircle }, { to: '/sub-accounts', label: 'Sub-accounts', icon: Users }, { to: '/ivr', label: 'Menus', icon: GitBranch }, { to: '/ivr/calls', label: 'Calls', icon: PhoneCall }, { to: '/ivr/live', label: 'Live calls', icon: Zap }, { to: '/ivr/campaigns', label: 'Campaigns', icon: Megaphone }, { to: '/usage', label: 'Usage', icon: BarChart3 }, { to: '/ivr/pricing', label: 'Pricing', icon: Coins },
 ]
 for (const n of extra) if (!all[n.to] || n.to === '/developers') all[n.to] = n.to === '/developers' ? all[n.to] : n
 const pick = (...paths: string[]) => paths.map((p) => all[p])
@@ -51,7 +52,7 @@ const GROUPS: Record<'voice' | 'chat' | 'api' | 'ivr', Group[]> = {
     { title: 'Build', items: pick('/agents', '/voices', '/knowledge', '/tools', '/testing') },
     { title: 'Data', items: pick('/conversations', '/live', '/contacts', '/analytics') },
     { title: 'Reach', items: pick('/numbers', '/campaigns', '/followups') },
-    { title: 'Account', items: pick('/billing', '/sub-accounts', '/developers') },
+    { title: 'Account', items: pick('/usage', '/billing', '/sub-accounts', '/developers') },
   ],
   chat: CHAT_LIVE ? [{ items: pick('/chat') }, { title: 'Build', items: pick('/chat/agents', '/knowledge') }, { title: 'Conversations', items: pick('/chat/inbox') }, { title: 'Set up', items: pick('/chat/channels') }, { title: 'Account', items: pick('/chat/pricing', '/billing') }] : [{ items: [{ to: '/chat', label: 'Chat Agents', icon: MessageCircle }] }],
   ivr: [
@@ -59,7 +60,7 @@ const GROUPS: Record<'voice' | 'chat' | 'api' | 'ivr', Group[]> = {
     { title: 'Set up', items: pick('/numbers') },
     { title: 'Data', items: pick('/ivr/calls', '/ivr/live') },
     { title: 'Reach', items: pick('/ivr/campaigns') },
-    { title: 'Account', items: pick('/ivr/pricing', '/billing', '/sub-accounts') },
+    { title: 'Account', items: pick('/usage', '/ivr/pricing', '/billing', '/sub-accounts') },
   ],
   api: [
     { items: pick('/swarvo-api') },
@@ -176,7 +177,7 @@ function SidebarBody({ collapsed, close }: { collapsed: boolean; close?: () => v
       )}
       <nav className="flex flex-1 flex-col gap-1 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" aria-label="Main">
         {(platform === 'voice' && (pixels.data?.length ?? 0) > 0 ? GROUPS.voice.map((g) => (g.title === 'Reach' ? { ...g, items: [...g.items, { to: '/devices', label: 'Devices', icon: Zap }] } : g)) : GROUPS[platform]).map((g, gi) => {
-          const shown = g.items.filter((n) => (view === 'advanced' || !advancedOnly.has(n.to)) && !(me?.device && deviceHides.has(n.to)) && !(!sees.wallet && n.to === '/billing') && !(!sees.pricing && /pricing$/.test(n.to)) && !(sees.sub && n.to === '/sub-accounts'))
+          const shown = g.items.filter((n) => (view === 'advanced' || !advancedOnly.has(n.to)) && !(me?.device && deviceHides.has(n.to)) && !(!sees.wallet && n.to === '/billing') && !(!sees.pricing && /pricing$/.test(n.to)) && !(sees.sub && n.to === '/sub-accounts') && !(!sees.sub && n.to === '/usage'))
           if (!shown.length) return null
           return (
             <div key={gi} className="flex flex-col gap-1">
@@ -233,6 +234,23 @@ const alerts = [
   { t: 'Priya just took her 1,000th call', d: 'Nice milestone. See how she’s doing.', to: '/agents/a1', tone: 'text-ok' },
 ]
 
+/** For a sub-account: the minutes its monthly limit still leaves. Hidden when no limit is set. */
+function AllowanceChip() {
+  const sees = useSees()
+  const q = useMyUsage(!USE_MOCKS && sees.sub)
+  const nav = useNavigate()
+  const u = q.data
+  if (USE_MOCKS || !sees.sub || !u || u.cap_minutes == null || u.left_minutes == null) return null
+  const low = u.left_minutes <= u.cap_minutes * 0.1
+  return (
+    <button onClick={() => nav('/usage')} title={`${Math.round(u.used_minutes)} of ${Math.round(u.cap_minutes)} minutes used this month. Click for details.`} aria-label="Minutes left this month"
+      className="hidden h-10 items-center gap-2 rounded-full border bg-surface px-3.5 transition hover:bg-muted sm:flex">
+      <span className={`h-2 w-2 rounded-full ${u.left_minutes === 0 ? 'bg-bad' : low ? 'bg-warn' : 'bg-ok'}`} />
+      <span className="flex flex-col items-start leading-none"><span className="num text-[13.5px] font-semibold">{Math.floor(u.left_minutes).toLocaleString()} min left</span><span className="mt-[3px] text-[11px] text-soft">this month</span></span>
+    </button>
+  )
+}
+
 function WalletChip() {
   const sees = useSees()
   const q = useQuery({ queryKey: ['wallet-chip'], queryFn: () => http<{ balance: number; minutes_available: number; currency: string; low_balance: boolean }>('/billing/wallet'), enabled: !USE_MOCKS && sees.wallet, refetchInterval: 60000 })
@@ -273,6 +291,7 @@ function Topbar({ openNav }: { openNav: () => void }) {
         <Search size={14} />Search<kbd className="ml-8 rounded-md border bg-surface px-1.5 py-0.5 text-[11px] font-medium">⌘K</kbd>
       </button>
       <Button variant="ghost" size="icon" className="sm:hidden" onClick={() => set({ palette: true })} aria-label="Search"><Search size={18} /></Button>
+      <AllowanceChip />
       <WalletChip />
       <Menu>
         <MenuTrigger asChild><button className="relative flex h-10 w-10 items-center justify-center rounded-full border bg-surface text-soft transition hover:bg-muted hover:text-ink" aria-label="Notifications"><Bell size={17} strokeWidth={1.75} />{unread > 0 && <span className="absolute right-2.5 top-2.5 h-2 w-2 rounded-full bg-bad ring-2 ring-surface" />}</button></MenuTrigger>
@@ -403,7 +422,7 @@ export default function Shell() {
   const { pathname, search } = useLocation()
   const seg = pathname.split('/').filter(Boolean)
   const wide = (seg[0] === 'agents' && seg.length === 2 && !['new', 'templates'].includes(seg[1]) && (new URLSearchParams(search).get('tab') ?? 'flow') === 'flow')
-    || (seg[0] === 'ivr' && seg.length === 2 && !['calls', 'pricing', 'live'].includes(seg[1])) // the IVR builder fills the whole screen
+    || (seg[0] === 'ivr' && seg.length === 2 && !['calls', 'pricing', 'live', 'campaigns'].includes(seg[1])) // the IVR builder fills the whole screen
   React.useEffect(() => { document.documentElement.classList.toggle('dark', theme === 'dark') }, [theme])
   const brand = useMe().data?.branding
   React.useEffect(() => {

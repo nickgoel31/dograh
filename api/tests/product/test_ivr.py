@@ -577,3 +577,88 @@ async def test_a_menu_can_ring_out_from_a_chosen_number(client):
     listed = (await client.get("/product/numbers", headers={**h, "X-Environment": "live"})).json()
     assert listed[0]["outbound_menus"] == ["Out"]
     assert (await client.patch(f"/product/ivr/{pid}", json={"settings": {"outbound_number": None}}, headers=h)).json()["settings"]["outbound_number"] is None
+
+
+@pytest.mark.asyncio
+async def test_campaign_cost_estimate_and_start_by_itself_later(client):
+    from api.product import ivr_campaigns as svc
+
+    _, tok = await signup(client, "later@x.com")
+    h = bearer(tok)
+    live = {**h, "X-Environment": "live"}
+    pid = (await client.post("/product/ivr", json={"name": "Later"}, headers=h)).json()["id"]
+    await client.post(f"/product/ivr/{pid}/status?status=live", headers=h)
+    await _number(client)
+    est = (await client.post("/product/ivr-campaigns/estimate", json={"ivr_id": pid, "people": 2000}, headers=h)).json()
+    assert est["people"] == 2000 and est["avg_seconds"] == 60 and est["pickup_rate"] == 0.5 and est["most"] == 2000.0 and est["expected"] == 1000.0  # no history yet: a typical minute, half pick up
+    assert (await client.post("/product/ivr-campaigns/estimate", json={"ivr_id": "ivr_nope", "people": 5}, headers=h)).status_code == 404
+
+    body = {"name": "Later", "ivr_id": pid, "csv_text": CAMP_CSV, "timezone": "Asia/Kolkata", "slots": [{"day_of_week": d, "start_time": "10:00", "end_time": "17:00"} for d in range(7)],
+            "consent_confirmed": True, "dnc_checked": True}
+    from zoneinfo import ZoneInfo
+
+    local = lambda delta: (datetime.now(ZoneInfo("Asia/Kolkata")) + delta).replace(tzinfo=None).isoformat()  # noqa: E731 - a wall-clock time in the campaign's zone
+    past = local(timedelta(days=-1))
+    assert (await client.post("/product/ivr-campaigns", json={**body, "start_at": past}, headers=live)).json()["detail"]["code"] == "in_the_past"
+    soon = local(timedelta(hours=2))
+    made = (await client.post("/product/ivr-campaigns", json={**body, "start_at": soon}, headers=live)).json()
+    assert made["status"] == "scheduled" and made["start_at"]
+    placed = []
+
+    async def fake_dial(*a):
+        placed.append(a)
+
+    async with client.session_factory() as s:
+        await svc.tick(s, "https://api.test", datetime.now(UTC), fake_dial)  # too early
+        assert (await client.get("/product/ivr-campaigns", headers=live)).json()[0]["status"] == "scheduled"
+        await svc.tick(s, "https://api.test", datetime.now(UTC) + timedelta(hours=3), fake_dial)  # its time has come
+    assert (await client.get("/product/ivr-campaigns", headers=live)).json()[0]["status"] in ("running", "done")
+
+
+@pytest.mark.asyncio
+async def test_ab_test_splits_calls_and_compares_results(client):
+    h = bearer((await signup(client, "ab@x.com"))[1])
+    a = (await client.post("/product/ivr", json={"name": "A"}, headers=h)).json()["id"]
+    b = (await client.post("/product/ivr", json={"name": "B"}, headers=h)).json()["id"]
+    for p in (a, b):
+        await client.post(f"/product/ivr/{p}/status?status=live", headers=h)
+    for bad in ({"with": a, "percent": 50, "goal": "transferred"}, {"with": b, "percent": 0, "goal": "transferred"}, {"with": b, "percent": 50, "goal": "nope"}, {"with": "ivr_nope", "percent": 50, "goal": "agent"}):
+        assert (await client.patch(f"/product/ivr/{a}", json={"settings": {"ab": bad}}, headers=h)).status_code == 400
+    ok = (await client.patch(f"/product/ivr/{a}", json={"settings": {"ab": {"with": b, "percent": 100 - 1, "goal": "voicemail"}}}, headers=h)).json()
+    assert ok["settings"]["ab"]["with"] == b and ok["settings"]["ab"]["since"]
+    ok = (await client.patch(f"/product/ivr/{a}", json={"settings": {"ab": {"with": b, "percent": 50, "goal": "voicemail"}}}, headers=h)).json()
+    num_id, ws_id, org_id, num_row, cfg_id = await _number(client)
+    async with client.session_factory() as s:
+        menus = {m.public_id: m for m in (await s.execute(select(product_models.ProductIvrModel))).scalars()}
+        since = datetime.fromisoformat(ok["settings"]["ab"]["since"])
+        for i in range(40):  # 40 calls into A: 20 of them end in voicemail, and 40 into B: 36 do
+            for ivr, hits in ((menus[a], 20), (menus[b], 36)):
+                s.add(product_models.ProductIvrCallModel(ivr_id=ivr.id, workspace_id=ws_id, org_id=org_id, call_uuid=f"{ivr.public_id}-{i}", started_at=since + timedelta(seconds=i + 1),
+                                                         outcome="voicemail" if i < hits else "hangup", seconds=30, trail=[], vars={}))
+        await s.commit()
+    res = (await client.get(f"/product/ivr/{a}/ab", headers=h)).json()
+    assert [m["calls"] for m in res["menus"]] == [40, 40] and [m["hits"] for m in res["menus"]] == [20, 36] and res["leader"] == b and res["goal_label"] == "Left a message"
+    # with the test on, calls into A are sometimes played B (the call is logged under the menu that was played)
+    from api.product import ivr as ivr_mod
+    import random
+
+    async with client.session_factory() as s:
+        ivr_a = (await s.execute(select(product_models.ProductIvrModel).where(product_models.ProductIvrModel.public_id == a))).scalar_one()
+        seen = {(await ivr_mod.ab_pick(s, ivr_a)).public_id for _ in range(60)}
+    assert seen == {a, b}
+    assert (await client.patch(f"/product/ivr/{a}", json={"settings": {"ab": None}}, headers=h)).json()["settings"]["ab"] is None
+    assert (await client.get(f"/product/ivr/{a}/ab", headers=h)).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_a_call_comes_with_a_transcript(client):
+    h = bearer((await signup(client, "tr@x.com"))[1])
+    pid = (await client.post("/product/ivr", json={"name": "T"}, headers=h)).json()["id"]
+    num_id, ws_id, org_id, num_row, cfg_id = await _number(client)
+    async with client.session_factory() as s:
+        m = (await s.execute(select(product_models.ProductIvrModel))).scalar_one()
+        s.add(product_models.ProductIvrCallModel(ivr_id=m.id, workspace_id=ws_id, org_id=org_id, call_uuid="tr-1", trail=[{"node": "main", "event": "start"}, {"node": "sales", "event": "key", "digits": "1"}], vars={"caller": "9"}))
+        await s.commit()
+    calls = (await client.get(f"/product/ivr/{pid}/calls", headers=h)).json()
+    d = (await client.get(f"/product/ivr/calls/{calls[0]['id']}", headers=h)).json()
+    assert d["transcript"].startswith("Menu (Main menu): Thank you") and "Caller pressed: 1" in d["transcript"] and d["steps"][0]["said"]

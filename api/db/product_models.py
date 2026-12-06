@@ -933,6 +933,7 @@ class ProductIvrCampaignModel(Base):
     slots = Column(JSON, nullable=False, default=list)  # [{day_of_week 0=Mon, start_time, end_time}]
     retry = Column(JSON, nullable=False, default=dict)  # {max_retries, delay_minutes}
     number_id = Column(Integer, nullable=True)  # the number it calls from; empty = the menu's own outbound number
+    start_at = Column(DateTime(timezone=True), nullable=True)  # begins by itself at this time (a campaign made for later)
     created_at = Column(DateTime(timezone=True), default=_now)
 
 

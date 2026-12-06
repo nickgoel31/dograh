@@ -111,6 +111,34 @@ function SupportAdmin() {
   )
 }
 
+/** Give a customer a number that is on your own carrier account (a free testing number, for example). It is theirs to use until you take it back. */
+function GiveNumber({ id }: { id: string }) {
+  const qc = useQueryClient()
+  const list = useQuery({ queryKey: ['admin', 'numbers', id], queryFn: () => http<{ id: number; number: string; active: boolean; agent: boolean }[]>(`/admin/workspaces/${id}/numbers`) })
+  const [num, setNum] = React.useState('')
+  const [busy, setBusy] = React.useState(false)
+  const done = () => qc.invalidateQueries({ queryKey: ['admin', 'numbers', id] })
+  const give = async () => {
+    setBusy(true)
+    try { await http(`/admin/workspaces/${id}/numbers`, { method: 'POST', json: { number: num.replace(/[\s()-]/g, '') } }); toast.success('Number given'); setNum(''); done() } catch (e) { say(e) } finally { setBusy(false) }
+  }
+  const takeBack = async (nid: number) => {
+    if (!window.confirm('Take this number back? The customer can no longer use it. It stays on your carrier account.')) return
+    try { await http(`/admin/workspaces/${id}/numbers/${nid}`, { method: 'DELETE' }); done() } catch (e) { say(e) }
+  }
+  return (
+    <div>
+      <div className="mb-2 text-[13px] font-medium">Phone numbers you gave this account</div>
+      {!!list.data?.length && <div className="mb-2 divide-y rounded-xl border">{list.data.map((n) => <div key={n.id} className="flex items-center justify-between gap-2 px-3 py-2 text-sm"><span className="num">{n.number}</span><span className="text-xs text-soft">{n.agent ? 'In use' : 'Not used yet'}</span><Button size="sm" variant="ghost" className="text-bad" onClick={() => takeBack(n.id)}>Take back</Button></div>)}</div>}
+      <div className="grid gap-2 sm:grid-cols-[1fr_auto]">
+        <Input placeholder="+14155550123 (a number on your Plivo account)" value={num} onChange={(e) => setNum(e.target.value)} />
+        <Button variant="primary" disabled={!/^\+[1-9]\d{7,14}$/.test(num.replace(/[\s()-]/g, '')) || busy} onClick={give}>{busy ? 'Giving…' : 'Give number'}</Button>
+      </div>
+      <p className="mt-1 text-xs text-soft">We point the number at the platform for you. The customer pays no rent for it, and removing it never releases it at your carrier.</p>
+    </div>
+  )
+}
+
 export default function AdminPage() {
   const me = useMe()
   const qc = useQueryClient()
@@ -218,6 +246,7 @@ export default function AdminPage() {
                 <div className="flex items-end"><Button variant="primary" className="w-full sm:w-auto" disabled={!Number(amount) || note.trim().length < 3 || adjust.isPending} onClick={() => adjust.mutate()}>Apply</Button></div>
               </div>
             </div>
+            <GiveNumber id={d.id} />
             {d.account && <AccountControls id={d.id} a={d.account} onChanged={refresh} onOpen={setOpen} />}
             <div><div className="mb-2 text-[13px] font-medium">Team</div><TeamRoles id={d.id} members={d.members} onChanged={refresh} /></div>
             <div><div className="mb-2 text-[13px] font-medium">Agents ({d.agents.length})</div>{d.agents.length === 0 ? <p className="text-sm text-soft">No agents yet.</p> : <div className="divide-y rounded-xl border">{d.agents.map((a) => <div key={a.id} className="flex items-center justify-between gap-3 px-3 py-2 text-sm"><span className="truncate font-medium">{a.name}</span><Badge>{a.status}</Badge></div>)}</div>}</div>

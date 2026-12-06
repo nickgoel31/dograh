@@ -219,7 +219,32 @@ function OutboundNumber({ value, onChange }: { value: string; onChange: (v: stri
   )
 }
 
-function SettingsPanel({ s, onChange, locked }: { s: IvrSettings; onChange: (p: Partial<IvrSettings>) => void; locked?: boolean }) {
+/** An A/B test: some calls play another menu, and one result is counted for both. */
+function AbTest({ ivrId, value, onChange }: { ivrId: string; value: IvrSettings['ab']; onChange: (v: IvrSettings['ab']) => void }) {
+  const menus = useQuery({ queryKey: ['ivrs'], queryFn: ivrApi.list })
+  const others = (menus.data ?? []).filter((m) => m.id !== ivrId)
+  const goals = [['transferred', 'Reached a person'], ['agent', 'Reached the AI agent'], ['voicemail', 'Left a message'], ['hangup', 'Listened to the end']]
+  const res = useQuery({ queryKey: ['ivr-ab', ivrId, value?.with, value?.goal], queryFn: () => ivrApi.ab(ivrId), enabled: !!value?.since, refetchInterval: 30000 })
+  return (
+    <div className="space-y-3 rounded-xl border p-3">
+      <div className="flex items-center justify-between"><span className="text-[13px] font-medium">A/B test <span className="font-normal text-soft">(save the menu to start counting)</span></span>
+        <Switch checked={!!value} onChange={(on) => onChange(on ? { with: others[0]?.id ?? '', percent: 50, goal: 'transferred' } : null)} label="Run an A/B test" /></div>
+      {value && <>
+        <div className="grid gap-3 sm:grid-cols-3">
+          <Field label="Play this menu instead"><Select value={value.with} onChange={(e) => onChange({ ...value, with: e.target.value })}>{others.length === 0 && <option value="">Make another menu first</option>}{others.map((m) => <option key={m.id} value={m.id}>{m.name}{m.status !== 'live' ? ' (not live)' : ''}</option>)}</Select></Field>
+          <Field label="For this share of calls"><Select value={value.percent} onChange={(e) => onChange({ ...value, percent: Number(e.target.value) })}>{[10, 25, 50, 75, 90].map((p) => <option key={p} value={p}>{p}%</option>)}</Select></Field>
+          <Field label="Count a call when"><Select value={value.goal} onChange={(e) => onChange({ ...value, goal: e.target.value })}>{goals.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</Select></Field>
+        </div>
+        <p className="text-xs text-soft">The other menu must be live. Test calls are not counted. Calls are logged under the menu that was played.</p>
+        {res.data && <div className="overflow-hidden rounded-lg border text-sm"><table className="w-full"><thead className="bg-muted/50 text-left text-xs text-soft"><tr><th className="px-3 py-2">Menu</th><th className="px-3 py-2">Calls</th><th className="px-3 py-2">{res.data.goal_label}</th><th className="px-3 py-2">Average call</th></tr></thead>
+          <tbody>{res.data.menus.map((m) => <tr key={m.id} className="border-t"><td className="px-3 py-2">{m.name} <span className="text-xs text-soft">({m.share}% of calls)</span>{res.data!.leader === m.id && <Badge className="ml-2">Winning</Badge>}</td><td className="num px-3 py-2">{m.calls}</td><td className="num px-3 py-2">{m.hits} ({m.rate}%)</td><td className="num px-3 py-2">{m.avg_seconds}s</td></tr>)}</tbody></table>
+          {res.data.note && <p className="border-t px-3 py-2 text-xs text-soft">{res.data.note}</p>}</div>}
+      </>}
+    </div>
+  )
+}
+
+function SettingsPanel({ s, onChange, locked, ivrId }: { s: IvrSettings; onChange: (p: Partial<IvrSettings>) => void; locked?: boolean; ivrId?: string }) {
   const opts = useQuery({ queryKey: ['ivr-options'], queryFn: ivrApi.options, staleTime: 600000 })
   const h = s.hours ?? { enabled: false, tz: 'Asia/Kolkata', windows: [{ days: [0, 1, 2, 3, 4], start: '09:00', end: '18:00' }], closed_message: '' }
   const w = h.windows[0] ?? { days: [0, 1, 2, 3, 4], start: '09:00', end: '18:00' }
@@ -243,6 +268,7 @@ function SettingsPanel({ s, onChange, locked }: { s: IvrSettings; onChange: (p: 
         </div>
       </Field>
       <CallLimit seconds={s.max_seconds ?? null} onChange={(v) => onChange({ max_seconds: v })} />
+      {ivrId && <AbTest ivrId={ivrId} value={s.ab ?? null} onChange={(v) => onChange({ ab: v })} />}
       <OutboundNumber value={s.outbound_number ?? ''} onChange={(v) => onChange({ outbound_number: v || null })} />
       <div>
         <div className="mb-2 flex items-center justify-between"><span className="text-[13px] font-medium">Business hours <span className="font-normal text-soft">(used by “Open or closed?” steps)</span></span><Switch checked={h.enabled} onChange={(v) => setH({ enabled: v })} label="Use business hours" /></div>
@@ -314,7 +340,7 @@ export function IvrBuilderPage() {
             </div>
             {tab === 'step' && <Card className="p-4"><StepEditor id={cur} flow={flow} agents={agents} onChange={change} onRemove={(k) => { if (removeStep(change, k)) setSelected(flow.start) }} /></Card>}
             {tab === 'try' && <Tester ivr={ivr} flow={flow} dirty={dirty} />}
-            {tab === 'settings' && <><SettingsPanel locked={ivr.pulse_locked} s={settings} onChange={(p) => { setSettings({ ...settings, ...p }); setDirty(true) }} /><Button variant="ghost" className="w-full text-bad" onClick={del}>Delete this menu</Button></>}
+            {tab === 'settings' && <><SettingsPanel ivrId={ivr.id} locked={ivr.pulse_locked} s={settings} onChange={(p) => { setSettings({ ...settings, ...p }); setDirty(true) }} /><Button variant="ghost" className="w-full text-bad" onClick={del}>Delete this menu</Button></>}
           </aside>)}
       </div>
     </div>
@@ -405,6 +431,7 @@ function CallDetail({ id, onClose }: { id: number | null; onClose: () => void })
             {sees.pricing && <div><div className="text-xs text-soft">Cost</div><div className="num">{c.billed ? money(c.cost ?? 0) : 'Not billed yet'}</div></div>}
           </div>
           {c.voicemail_url && <div><div className="mb-1.5 text-xs font-medium text-soft">Voicemail</div><audio controls preload="none" src={c.voicemail_url} className="w-full" /><a href={c.voicemail_url} target="_blank" rel="noreferrer" className="mt-1 inline-block text-xs text-primary underline">Open or download the recording</a></div>}
+          {c?.transcript && <div><div className="mb-1.5 flex items-center justify-between text-xs font-medium text-soft"><span>What was said</span><button className="text-accent hover:underline" onClick={() => { void navigator.clipboard.writeText(c.transcript ?? ''); toast.success('Copied') }}>Copy</button></div><pre className="max-h-56 overflow-auto whitespace-pre-wrap rounded-xl border bg-muted/40 p-3 text-[12.5px] leading-relaxed">{c.transcript}</pre></div>}
           {answers.length > 0 && <div><div className="mb-1.5 text-xs font-medium text-soft">Answers the caller gave</div><div className="rounded-xl border p-3">{answers.map(([k, v]) => <div key={k} className="flex justify-between gap-3"><span className="text-soft">{k}</span><span className="num">{v}</span></div>)}</div></div>}
           <div><div className="mb-2 text-xs font-medium text-soft">What happened, step by step</div>
             {!c.steps.length ? <p className="text-soft">No steps were recorded for this call.</p> : (

@@ -78,6 +78,30 @@ async def _child(ctx: Ctx, public_id: str) -> ProductWorkspaceModel:
     return w
 
 
+@router.get("/me/usage")
+async def my_usage(ctx: Ctx = Depends(get_ctx)):
+    """This account's calls and minutes for the month, and, for a sub-account, how many minutes the main account's limit leaves. Any member may look."""
+    from datetime import UTC, datetime
+
+    from api.product import billing as bl
+
+    now = datetime.now(UTC)
+    org = await ctx.session.get(OrganizationModel, ctx.workspace.live_org_id)
+    start, end = bl.month_bounds(bl.current_period())
+    entries = await bl.usage_entries(ctx.session, ctx.workspace.live_org_id, start, end)
+    days: dict[str, dict] = {}
+    for e in entries:
+        d = days.setdefault(e["at"].date().isoformat(), {"date": e["at"].date().isoformat(), "calls": 0, "minutes": 0.0})
+        d["calls"] += 1
+        d["minutes"] = round(d["minutes"] + e["minutes"], 2)
+    used = round(sum(e["minutes"] for e in entries), 2)
+    cap = org.wallet_cap_minutes if ctx.workspace.parent_workspace_id else None  # a limit only exists for sub-accounts: the main account sets it
+    return {"sub_account": ctx.workspace.parent_workspace_id is not None, "period": bl.current_period(), "used_minutes": used, "calls": len(entries),
+            "cap_minutes": cap, "left_minutes": max(0.0, round(cap - used, 2)) if cap else None,
+            "resets": (datetime(now.year + (now.month == 12), now.month % 12 + 1, 1, tzinfo=UTC)).date().isoformat(),
+            "days": sorted(days.values(), key=lambda x: x["date"], reverse=True)}
+
+
 @router.get("/agents")
 async def sub_agents(ctx: Ctx = Depends(require(Perm.WORKSPACE_CREATE_CHILD))):
     """Every sub-account's agents, for the main account's Agents page. Opening one edits it in that sub-account."""

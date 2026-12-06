@@ -45,11 +45,29 @@ def _after_miss(c: Contact, camp: Campaign, now: datetime, final: str) -> None:
         c.status = final
 
 
+async def estimate(session, ws: ProductWorkspaceModel, ivr: ProductIvrModel, people: int) -> dict:
+    """About what a campaign costs: people who pick up, times how long they usually stay on this menu, at this account's price per minute."""
+    from api.db.product_models import ProductIvrCallModel as Call
+
+    rows = (await session.execute(select(Call.seconds).where(Call.ivr_id == ivr.id, Call.seconds > 0).order_by(Call.id.desc()).limit(200))).all()
+    secs = [int(r[0]) for r in rows]
+    basis = "your recent calls on this menu" if len(secs) >= 5 else "a typical menu call (1 minute)"
+    avg = sum(secs) / len(secs) if len(secs) >= 5 else 60.0
+    pulse = int(ivr_mod.settings_of(ivr)["pulse"])
+    rate = await ivr_mod.rate_for(session, ws, pulse)
+    per_call = ivr_mod.seconds_billed(avg, pulse) * rate  # what one answered call is billed
+    pickup = float((await session.scalar(select(func.count(Contact.id)).join(Campaign, Campaign.id == Contact.campaign_id).where(Campaign.workspace_id == ws.id, Contact.status == "answered")) or 0))
+    tried = float(await session.scalar(select(func.count(Contact.id)).join(Campaign, Campaign.id == Contact.campaign_id).where(Campaign.workspace_id == ws.id, Contact.attempts > 0)) or 0)
+    rate_up = pickup / tried if tried >= 20 else 0.5
+    return {"people": people, "pickup_rate": round(rate_up, 2), "avg_seconds": round(avg), "per_minute": rate, "basis": basis,
+            "expected": round(people * rate_up * per_call, 2), "most": round(people * per_call, 2), "pulse": pulse}
+
+
 async def answered(session, contact_id: int, ivr_pk: int, call_uuid: str) -> dict:
     """A contact picked up: remember the call and give the menu their details ({name} ...). Returns the call's starting variables."""
     c = await session.get(Contact, contact_id)
     camp = await session.get(Campaign, c.campaign_id) if c else None
-    if c is None or camp is None or camp.ivr_id != ivr_pk:
+    if c is None or camp is None or camp.ivr_id != ivr_pk:  # (a menu with an A/B partner may answer in its place: begin() picks it after this check)
         return {}
     c.status, c.call_uuid, c.last_at = "answered", call_uuid, datetime.now(UTC)
     return {**{str(k)[:40]: str(v)[:200] for k, v in (c.vars or {}).items() if k != "phone_number"}, "_campaign": camp.public_id}
@@ -60,6 +78,9 @@ async def tick(session, base: str, now: datetime | None = None, dial=None) -> in
     now = now or datetime.now(UTC)
     dial = dial or ivr_mod.dial_out
     placed = 0
+    for due in (await session.scalars(select(Campaign).where(Campaign.status == "scheduled", Campaign.start_at.is_not(None), Campaign.start_at <= now))).all():
+        due.status = "running"  # made for later: its time has come
+    await session.commit()
     for camp in (await session.scalars(select(Campaign).where(Campaign.status == "running"))).all():
         try:
             placed += await _run(session, camp, base, now, dial)
