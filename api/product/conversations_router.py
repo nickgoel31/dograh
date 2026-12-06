@@ -5,14 +5,14 @@ from typing import Awaitable, Callable
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import load_only
 
 from api.db.models import WorkflowModel, WorkflowRunModel
 from api.db.product_models import ProductAgentModel
 from api.product import config
 from api.product import conversations as conv
-from api.product import pricing
+from api.product import pricing, urgency
 from api.product.deps import Ctx, get_ctx
 from api.product.errors import product_error
 from api.product.ids import decode_call_id, encode_call_id
@@ -62,6 +62,8 @@ class CallOut(BaseModel):
     cost: float | None = None  # None when this account may not see prices (a sub-account)
     fail_reason: str | None = None
     test: bool
+    source: str = "agent"  # "my_number" for a call forwarded from the customer's own phone
+    tags: list[str] = []  # urgent / whatsapp / callback, from what the caller said
 
 
 class CallDetail(CallOut):
@@ -110,7 +112,9 @@ def _out(ctx: Ctx, run: WorkflowRunModel, agents: dict[int, ProductAgentModel]) 
         caller=name, phone=phone, agent_id=agent.public_id if agent else None,
         agent_name=agent.name if agent else None, duration=int(round(duration or 0)),
         outcome=outcome, cost=_price(ctx, duration, run.id) if ctx.sees_pricing else None, fail_reason=conv.failure_reason(outcome),
-        test=ctx.environment == "test",
+        test=ctx.environment == "test" and not (run.initial_context or {}).get("forwarded_from_personal_number"),
+        source="my_number" if (run.initial_context or {}).get("forwarded_from_personal_number") else "agent",
+        tags=[t for t in (gathered.get("swarvo_tags") or []) if t in urgency.TAGS],
     )
 
 
@@ -128,6 +132,8 @@ async def _agents(ctx: Ctx) -> dict[int, ProductAgentModel]:
         wid = a.test_workflow_id if ctx.environment == "test" else a.live_workflow_id
         if wid is not None:
             out[wid] = a
+        if ctx.environment == "test" and a.live_workflow_id is not None:
+            out.setdefault(a.live_workflow_id, a)  # forwarded calls run the live copy
     return out
 
 
@@ -148,11 +154,15 @@ async def present(ctx: Ctx, calls: list["CallOut"]) -> list["CallOut"]:
 
 def _scope(ctx: Ctx):
     """Runs of workflows in this workspace's organization for the active environment."""
-    return (
-        select(WorkflowRunModel)
-        .join(WorkflowModel, WorkflowRunModel.workflow_id == WorkflowModel.id)
-        .where(WorkflowModel.organization_id == ctx.org_id)
-    )
+    stmt = select(WorkflowRunModel).join(WorkflowModel, WorkflowRunModel.workflow_id == WorkflowModel.id)
+    if ctx.environment == "test" and ctx.workspace.live_org_id:
+        # Calls to the customer's own number always land in the Live organisation. Someone browsing in Test mode still sees them.
+        forwarded = and_(
+            WorkflowModel.organization_id == ctx.workspace.live_org_id,
+            WorkflowRunModel.initial_context["forwarded_from_personal_number"].as_string() == "true",
+        )
+        return stmt.where(or_(WorkflowModel.organization_id == ctx.org_id, forwarded))
+    return stmt.where(WorkflowModel.organization_id == ctx.org_id)
 
 
 @router.get("", response_model=CallPage)
@@ -160,6 +170,8 @@ async def list_calls(
     agent: str | None = Query(default=None, max_length=40),
     outcome: str | None = Query(default=None, max_length=20),
     failed: bool = False,
+    tag: str | None = Query(default=None, max_length=20),
+    source: str | None = Query(default=None, max_length=20),
     q: str | None = Query(default=None, max_length=80),
     text: str | None = Query(default=None, max_length=80),
     date_from: date | None = None,
@@ -189,7 +201,7 @@ async def list_calls(
         raise product_error(400, "bad_outcome", "That outcome isn't one we know.")
     stmt = stmt.order_by(WorkflowRunModel.created_at.desc(), WorkflowRunModel.id.desc())
 
-    if not (wanted or q or text):  # everything can be done in SQL
+    if not (wanted or q or text or tag or source):  # everything can be done in SQL
         total = await ctx.session.scalar(select(func.count()).select_from(stmt.order_by(None).subquery())) or 0
         rows = (await ctx.session.scalars(stmt.offset((page - 1) * limit).limit(limit))).all()
         return CallPage(calls=await present(ctx, [_out(ctx, r, agents) for r in rows]), total=total, page=page, limit=limit)
@@ -202,6 +214,10 @@ async def list_calls(
     calls = [_out(ctx, r, agents) for r in rows[:SCAN_LIMIT]]
     if wanted:
         calls = [c for c in calls if c.outcome == wanted]
+    if tag:
+        calls = [c for c in calls if tag in c.tags]
+    if source:
+        calls = [c for c in calls if c.source == source]
     if q:
         needle = q.lower()
         calls = [c for c in calls if needle in f"{c.caller} {c.phone or ''} {c.agent_name or ''} {c.id}".lower()]
@@ -223,6 +239,7 @@ async def get_call(call_id: str, ctx: Ctx = Depends(get_ctx), sign: AudioSigner 
 
     settings = await privacy.get_settings(ctx.session, ctx.workspace.id)
     turns = [TurnOut(**t) for t in conv.build_transcript(events)]
+    base.tags = sorted(set(base.tags) | set(urgency.detect_from_turns([t.model_dump() for t in turns])), key=urgency.TAGS.index)
     extracted = conv.extracted_answers(run.gathered_context)
     summary = None
     if base.outcome is not None:  # a finished call: one-line summary and mood, written once by the AI

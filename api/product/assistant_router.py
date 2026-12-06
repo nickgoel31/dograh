@@ -33,7 +33,8 @@ FACTS = """- Calls are billed per minute, rounded up (61 seconds = 2 minutes). A
 - The Flow view is a top-to-bottom canvas: Start call, Ask a question, Do something, Yes/No check, Hand to a human, Close, Global rules, Send call data, API trigger, Call quality check. "Try a call" chats with the agent.
 - The Q&A tab holds questions with fixed answers; they go into the agent's global prompt.
 - Numbers in India may need KYC before they can be bought.
-- Roles: owner, admin, developer, viewer."""
+- Roles: owner, admin, developer, viewer.
+- My Number: the person forwards missed or busy calls on their own mobile number to Swarvo, and their AI agent answers. Calls show in Conversations; a caller who says urgent, WhatsApp or call back is tagged and the person gets a push."""
 
 
 class Msg(BaseModel):
@@ -76,7 +77,20 @@ async def _state(ctx: Ctx) -> str:
     agents = (await ctx.session.execute(select(ProductAgentModel.name, ProductAgentModel.status).where(ProductAgentModel.workspace_id == ctx.workspace.id).limit(8))).all()
     numbers = await ctx.session.scalar(select(func.count()).select_from(TelephonyPhoneNumberModel).where(TelephonyPhoneNumberModel.organization_id == ctx.workspace.live_org_id)) or 0
     listing = ", ".join(f"{n} ({s})" for n, s in agents) or "none yet"
-    return f"role {ctx.role}; agents: {listing}; phone numbers: {numbers}."
+    extra = ""
+    try:  # how busy today was, and what needs the person: best effort, never blocks an answer
+        from datetime import datetime, time
+
+        from api.db.models import WorkflowRunModel
+        from api.product.conversations_router import _scope
+
+        rows = (await ctx.session.scalars(_scope(ctx).where(WorkflowRunModel.created_at >= datetime.combine(datetime.utcnow().date(), time.min)).limit(200))).all()
+        tagged = [t for r in rows for t in ((r.gathered_context or {}).get("swarvo_tags") or [])]
+        mine = sum(1 for r in rows if (r.initial_context or {}).get("forwarded_from_personal_number"))
+        extra = f" calls today: {len(rows)} ({mine} on their own number via My Number); urgent: {tagged.count('urgent')}; asked for WhatsApp: {tagged.count('whatsapp')}."
+    except Exception:  # noqa: BLE001
+        pass
+    return f"role {ctx.role}; agents: {listing}; phone numbers: {numbers}.{extra}"
 
 
 @router.post("/chat", response_model=ChatOut)

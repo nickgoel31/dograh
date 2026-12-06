@@ -138,7 +138,7 @@ async def register_push(body: PushBody, ctx: Ctx = Depends(get_ctx)):
     return {"ok": True}
 
 
-async def send_push(session: AsyncSession, user_id: int, title: str, body: str, link: str | None = None) -> int:
+async def send_push(session: AsyncSession, user_id: int, title: str, body: str, link: str | None = None, channel: str = "calls") -> int:
     """Send to every device the user registered. FCM HTTP v1 for both platforms when `PRODUCT_FCM_PROJECT` and a bearer
     (`PRODUCT_FCM_ACCESS_TOKEN`, refreshed by deployment) are set; otherwise a no-op that logs. Returns devices attempted."""
     from api.product import fcm
@@ -146,7 +146,7 @@ async def send_push(session: AsyncSession, user_id: int, title: str, body: str, 
     if not fcm.configured():
         log.info("push skipped (Firebase is not set up): %s", title)
         return 0
-    n = await fcm.push_to_user(session, fcm.get_sender(), user_id, title, body, {"link": link or ""}, "calls")
+    n = await fcm.push_to_user(session, fcm.get_sender(), user_id, title, body, {"link": link or ""}, channel)
     await session.commit()
     return n
 
@@ -492,9 +492,17 @@ async def mark_test_call_reached(session: AsyncSession, linked_number_id: int) -
         await session.commit()
 
 
-async def notify_call_summary(session: AsyncSession, user_id: int, caller: str, summary: str, call_id: str) -> None:
-    """After the call: push the summary with a deep link to the conversation (swarvo://call/<id>)."""
-    await send_push(session, user_id, f"AI answered a call from {caller}", summary[:140] or "Tap for the summary", f"/call/{call_id}")
+async def notify_call_summary(session: AsyncSession, user_id: int, caller: str, summary: str, call_id: str, tags: list[str] | None = None) -> None:
+    """After the call: push the summary with a deep link to the conversation (swarvo://call/<id>). Urgent calls get their own louder push."""
+    from api.product import urgency
+
+    tags = tags or []
+    if "urgent" in tags:
+        await send_push(session, user_id, f"URGENT call from {caller}", summary[:140] or "They said it is urgent. Tap to read.", f"/call/{call_id}", "urgent")
+    elif "whatsapp" in tags:
+        await send_push(session, user_id, f"{caller} wants you on WhatsApp", summary[:140] or "Tap to see the call.", f"/call/{call_id}")
+    else:
+        await send_push(session, user_id, f"AI answered a call from {caller}", summary[:140] or "Tap for the summary", f"/call/{call_id}")
 
 
 async def after_forwarded_call(workflow_run_id: int) -> None:
@@ -521,9 +529,17 @@ async def after_forwarded_call(workflow_run_id: int) -> None:
                 return
             agent = await s.scalar(select(ProductAgentModel).where(ProductAgentModel.public_id == link.default_agent_id)) if link.default_agent_id else None
             caller = ctx.get("original_caller") or ctx.get("caller_number") or "an unknown number"
+            from api.product import conversations as conv
+            from api.product import urgency
+
+            turns = conv.build_transcript((run.logs or {}).get("realtime_feedback_events"))
+            tags = urgency.detect_from_turns(turns)
+            gathered["swarvo_tags"] = tags
             if secs >= 1:  # a call nobody spoke on is not worth a notification
                 m, sec = divmod(int(secs), 60)
-                await notify_call_summary(s, link.user_id, caller, f"{agent.name if agent else 'Your AI'} handled it for {m}:{sec:02d}. Tap to see what was said.", encode_call_id(workflow_run_id))
+                said = urgency.caller_said(turns)
+                body = f"“{said}”" if said else f"{agent.name if agent else 'Your AI'} handled it for {m}:{sec:02d}. Tap to see what was said."
+                await notify_call_summary(s, link.user_id, caller, body, encode_call_id(workflow_run_id), tags)
             workflow = await db_client.get_workflow_by_id(run.workflow_id)
             if workflow is not None and workflow.organization_id is not None:
                 left = float((await CoreWallet().summary(workflow.organization_id)).get("minutes_available") or 0)
