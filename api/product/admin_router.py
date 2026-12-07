@@ -12,7 +12,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 
-from api.db.models import OrganizationModel, UserModel, WorkflowModel, WorkflowRunModel
+from api.db.models import OrganizationModel, TelephonyPhoneNumberModel, UserModel, WorkflowModel, WorkflowRunModel
 from api.constants import DEFAULT_ORG_CONCURRENCY_LIMIT
 from api.product import audit, config, emailer, phone_verify, rates, swarvo_access
 from api.product import ivr as ivr_mod
@@ -91,13 +91,22 @@ async def workspaces(q: str | None = Query(default=None, max_length=80), limit: 
     if q:
         like = f"%{q.strip().lower()}%"
         owners = select(UserModel.id).where(func.lower(UserModel.email).like(like))
-        query = query.where(or_(func.lower(ProductWorkspaceModel.name).like(like), ProductWorkspaceModel.owner_user_id.in_(owners), ProductWorkspaceModel.public_id == q.strip()))
+        conds = [func.lower(ProductWorkspaceModel.name).like(like), ProductWorkspaceModel.owner_user_id.in_(owners), ProductWorkspaceModel.public_id == q.strip()]
+        digits = "".join(ch for ch in q if ch.isdigit())
+        if len(digits) >= 4:  # a phone number: one connected to the account, or the one the customer verified with
+            conds.append(ProductWorkspaceModel.live_org_id.in_(select(TelephonyPhoneNumberModel.organization_id).where(TelephonyPhoneNumberModel.address_normalized.like(f"%{digits}%"))))
+            conds.append(ProductWorkspaceModel.id.in_(select(ProductBillingSettingsModel.workspace_id).where(ProductBillingSettingsModel.verified_phone.like(f"%{digits}%"))))
+        query = query.where(or_(*conds))
     total = await session.scalar(select(func.count()).select_from(query.subquery()))
     rows = (await session.scalars(query.order_by(ProductWorkspaceModel.id.desc()).limit(limit).offset(offset))).all()
     emails = await _owner_emails(session, [w.owner_user_id for w in rows])
     calls = await _calls(session, [w.live_org_id for w in rows])
     agents = dict((await session.execute(select(ProductAgentModel.workspace_id, func.count()).where(ProductAgentModel.workspace_id.in_([w.id for w in rows])).group_by(ProductAgentModel.workspace_id))).all()) if rows else {}
     settings = {s.workspace_id: s for s in (await session.scalars(select(ProductBillingSettingsModel).where(ProductBillingSettingsModel.workspace_id.in_([w.id for w in rows])))).all()} if rows else {}
+    nums: dict[int, list[str]] = {}
+    for org_id, address in (await session.execute(select(TelephonyPhoneNumberModel.organization_id, TelephonyPhoneNumberModel.address).where(
+            TelephonyPhoneNumberModel.organization_id.in_([w.live_org_id for w in rows])).order_by(TelephonyPhoneNumberModel.id))).all() if rows else []:
+        nums.setdefault(org_id, []).append(address)
     out = []
     for w in rows:
         try:
@@ -107,7 +116,7 @@ async def workspaces(q: str | None = Query(default=None, max_length=80), limit: 
         s = settings.get(w.id)
         out.append({"id": w.public_id, "name": w.name, "owner": emails.get(w.owner_user_id), "created": w.created_at, "balance": bal, "agents": agents.get(w.id, 0),
                     "calls": calls.get(w.live_org_id, 0), "phone_verified": bool(s and s.phone_verified_at), "bonus": bool(s and s.signup_bonus_at),
-                    "adopted": w.adopted, "child": w.parent_workspace_id is not None})
+                    "adopted": w.adopted, "child": w.parent_workspace_id is not None, "numbers": nums.get(w.live_org_id, [])[:6]})
     return {"total": total or 0, "workspaces": out, "currency": config.CURRENCY}
 
 

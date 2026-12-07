@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -367,6 +368,44 @@ async def remove_audio(audio_id: str, ctx: Ctx = Depends(require(Perm.AGENTS_WRI
         raise product_error(409, "audio_in_use", f"This recording is used in “{menus[0]}”. Take it out of the menu first.")
     await ctx.session.delete(row)
     await ctx.session.commit()
+
+
+class ImportBody(BaseModel):
+    name: str | None = Field(default=None, max_length=120)
+    flow: dict | None = None
+    settings: dict | None = None
+    start: str | None = None  # a bare flow ({"start", "nodes"}) is accepted too
+    nodes: dict | None = None
+
+
+@router.post("/import", response_model=IvrOut, status_code=201)
+async def import_menu(body: ImportBody, ctx: Ctx = Depends(require(Perm.AGENTS_WRITE))):
+    """Make a menu from a JSON file: all its steps and settings. It starts as a draft. Recordings and phone numbers belong to the account, so they are not carried over."""
+    n = await ctx.session.scalar(select(func.count(ProductIvrModel.id)).where(ProductIvrModel.workspace_id == ctx.workspace.id)) or 0
+    if n >= 25:
+        raise product_error(400, "too_many", "You can have up to 25 menus. Delete one you no longer use.")
+    raw = body.flow if body.flow is not None else ({"start": body.start, "nodes": body.nodes} if body.nodes is not None else None)
+    if not isinstance(raw, dict):
+        raise product_error(400, "bad_menu", "That file has no menu in it. It needs a \"flow\" with a \"start\" step and its \"nodes\".")
+    try:
+        flow = ivr_audio.keep_known(eng.clean(raw), set((await ctx.session.scalars(select(ProductIvrAudioModel.public_id).where(ProductIvrAudioModel.workspace_id == ctx.workspace.id))).all()))
+        mine = {k: v for k, v in (body.settings or {}).items() if k not in ("outbound_number", "ab")}  # these point at this account's own numbers and menus
+        settings = ivr_mod.clean_settings(mine, ivr_mod.settings_of(ProductIvrModel(settings={})))
+    except (eng.FlowError, ValueError, KeyError, TypeError, AttributeError) as e:
+        raise product_error(400, "bad_menu", f"That menu can't be used: {e}")
+    row = ProductIvrModel(public_id=new_public_id("ivr"), workspace_id=ctx.workspace.id, name=(body.name or "Imported menu").strip() or "Imported menu", status="draft", flow=flow, settings=settings)
+    ctx.session.add(row)
+    await ctx.session.commit()
+    return await _out(ctx, row)
+
+
+@router.get("/{ivr_id}/export")
+async def export_menu(ivr_id: str, ctx: Ctx = Depends(get_ctx)):
+    """The menu as a JSON file: its name, steps and settings, ready to import again here or in another account."""
+    row = await _get(ctx, ivr_id)
+    st = {k: v for k, v in ivr_mod.settings_of(row).items() if k not in ("outbound_number", "ab")}
+    return Response(json.dumps({"name": row.name, "flow": row.flow, "settings": st}, indent=2, ensure_ascii=False), media_type="application/json",
+                    headers={"Content-Disposition": 'attachment; filename="menu.json"'})
 
 
 @router.get("/{ivr_id}", response_model=IvrOut)

@@ -325,3 +325,33 @@ async def test_the_platform_owner_can_email_customers_and_resend_is_a_mail_optio
         assert (await client.post("/product/admin/email", json={"audience": "list", "emails": ["nope"], "subject": "Hello there", "message": "Hello"}, headers=owner)).json()["detail"]["code"] == "nobody"
     finally:
         os.environ.pop("PRODUCT_ADMIN_EMAILS", None)
+
+
+async def test_customers_can_be_found_by_a_phone_number(client):
+    import os
+
+    from sqlalchemy import select
+
+    from api.db import models, product_models
+    from api.db.models import UserModel
+
+    await signup(client, "lookup@x.com")
+    await signup(client, "other@x.com")
+    owner = bearer((await signup(client, "boss4@twjlabs.com"))[1])
+    os.environ["PRODUCT_ADMIN_EMAILS"] = "boss4@twjlabs.com"
+    try:
+        async with client.session_factory() as s:
+            (await s.execute(select(UserModel).where(UserModel.email == "boss4@twjlabs.com"))).scalar_one().is_superuser = True
+            u = (await s.execute(select(UserModel).where(UserModel.email == "lookup@x.com"))).scalar_one()
+            w = (await s.execute(select(product_models.ProductWorkspaceModel).where(product_models.ProductWorkspaceModel.owner_user_id == u.id))).scalar_one()
+            cfg = models.TelephonyConfigurationModel(organization_id=w.live_org_id, name="c", provider="plivo", credentials={})
+            s.add(cfg)
+            await s.flush()
+            s.add(models.TelephonyPhoneNumberModel(organization_id=w.live_org_id, telephony_configuration_id=cfg.id, address="+918065493136", address_normalized="+918065493136", address_type="pstn"))
+            await s.commit()
+        for q in ("+91 80654 93136", "8065493136", "493136"):
+            got = (await client.get("/product/admin/workspaces", params={"q": q}, headers=owner)).json()
+            assert got["total"] == 1 and got["workspaces"][0]["owner"] == "lookup@x.com" and got["workspaces"][0]["numbers"] == ["+918065493136"], q
+        assert (await client.get("/product/admin/workspaces", params={"q": "9999999"}, headers=owner)).json()["total"] == 0
+    finally:
+        os.environ.pop("PRODUCT_ADMIN_EMAILS", None)

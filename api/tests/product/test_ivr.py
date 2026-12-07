@@ -662,3 +662,26 @@ async def test_a_call_comes_with_a_transcript(client):
     calls = (await client.get(f"/product/ivr/{pid}/calls", headers=h)).json()
     d = (await client.get(f"/product/ivr/calls/{calls[0]['id']}", headers=h)).json()
     assert d["transcript"].startswith("Menu (Main menu): Thank you") and "Caller pressed: 1" in d["transcript"] and d["steps"][0]["said"]
+
+
+@pytest.mark.asyncio
+async def test_a_menu_can_be_exported_and_imported_from_a_json_file(client):
+    h = bearer((await signup(client, "json@x.com"))[1])
+    pid = (await client.post("/product/ivr", json={"name": "Front desk"}, headers=h)).json()["id"]
+    await client.patch(f"/product/ivr/{pid}", json={"settings": {"language": "hi-IN", "max_seconds": 600, "paused_message": "Back soon."}}, headers=h)
+    exported = (await client.get(f"/product/ivr/{pid}/export", headers=h)).json()
+    assert exported["name"] == "Front desk" and exported["flow"]["start"] and exported["settings"]["language"] == "hi-IN" and "outbound_number" not in exported["settings"]
+
+    made = (await client.post("/product/ivr/import", json=exported, headers=h)).json()
+    assert made["status"] == "draft" and made["name"] == "Front desk" and made["flow"] == exported["flow"] and made["settings"]["max_seconds"] == 600 and made["settings"]["language"] == "hi-IN"
+    assert made["id"] != pid and made["problems"] == []
+    bare = (await client.post("/product/ivr/import", json={"start": exported["flow"]["start"], "nodes": exported["flow"]["nodes"], "name": "Bare"}, headers=h)).json()
+    assert bare["name"] == "Bare" and bare["flow"]["start"] == exported["flow"]["start"]
+    # account-specific settings are left out, and a broken file is refused with a reason
+    other = (await client.post("/product/ivr/import", json={**exported, "settings": {**exported["settings"], "outbound_number": "num_x", "ab": {"with": pid}}}, headers=h)).json()
+    assert other["settings"]["outbound_number"] is None and other["settings"]["ab"] is None
+    for bad in ({}, {"flow": {"start": "a", "nodes": {"a": {"type": "transfer", "number": "123"}}}}, {"flow": {"start": "zzz", "nodes": {}}}, {"flow": "nope"}):
+        r = await client.post("/product/ivr/import", json=bad, headers=h)
+        assert r.status_code in (400, 422), (bad, r.text)
+    assert (await client.post("/product/ivr/import", json={"flow": {"start": "a", "nodes": {"a": {"type": "transfer", "number": "123"}}}}, headers=h)).json()["detail"]["code"] == "bad_menu"
+    assert (await client.get(f"/product/ivr/{pid}/export", headers=bearer((await signup(client, "n@x.com"))[1]))).status_code == 404

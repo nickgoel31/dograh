@@ -10,7 +10,7 @@ import { AccountControls, TeamRoles, type AccountInfo } from '@/components/Admin
 
 /** The owner's view of every customer. Only the platform owner account sees this; the server checks it again on every request. */
 interface Overview { users: number; workspaces: number; new_workspaces_7d: number; agents: number; live_agents: number; calls_24h: number; calls_7d: number; bonus_given: number; bonus_limit: number; phone_verified: number; currency: string }
-interface Row { id: string; name: string; owner: string | null; created: string | null; balance: number | null; agents: number; calls: number; phone_verified: boolean; bonus: boolean; adopted: boolean; child: boolean }
+interface Row { id: string; name: string; owner: string | null; created: string | null; balance: number | null; agents: number; calls: number; phone_verified: boolean; bonus: boolean; adopted: boolean; child: boolean; numbers?: string[] }
 interface Detail { account?: AccountInfo; voice_pulse?: number; ivr_pulse?: number | null; swarvo_tts?: boolean; id: string; name: string; created: string | null; adopted: boolean; currency: string; balance: number; minutes_available: number; month_minutes: number; month_spend: number; calls_30d: number; phone_verified: boolean; verified_phone: string | null; bonus_given: boolean; members: { email: string; role: string }[]; agents: { id: string; name: string; status: string; voice: string | null }[] }
 const say = (e: unknown) => toast.error(e instanceof Error ? e.message : 'Something went wrong. Please try again.')
 const money = (n: number | null | undefined, cur = 'INR') => (n == null ? '—' : new Intl.NumberFormat('en-IN', { style: 'currency', currency: cur, maximumFractionDigits: 2 }).format(n))
@@ -248,7 +248,7 @@ export default function AdminPage() {
 
       <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <h2 className="text-[15px] font-semibold">Customers</h2>
-        <SearchPill value={q} onChange={setQ} placeholder="Search name, email or id" className="sm:max-w-xs" />
+        <SearchPill value={q} onChange={setQ} placeholder="Search name, email, phone number or id" className="sm:max-w-xs" />
       </div>
       <Card className="mt-3 overflow-hidden p-0">
         {list.isLoading ? <TableSkeleton rows={6} /> : rows.length === 0 ? <div className="p-8 text-center text-soft">No customers match.</div> : (
@@ -258,7 +258,7 @@ export default function AdminPage() {
               <tbody>{rows.map((r) => (
                 <tr key={r.id} onClick={() => setOpen(r.id)} className="cursor-pointer border-b last:border-0 transition hover:bg-muted">
                   <td className="px-4 py-3"><div className="font-medium">{r.name}</div><div className="mt-0.5 flex gap-1.5">{r.adopted && <Badge>Classic</Badge>}{r.child && <Badge>Sub-account</Badge>}{!r.phone_verified && !r.adopted && <Badge tone="accent">Number not verified</Badge>}</div></td>
-                  <td className="px-4 py-3 text-soft">{r.owner ?? '—'}</td>
+                  <td className="px-4 py-3 text-soft">{r.owner ?? '—'}{!!r.numbers?.length && <div className="num mt-0.5 text-xs">{r.numbers.join(' · ')}</div>}</td>
                   <td className="num px-4 py-3 text-right">{money(r.balance, list.data?.currency)}</td>
                   <td className="num px-4 py-3 text-right">{r.agents}</td>
                   <td className="num px-4 py-3 text-right">{r.calls}</td>

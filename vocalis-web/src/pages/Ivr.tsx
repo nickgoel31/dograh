@@ -32,6 +32,16 @@ export function IvrOverviewPage() {
   const [name, setName] = React.useState('')
   const [starter, setStarter] = React.useState(true)
   const [busy, setBusy] = React.useState(false)
+  const fileRef = React.useRef<HTMLInputElement>(null)
+  const importFile = async (f: File | null) => {
+    if (!f) return
+    try {
+      const data = JSON.parse(await f.text())
+      const r = await ivrApi.importJson({ ...data, name: data?.name || f.name.replace(/\.json$/i, '') })
+      qc.invalidateQueries({ queryKey: ['ivrs'] }); toast.success('Menu imported as a draft. Check it, then go live.'); nav(`/ivr/${r.id}`)
+    } catch (e) { toast.error(e instanceof SyntaxError ? 'That file isn’t valid JSON.' : e instanceof Error ? e.message : 'Could not import that file.') }
+    if (fileRef.current) fileRef.current.value = ''
+  }
   const create = async () => {
     setBusy(true)
     try { const r = await ivrApi.create(name.trim() || 'Main menu', starter); qc.invalidateQueries({ queryKey: ['ivrs'] }); nav(`/ivr/${r.id}`) } catch (e) { say(e) } finally { setBusy(false) }
@@ -39,7 +49,7 @@ export function IvrOverviewPage() {
   const o = stats.data?.outcomes ?? {}
   return (
     <>
-      <PageHeader title="Swarvo IVR" subtitle="Phone menus that answer every call: press 1 for sales, 2 for support, or let an AI agent take over." actions={<Button variant="primary" onClick={() => setOpen(true)}><Plus size={15} />New menu</Button>} />
+      <PageHeader title="Swarvo IVR" subtitle="Phone menus that answer every call: press 1 for sales, 2 for support, or let an AI agent take over." actions={<><input ref={fileRef} type="file" accept="application/json,.json" className="hidden" onChange={(e) => importFile(e.target.files?.[0] ?? null)} /><Button onClick={() => fileRef.current?.click()}>Import JSON</Button><Button variant="primary" onClick={() => setOpen(true)}><Plus size={15} />New menu</Button></>} />
       <div className="mb-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard label="Menus" value={stats.data?.menus ?? 0} loading={stats.isPending} />
         <StatCard label="Calls answered" value={stats.data?.calls ?? 0} loading={stats.isPending} />
@@ -325,6 +335,7 @@ export function IvrBuilderPage() {
         <div className="ml-auto flex flex-wrap items-center gap-2">
           {issues.length > 0 && <span className="rounded-full bg-bad/10 px-2.5 py-1 text-xs font-medium text-bad" title={issues.join('\n')}>{issues.length} to fix</span>}
           {dirty && <span className="text-xs text-soft">Unsaved changes</span>}
+          <Button variant="ghost" size="sm" onClick={async () => { try { const b = await ivrApi.exportJson(ivr.id); const u = URL.createObjectURL(b); const a = document.createElement('a'); a.href = u; a.download = `${(name || 'menu').replace(/[^\w-]+/g, '-')}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(u), 3000) } catch (e) { say(e) } }}>Export JSON</Button>
           <Button variant="ghost" size="sm" onClick={() => setPanel((p) => !p)} aria-pressed={panel}>{panel ? 'Hide panel' : 'Show panel'}</Button>
           <Button variant="secondary" disabled={!dirty || busy} onClick={save}>{busy ? 'Saving…' : dirty ? 'Save changes' : 'Saved'}</Button>
           {ivr.status === 'live' ? <Button variant="secondary" onClick={() => go('paused')}>Pause</Button> : <Button variant="primary" onClick={() => go('live')}>Go live</Button>}
