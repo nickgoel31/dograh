@@ -188,7 +188,7 @@ def step(flow: dict, node_id: str, *, vars: dict | None = None, is_open=lambda _
             prompt = fill(n["say"], vars)
             if tries:
                 out.say.append(n.get("invalid") or DEFAULT_INVALID)
-            out.then = {"kind": "gather", "node": cur, "prompt": prompt, "audio": n.get("audio"), "digits": bool(opts), "speech": bool(n.get("speech")), "num_digits": 1 if opts and not n["keywords"] and all(len(d) == 1 for d in opts) else 0, "tries": tries}
+            out.then = {"kind": "gather", "node": cur, "prompt": prompt, "audio": n.get("audio"), "digits": bool(opts), "speech": bool(n.get("speech")), "num_digits": 1 if opts and all(len(d) == 1 for d in opts) else 0, "tries": tries}
             return out
         elif t == "collect":
             out.then = {"kind": "gather", "node": cur, "prompt": fill(n["say"], vars), "audio": n.get("audio"), "digits": True, "speech": False, "num_digits": n["digits"], "tries": tries, "collect": n["var"]}
@@ -298,7 +298,7 @@ def to_xml(s: Step, *, voice: str, language: str, url, caller_id: str = "", left
     if kind == "gather":
         types = " ".join(x for x, on in (("dtmf", a["digits"]), ("speech", a["speech"])) if on) or "dtmf"
         nd = f' numDigits="{a["num_digits"]}"' if a.get("num_digits") else ' finishOnKey="#"'
-        body = (f'<GetInput action={quoteattr(url("input", a["node"], a["tries"]))} method="POST" inputType="{types}" executionTimeout="8" digitEndTimeout="3"'
+        body = (f'<GetInput action={quoteattr(url("input", a["node"], a["tries"]))} method="POST" inputType="{types}" executionTimeout="8" digitEndTimeout="2"'
                 f' speechEndTimeout="2" language={quoteattr(lang_in)}{nd}>{say}{_prompt(a, voice, language, audio_url, pro)}</GetInput>')
         # no input at all: Plivo runs the next element, which asks again
         return f'<Response>{body}<Redirect method="POST">{escape(url("noinput", a["node"], a["tries"]))}</Redirect></Response>'
