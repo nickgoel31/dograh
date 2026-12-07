@@ -31,7 +31,7 @@ Sentences are max **600 characters**. `{{name}}` placeholders are filled in at c
 
 | type | fields | notes |
 |---|---|---|
-| `menu` | `say` (required), `options`, `keywords`, `retries`, `invalid`, `on_fail`, `agent_id`, `speech` | Needs at least one option, keyword, or `agent_id`. |
+| `menu` | `say` (required), `options`, `retries`, `invalid`, `on_fail` | Needs at least one option. Callers press keys; spoken words are not listened to. |
 | `say` | `say` (required), `next` | Speaks, then goes to `next`. No `next` = call ends. |
 | `hours` | `open`, `closed` | No speech. Picks by the menu's business hours. **Both are required to go live.** |
 | `collect` | `say` (required), `digits`, `var`, `next` | Caller types digits. |
@@ -42,12 +42,9 @@ Sentences are max **600 characters**. `{{name}}` placeholders are filled in at c
 
 ### `menu`
 - `options`: `{ "1": "sales", "2": "support", "0": "front" }`. Keys are one of `0-9`, `*`, `#`. Value is a step id.
-- `keywords`: `{ "price, pricing, cost": "sales" }`. Words the caller can say instead of pressing a key. Lowercased, max 120 characters per group. Needs `speech` on (it is on by default when keywords exist).
 - `retries`: 0-5, default 2. How many times to repeat when the caller presses nothing or something wrong.
 - `invalid`: max 200 characters, what to say on a wrong key. Default: "Sorry, I didn't get that."
 - `on_fail`: step id to go to after the retries run out. If missing, the call ends.
-- `agent_id`: id of an AI voice agent that catches anything the menu doesn't match (max 40). Make sure it exists in the account, because the file can't check it.
-- `speech`: true/false. Lets the caller speak as well as press keys.
 
 ### `collect`
 - `digits`: 1-20, default 4.
@@ -132,12 +129,9 @@ Other limits: max 25 menus per file, 60 steps per menu, 25 steps in a row withou
         "label": "Main menu",
         "say": "Welcome to City Clinic. Press 1 to book an appointment, 2 for lab reports, 3 to talk to reception, or 9 to hear this again.",
         "options": { "1": "book", "2": "report", "3": "desk", "9": "main" },
-        "keywords": { "appointment, book, booking": "book", "report, reports, lab": "report" },
         "retries": 2,
         "invalid": "Sorry, I didn't get that.",
-        "on_fail": "desk",
-        "agent_id": "",
-        "speech": true
+        "on_fail": "desk"
       },
       "book": { "type": "agent", "label": "AI booking", "say": "One moment, connecting you to our booking assistant.", "agent_id": "REPLACE_WITH_AGENT_ID" },
       "report": { "type": "collect", "label": "Report number", "say": "Please type your 6 digit report number, then wait.", "digits": 6, "var": "reportno", "next": "report_say" },
@@ -155,7 +149,7 @@ Other limits: max 25 menus per file, 60 steps per menu, 25 steps in a row withou
 - Keep sentences short and spoken. No emojis or symbols. Write digits as words if they must be read aloud.
 - Every step must be reachable from `start`, and every menu needs an `on_fail` so callers aren't dropped.
 - For Hindi, set `language: "hi-IN"` with `Polly.Aditi` or `Polly.Kajal`, and write the sentences in Devanagari or romanised Hindi.
-- Don't invent `agent_id` values: use a placeholder and set the real agent in the builder (the `agent` step and `agent_id` on menus must have one, so import with a placeholder and change it, or use a `transfer` step instead).
+- Don't invent `agent_id` values: use a placeholder and set the real agent in the builder, or use a `transfer` step instead.
 - Never include `audio`, `outbound_number`, or `ab`.
 
 ## 8. Not supported yet (ideas, don't use in files)

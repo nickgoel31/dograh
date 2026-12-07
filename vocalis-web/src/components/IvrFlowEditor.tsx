@@ -331,16 +331,12 @@ export function StepEditor({ id, flow, agents, onChange, onRemove }: { id: strin
   if (!n) return <p className="text-sm text-soft">Click a step to edit it.</p>
   const Icon = ICON[n.type]
   const set = (p: Partial<IvrNode>) => { onChange((f) => { f.nodes[id] = { ...f.nodes[id], ...p } }) }
-  const opts = Object.entries(n.options ?? {}), kws = Object.entries(n.keywords ?? {})
+  const opts = Object.entries(n.options ?? {})
   const rekey = (m: Record<string, string>, from: string, to: string) => Object.fromEntries(Object.entries(m).map(([k, v]) => (k === from ? [to, v] : [k, v])))
   const addKey = () => onChange((f) => {
     const cur = f.nodes[id]; const free = DIGITS.find((d) => !(d in (cur.options ?? {}))); if (!free) return
     const c = newId(); f.nodes[c] = { type: 'say', label: `Option ${free}`, say: `You pressed ${free}.`, next: null }
     f.nodes[id] = { ...cur, options: { ...(cur.options ?? {}), [free]: c } }
-  })
-  const addWords = () => onChange((f) => {
-    const cur = f.nodes[id]; const c = newId(); f.nodes[c] = { type: 'say', label: 'When they say it', say: 'Okay.', next: null }
-    f.nodes[id] = { ...cur, keywords: { ...(cur.keywords ?? {}), [`word${Object.keys(cur.keywords ?? {}).length + 1}`]: c } }
   })
   return (
     <div className="space-y-4">
@@ -356,15 +352,8 @@ export function StepEditor({ id, flow, agents, onChange, onRemove }: { id: strin
               <span className="min-w-0 flex-1 truncate text-[13px] text-soft">goes to <b className="text-ink">{flow.nodes[target] ? nameOf(flow.nodes[target]) : '—'}</b></span>
               <button type="button" onClick={() => onChange((f) => { const o = { ...(f.nodes[id].options ?? {}) }; delete o[k]; f.nodes[id] = { ...f.nodes[id], options: o } })} className="rounded-md p-1.5 text-soft hover:bg-muted hover:text-bad" aria-label="Remove key"><Trash2 size={14} /></button></div>))}</div>
           <Button size="sm" variant="ghost" className="mt-1" onClick={addKey}><Plus size={13} />Add a key</Button></div>
-        <div><div className="mb-1.5 text-[13px] font-medium">Or when they say a word <span className="font-normal text-soft">(callers can also speak)</span></div>
-          <div className="space-y-1.5">{kws.map(([k, target], i) => (
-            <div key={i} className="flex items-center gap-2"><Input className="flex-1" value={k.startsWith('word') && /^word\d+$/.test(k) ? '' : k} placeholder="sales, price, buy" onChange={(e) => onChange((f) => { f.nodes[id] = { ...f.nodes[id], keywords: rekey(f.nodes[id].keywords ?? {}, k, e.target.value || k) } })} aria-label="Words" />
-              <span className="shrink-0 text-xs text-soft">→ {flow.nodes[target] ? short(nameOf(flow.nodes[target]), 14) : '—'}</span>
-              <button type="button" onClick={() => onChange((f) => { const o = { ...(f.nodes[id].keywords ?? {}) }; delete o[k]; f.nodes[id] = { ...f.nodes[id], keywords: o } })} className="rounded-md p-1.5 text-soft hover:bg-muted hover:text-bad" aria-label="Remove words"><Trash2 size={14} /></button></div>))}</div>
-          <Button size="sm" variant="ghost" className="mt-1" onClick={addWords}><Plus size={13} />Add words</Button></div>
         <details className="rounded-xl border p-3 text-[13px]"><summary className="cursor-pointer font-medium">More options</summary>
           <div className="mt-3 space-y-3">
-            <Field label="If they say something else, let an AI agent answer"><Select value={n.agent_id ?? ''} onChange={(e) => set({ agent_id: e.target.value || null })}><option value="">No, ask again</option>{agents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</Select></Field>
             <Field label="How many times to ask again"><Input type="number" min={0} max={5} value={n.retries ?? 2} onChange={(e) => set({ retries: Number(e.target.value) })} /></Field>
             <Field label="What to say when they don’t get it right"><Input value={n.invalid ?? ''} onChange={(e) => set({ invalid: e.target.value })} placeholder="Sorry, I didn’t get that." /></Field>
           </div></details>

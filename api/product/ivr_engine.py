@@ -3,7 +3,7 @@
 A flow is {"start": "n1", "nodes": {"n1": {...}, ...}}. Any step that speaks can carry "audio": a recording id (rec_...) the person made or uploaded;
 callers hear that recording instead of the voice reading "say". Each node has a "type":
 
-    menu       say, options {"1": node}, keywords {"sales, pricing": node}, retries, invalid, on_fail (node), agent_id (AI catches what the menu does not)
+    menu       say, options {"1": node} (keys the caller presses), retries, invalid, on_fail (node)
     say        say, next
     hours      open (node), closed (node)             -> picks by the IVR's business hours
     collect    say, digits (how many), var, next      -> keeps what the caller typed, as {{var}}
@@ -79,15 +79,10 @@ def clean(flow: dict) -> dict:
                 if str(d) not in list("0123456789*#") or str(target) not in ids:
                     continue
                 opts[str(d)] = str(target)
-            kws = {}
-            for words, target in (n.get("keywords") or {}).items():
-                w = ", ".join(sorted({x.strip().lower() for x in str(words).split(",") if x.strip()}))[:120]
-                if w and str(target) in ids:
-                    kws[w] = str(target)
-            out.update(options=opts, keywords=kws, retries=max(0, min(int(n.get("retries", 2) or 0), 5)), invalid=_text(n.get("invalid"), 200),
-                       on_fail=link("on_fail"), agent_id=_text(n.get("agent_id"), 40) or None, speech=bool(n.get("speech", bool(kws) or bool(n.get("agent_id")))))
-            if not opts and not kws and not out["agent_id"]:
-                raise FlowError(f"Step “{out['label'] or key}”: add at least one choice, or let an AI agent take over.")
+            out.update(options=opts, keywords={}, retries=max(0, min(int(n.get("retries", 2) or 0), 5)), invalid=_text(n.get("invalid"), 200),
+                       on_fail=link("on_fail"), agent_id=None, speech=False)
+            if not opts:
+                raise FlowError(f"Step “{out['label'] or key}”: add at least one key the caller can press.")
         elif t == "say":
             out.update(say=_text(n.get("say")), audio=_audio(n), next=link("next"))
             if not out["say"] and not out["audio"]:

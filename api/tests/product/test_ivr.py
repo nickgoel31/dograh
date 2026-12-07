@@ -49,8 +49,6 @@ def test_open_goes_to_the_menu_and_closed_to_voicemail_path():
 
 def test_pressing_digits_and_saying_words():
     assert eng.answer(FLOW, "main", digits="1").say == ["Sales here.", "Goodbye."]
-    assert eng.answer(FLOW, "main", speech="what is your pricing please").say[0] == "Sales here."
-    assert eng.answer(FLOW, "main", speech="two").then["kind"] == "dial"  # "two" is the digit 2
     assert eng.answer(FLOW, "main", digits="9", tries=0).then["tries"] == 1  # wrong key: asks again
     again = eng.answer(FLOW, "main", digits="9", tries=0)
     assert again.say == [eng.DEFAULT_INVALID]
@@ -58,11 +56,10 @@ def test_pressing_digits_and_saying_words():
     assert last.say == ["Goodbye."] and last.then["kind"] == "hangup"
 
 
-def test_ai_agent_catches_what_the_menu_does_not_understand():
-    f = eng.clean({"start": "m", "nodes": {"m": {"type": "menu", "say": "How can I help?", "options": {"1": "m"}, "agent_id": "agt_123", "retries": 0}}})
-    assert f["nodes"]["m"]["speech"] is True
-    st = eng.answer(f, "m", speech="I want to change my booking")
-    assert st.then == {"kind": "agent", "node": "m", "agent_id": "agt_123"}
+def test_menus_only_listen_for_keys():
+    f = eng.clean({"start": "m", "nodes": {"m": {"type": "menu", "say": "Hi", "options": {"1": "m"}, "keywords": {"a": "m"}, "agent_id": "agt_1"}}})
+    n = f["nodes"]["m"]
+    assert n["keywords"] == {} and n["speech"] is False and n["agent_id"] is None
 
 
 def test_collect_keeps_digits_and_reads_them_back():
@@ -89,7 +86,7 @@ def test_menus_with_dead_ends_are_flagged():
 def test_plivo_xml_shapes():
     g = xml_of(eng.step(FLOW, "main"))
     gi = g.find("GetInput")
-    assert gi.get("inputType") == "dtmf speech" and gi.get("numDigits") == "1" and gi.get("action").endswith("tries=0")  # Plivo writes both input types with a space
+    assert gi.get("inputType") == "dtmf" and gi.get("numDigits") == "1" and gi.get("action").endswith("tries=0")
     # Plivo waits for our answer to the key press only when `redirect` is left at its default (true); "false" sends the key in the background and runs the next step, which asked again
     assert gi.get("redirect") is None
     assert gi.find("Speak").get("voice") == "Polly.Aditi" and g.find("Redirect") is not None  # asks again if nobody answers
