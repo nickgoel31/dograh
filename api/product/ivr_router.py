@@ -212,6 +212,8 @@ class SpeakIn(BaseModel):
     text: str = Field(min_length=1, max_length=600)
     voice: str
     language: str
+    speed: int = Field(100, ge=70, le=130)
+    volume: int = Field(0, ge=-6, le=6)
 
 
 @router.post("/speech")
@@ -223,7 +225,7 @@ async def simulator_speech(body: SpeakIn, ctx: Ctx = Depends(get_ctx)):
     if body.voice not in {v["id"] for v in ivr_mod.VOICES} or body.language not in ivr_mod.LANGUAGES:
         raise product_error(400, "bad_voice", "Choose one of the voices in the list.")
     await rate_limit.enforce(f"ivrspeech:{ctx.workspace.id}", 300, 3600, "That's a lot of tries. Please wait a few minutes.")
-    audio = await ivr_preview.speech(ctx.session, body.voice, ivr_mod.speak_language(body.voice, body.language), body.text)
+    audio = await ivr_preview.speech(ctx.session, body.voice, ivr_mod.speak_language(body.voice, body.language), body.text, speed=body.speed, volume=body.volume)
     if audio is None:
         raise product_error(503, "no_voice", "The voice preview isn't set up. The words are shown as text; use “Call me” to hear them.")
     return Response(content=audio, media_type="audio/mpeg", headers={"Cache-Control": "private, max-age=86400"})

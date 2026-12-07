@@ -265,34 +265,41 @@ def after_record(flow: dict, node_id: str, *, vars=None, is_open=lambda _h: True
 
 
 # ---------------- Plivo XML ----------------
-def _speak(text: str, voice: str, language: str) -> str:
-    return f"<Speak voice={quoteattr(voice)} language={quoteattr(language)}>{escape(text)}</Speak>" if text.strip() else ""
+def prosody(speed: int = 100, volume: int = 0) -> str:
+    """The speaking style as a <prosody> opening tag (speed in %, volume in dB), or nothing when both are normal."""
+    parts = ([f'rate="{int(speed)}%"'] if int(speed or 100) != 100 else []) + ([f'volume="{int(volume):+d}dB"'] if int(volume or 0) else [])
+    return f"<prosody {' '.join(parts)}>" if parts else ""
 
 
-def _play(item, voice: str, language: str, audio_url) -> str:
+def _speak(text: str, voice: str, language: str, pro: str = "") -> str:
+    inner = f"{pro}{escape(text)}</prosody>" if pro else escape(text)
+    return f"<Speak voice={quoteattr(voice)} language={quoteattr(language)}>{inner}</Speak>" if text.strip() else ""
+
+
+def _play(item, voice: str, language: str, audio_url, pro: str = "") -> str:
     """A sentence the voice reads, or the person's own recording (played from its address; if there is none, the typed words are read instead)."""
     if isinstance(item, dict):
         addr = audio_url(item["audio"]) if audio_url else ""
-        return f"<Play>{escape(addr)}</Play>" if addr else _speak(item.get("text") or "", voice, language)
-    return _speak(item, voice, language)
+        return f"<Play>{escape(addr)}</Play>" if addr else _speak(item.get("text") or "", voice, language, pro)
+    return _speak(item, voice, language, pro)
 
 
-def _prompt(a: dict, voice: str, language: str, audio_url) -> str:
-    return _play({"audio": a["audio"], "text": a["prompt"]} if a.get("audio") else a["prompt"], voice, language, audio_url)
+def _prompt(a: dict, voice: str, language: str, audio_url, pro: str = "") -> str:
+    return _play({"audio": a["audio"], "text": a["prompt"]} if a.get("audio") else a["prompt"], voice, language, audio_url, pro)
 
 
-def to_xml(s: Step, *, voice: str, language: str, url, caller_id: str = "", left: int | None = None, audio_url=None, speak_language: str | None = None) -> str:
+def to_xml(s: Step, *, voice: str, language: str, url, caller_id: str = "", left: int | None = None, audio_url=None, speak_language: str | None = None, pro: str = "") -> str:
     """Plivo XML for a Step. `url(kind, node, tries)` makes the signed callback address for what happens next.
     `left` is how many seconds the call may still last (the menu's time limit): transfers and recordings never run past it."""
     lang_in, language = language, speak_language or language  # Speak in the voice's own language; listen in the menu's
-    say = "".join(_play(t, voice, language, audio_url) for t in s.say)
+    say = "".join(_play(t, voice, language, audio_url, pro) for t in s.say)
     a = s.then
     kind = a["kind"]
     if kind == "gather":
         types = " ".join(x for x, on in (("dtmf", a["digits"]), ("speech", a["speech"])) if on) or "dtmf"
         nd = f' numDigits="{a["num_digits"]}"' if a.get("num_digits") else ' finishOnKey="#"'
         body = (f'<GetInput action={quoteattr(url("input", a["node"], a["tries"]))} method="POST" inputType="{types}" executionTimeout="8" digitEndTimeout="3"'
-                f' speechEndTimeout="2" language={quoteattr(lang_in)}{nd}>{say}{_prompt(a, voice, language, audio_url)}</GetInput>')
+                f' speechEndTimeout="2" language={quoteattr(lang_in)}{nd}>{say}{_prompt(a, voice, language, audio_url, pro)}</GetInput>')
         # no input at all: Plivo runs the next element, which asks again
         return f'<Response>{body}<Redirect method="POST">{escape(url("noinput", a["node"], a["tries"]))}</Redirect></Response>'
     if kind == "dial":
@@ -301,7 +308,7 @@ def to_xml(s: Step, *, voice: str, language: str, url, caller_id: str = "", left
         return f'<Response>{say}<Dial action={quoteattr(url("dial", a["node"], 0))} method="POST" timeout="30"{cid}{limit}><Number>{escape(a["number"])}</Number></Dial></Response>'
     if kind == "record":
         longest = min(a["seconds"], max(left, 1)) if left is not None else a["seconds"]
-        return (f'<Response>{say}{_prompt(a, voice, language, audio_url)}<Record action={quoteattr(url("record", a["node"], 0))} method="POST" maxLength="{longest}"'
+        return (f'<Response>{say}{_prompt(a, voice, language, audio_url, pro)}<Record action={quoteattr(url("record", a["node"], 0))} method="POST" maxLength="{longest}"'
                 f' playBeep="true" finishOnKey="#" redirect="true"/></Response>')
     if kind == "agent":
         return f'<Response>{say}<Redirect method="POST">{escape(url("agent", a["node"], 0))}</Redirect></Response>'

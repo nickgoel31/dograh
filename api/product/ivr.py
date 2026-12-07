@@ -50,7 +50,7 @@ def speak_language(voice: str, language: str) -> str:
     native = next((v["native"] for v in VOICES if v["id"] == voice), [language])
     return language if language in native else native[0]
 LANGUAGES = {"en-IN": "English (India)", "hi-IN": "Hindi", "en-US": "English (US)", "en-GB": "English (UK)", "en-AU": "English (Australia)"}
-DEFAULT_SETTINGS = {"voice": "Polly.Aditi", "language": "en-IN", "pulse": 60, "hours": None, "max_seconds": None, "outbound_number": None, "ab": None, "paused_message": "Sorry, this line isn't taking calls right now. Please try again later."}
+DEFAULT_SETTINGS = {"voice": "Polly.Aditi", "language": "en-IN", "speed": 100, "volume": 0, "pulse": 60, "hours": None, "max_seconds": None, "outbound_number": None, "ab": None, "paused_message": "Sorry, this line isn't taking calls right now. Please try again later."}
 AB_GOALS = {"transferred": "Reached a person", "agent": "Reached the AI agent", "voicemail": "Left a message", "hangup": "Listened to the end"}
 LIVE_FOR = timedelta(seconds=90)  # a call with no step for this long is over; it is billed then
 
@@ -91,6 +91,14 @@ def clean_settings(raw: dict, current: dict) -> dict:
         if raw["language"] not in LANGUAGES:
             raise eng.FlowError("Choose one of the listed languages.")
         s["language"] = raw["language"]
+    if "speed" in raw:
+        if not isinstance(raw["speed"], int) or not 70 <= raw["speed"] <= 130:
+            raise eng.FlowError("Speaking speed is between 70% and 130%.")
+        s["speed"] = raw["speed"]
+    if "volume" in raw:
+        if not isinstance(raw["volume"], int) or not -6 <= raw["volume"] <= 6:
+            raise eng.FlowError("Volume is between -6 and +6.")
+        s["volume"] = raw["volume"]
     if "pulse" in raw:
         if int(raw["pulse"]) not in (30, 60):
             raise eng.FlowError("Billing is either every 30 seconds or every 60 seconds.")
@@ -176,7 +184,7 @@ def audio_address(base: str, rid: str) -> str:
 def xml(step: eng.Step, settings: dict, base: str, pid: str, caller_id: str = "", left: int | None = None) -> str:
     return '<?xml version="1.0" encoding="UTF-8"?>' + eng.to_xml(step, voice=settings["voice"], language=settings["language"], url=make_url(base, pid), caller_id=caller_id, left=left,
                                                                     speak_language=speak_language(settings["voice"], settings["language"]),
-                                                                    audio_url=lambda rid: audio_address(base, rid))
+                                                                    audio_url=lambda rid: audio_address(base, rid), pro=eng.prosody(settings.get("speed", 100), settings.get("volume", 0)))
 
 
 def say_and_hangup(text: str, settings: dict | None = None) -> str:

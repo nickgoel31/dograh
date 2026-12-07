@@ -89,6 +89,7 @@ function Tester({ ivr, flow, dirty }: { ivr: Ivr; flow: IvrFlow; dirty: boolean 
   const [cur, setCur] = React.useState<IvrStep['then'] | null>(null)
   const [tries, setTries] = React.useState(0)
   const [word, setWord] = React.useState('')
+  const [typed, setTyped] = React.useState('')
   const [open, setOpen] = React.useState(true)
   const [phone, setPhone] = React.useState(() => { try { return localStorage.getItem('ivr-test-number') ?? '' } catch { return '' } })
   const [mine, setMine] = React.useState(false)
@@ -128,10 +129,16 @@ function Tester({ ivr, flow, dirty }: { ivr: Ivr; flow: IvrFlow; dirty: boolean 
     setTalking(true)
     try { for (const it of items) { let go = true
       if ('url' in it) go = await playUrl(it.url)
-      else if (it.text.trim() && voiceOk.current) { try { go = await playBlob(await ivrApi.speech(it.text, ivr.settings.voice, ivr.settings.language)) } catch { voiceOk.current = false; toast.message('The voice preview isn’t available right now, so the words show as text. Use “Call me” to hear them.') } }
+      else if (it.text.trim() && voiceOk.current) { try { go = await playBlob(await ivrApi.speech(it.text, ivr.settings.voice, ivr.settings.language, ivr.settings.speed ?? 100, ivr.settings.volume ?? 0)) } catch { voiceOk.current = false; toast.message('The voice preview isn’t available right now, so the words show as text. Use “Call me” to hear them.') } }
       if (!go) break } } finally { setTalking(false) }
   }
   const urlOf = (id: string) => audio.data?.find((a) => a.id === id)?.url
+  /** On a number-typing step the keys pile up until it has all its digits (or # is pressed), like a real phone. */
+  const press = (d: string) => {
+    if (!cur?.collect) { void run({ node: cur?.node, digits: d, tries }, `Pressed ${d}`); return }
+    const next = d === '#' ? typed : typed + d
+    if (d === '#' || next.length >= (cur.num_digits || 1)) { setTyped(''); void run({ node: cur.node, digits: next, tries }, `Typed ${next}`) } else setTyped(next)
+  }
   const run = async (b: Parameters<typeof ivrApi.simulate>[1], youSaid?: string) => {
     stopAll()
     if (b.digits) keyTone(b.digits)
@@ -187,7 +194,8 @@ function Tester({ ivr, flow, dirty }: { ivr: Ivr; flow: IvrFlow; dirty: boolean 
           </div>
         ) : !cur || cur.kind !== 'gather' ? <Button className="mt-3 w-full" variant="secondary" onClick={start}><Phone size={14} />{log.length ? 'Start again' : 'Start'}</Button> : (
           <div className="mt-3 space-y-2">
-            {cur.digits && <div className="mx-auto grid max-w-[220px] grid-cols-3 gap-2">{['1', '2', '3', '4', '5', '6', '7', '8', '9', '*', '0', '#'].map((d) => <Button key={d} variant="secondary" className="h-12 rounded-full text-lg" onClick={() => run({ node: cur.node, digits: d, tries }, `Pressed ${d}`)}>{d}</Button>)}</div>}
+            {cur.digits && <div className="mx-auto grid max-w-[220px] grid-cols-3 gap-2">{['1', '2', '3', '4', '5', '6', '7', '8', '9', '*', '0', '#'].map((d) => <Button key={d} variant="secondary" className="h-12 rounded-full text-lg" onClick={() => press(d)}>{d}</Button>)}</div>}
+            {cur.digits && cur.collect && <div className="text-center text-sm"><span className="font-mono tracking-widest">{typed || '…'}</span><span className="ml-2 text-xs text-soft">{typed.length}/{cur.num_digits}</span>{typed && <Button size="sm" variant="ghost" className="ml-2" onClick={() => setTyped('')}>Clear</Button>}{typed && <Button size="sm" variant="secondary" className="ml-1" onClick={() => press('#')}>Done</Button>}</div>}
             {cur.speech && <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); if (word.trim()) { void run({ node: cur.node, speech: word, tries }, `“${word}”`); setWord('') } }}><Input value={word} onChange={(e) => setWord(e.target.value)} placeholder="Say something…" /><Button type="submit" variant="secondary">Say</Button></form>}
             <Button size="sm" variant="ghost" className="w-full" onClick={() => run({ node: cur.node, tries }, 'Said nothing')}>Say nothing</Button>
           </div>)}
@@ -267,6 +275,8 @@ function SettingsPanel({ s, onChange, locked, ivrId }: { s: IvrSettings; onChang
         <Field label="Voice"><div className="space-y-1.5"><Select className="w-full" value={s.voice} onChange={(e) => onChange({ voice: e.target.value })}>{(opts.data?.voices ?? [{ id: s.voice, label: s.voice, languages: [] }]).filter((v) => !v.languages.length || v.languages.includes(s.language) || v.id === s.voice).map((v) => <option key={v.id} value={v.id}>{v.label}</option>)}</Select>
           <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" aria-label="Hear this voice" onClick={async () => { stopAll(); const ok = await playUrl(`${import.meta.env.BASE_URL}ivr-voices/${s.voice}_${((n) => (n.includes(s.language) ? s.language : n[0] ?? s.language))(opts.data?.voices.find((v) => v.id === s.voice)?.native ?? [s.language])}.mp3`, true); if (!ok) toast.error('No sample for this voice yet.') }}>▶ Hear this voice</Button></div></Field>
         <Field label="Language"><Select value={s.language} onChange={(e) => onChange({ language: e.target.value })}>{Object.entries(opts.data?.languages ?? { [s.language]: s.language }).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</Select></Field>
+        <Field label={`Speaking speed: ${s.speed ?? 100}%`}><input type="range" min={70} max={130} step={5} value={s.speed ?? 100} onChange={(e) => onChange({ speed: Number(e.target.value) })} className="w-full" /><div className="mt-1 flex justify-between text-[11px] text-soft"><span>Slower</span><button type="button" className="underline" onClick={() => onChange({ speed: 100 })}>Normal</button><span>Faster</span></div></Field>
+        <Field label={`Volume: ${(s.volume ?? 0) > 0 ? '+' : ''}${s.volume ?? 0}`}><input type="range" min={-6} max={6} step={1} value={s.volume ?? 0} onChange={(e) => onChange({ volume: Number(e.target.value) })} className="w-full" /><div className="mt-1 flex justify-between text-[11px] text-soft"><span>Quieter</span><button type="button" className="underline" onClick={() => onChange({ volume: 0 })}>Normal</button><span>Louder</span></div><p className="mt-1 text-[11px] text-soft">Test it in the simulator, then on a real call.</p></Field>
       </div>
       <Field label={locked ? 'How you are billed (set by Swarvo for your account)' : 'How you are billed'}>
         <div className="grid gap-2 sm:grid-cols-2">
