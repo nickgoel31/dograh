@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Badge, Button, Card, Field, Input } from '@/components/ui'
 import { CodeBlock, CopyButton } from '@/components/shared'
 import { http } from '@/lib/api/http'
+import { BASE } from '@/lib/api/env'
 
 type Embed = { enabled: boolean; token: string | null; domains: string[]; script_url: string | null; snippet: string | null; uses: number; note: string | null }
 const api = {
@@ -37,6 +38,8 @@ export function WebsiteEmbed({ agentId }: { agentId: string }) {
   const off = useMutation({ mutationFn: () => api.off(agentId), onSuccess: () => { qc.invalidateQueries({ queryKey: ['embed', agentId] }); toast.success('Turned off.') }, onError: say })
   if (!agentId) return null
   const d = q.data
+  // the widget file is served by this app, so the address always matches the site you are on
+  const url = d?.script_url ? `${window.location.origin}${BASE}/embed/dograh-widget.js${d.script_url.slice(d.script_url.indexOf('?'))}` : ''
   return (
     <Card className="mt-4 p-6">
       <div className="flex items-center gap-2"><h3 className="font-semibold">Use your own design (custom button)</h3>{d?.enabled && <Badge tone="green">On</Badge>}</div>
@@ -48,11 +51,11 @@ export function WebsiteEmbed({ agentId }: { agentId: string }) {
         <Button onClick={() => save.mutate()} disabled={save.isPending}>{d?.enabled ? 'Save websites' : 'Create website token'}</Button>
         {d?.enabled && <Button variant="ghost" className="text-bad" onClick={() => off.mutate()}>Turn off</Button>}
       </div>
-      {d?.enabled && d.script_url && <div className="mt-4 space-y-3">
+      {d?.enabled && url && <div className="mt-4 space-y-3">
         {d.note && <p className="text-[13px] text-warn">{d.note}</p>}
         <div><div className="mb-1 text-[13px] font-medium">Script address <span className="font-normal text-soft">({d.uses} calls so far)</span></div>
-          <div className="flex items-center gap-2"><code className="min-w-0 flex-1 truncate rounded-lg border bg-muted px-3 py-2 text-xs">{d.script_url}</code><CopyButton text={d.script_url} /></div></div>
-        <div><div className="mb-1 text-[13px] font-medium">Starter code</div><CodeBlock code={HELPER(d.script_url)} /></div>
+          <div className="flex items-center gap-2"><code className="min-w-0 flex-1 truncate rounded-lg border bg-muted px-3 py-2 text-xs">{url}</code><CopyButton text={url} /></div></div>
+        <div><div className="mb-1 text-[13px] font-medium">Starter code</div><CodeBlock code={HELPER(url)} /></div>
         <p className="text-[12px] text-soft">The widget doesn’t send “speaking / listening / thinking”. Work them out in your page from the microphone and the agent’s voice loudness.</p>
       </div>}
     </Card>
