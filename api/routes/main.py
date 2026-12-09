@@ -99,6 +99,8 @@ router.include_router(product_voices_router)
 router.include_router(product_pixels_router)
 router.include_router(product_ivr_router)
 router.include_router(product_ivr_campaigns_router)
+from api.product.embed_router import router as product_embed_router  # noqa: E402
+router.include_router(product_embed_router)
 router.include_router(product_followups_router)
 router.include_router(product_subaccounts_router)
 router.include_router(ivr_callbacks_router)

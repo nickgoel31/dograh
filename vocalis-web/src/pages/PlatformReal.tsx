@@ -1,6 +1,7 @@
 /** Real Developers, Team & Settings and Help. Demo versions stay in Developers.tsx and SettingsHelp.tsx for mock mode. */
 import { AccountSettings } from '@/pages/Account'
 import { McpAccess } from '@/components/McpAccess'
+import { WebsiteEmbed } from '@/components/WebsiteEmbed'
 import { NetworkSecurity } from '@/components/NetworkSecurity'
 import * as React from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
@@ -133,7 +134,7 @@ export function DevelopersReal() {
           <p className="mb-3 mt-1 text-[13px] text-soft">Visitors talk to a Live agent from their browser and calls use your Live balance. Add your website under Settings → Privacy first. Only agents that are live work here.</p>
           <Field label="Agent" className="mb-3 max-w-xs"><Select value={agent} onChange={(e) => setAgent(e.target.value)}>{live.length === 0 && <option value="">No live agents yet</option>}{live.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</Select></Field>
           <Field label="Style" className="mb-3 max-w-xs"><Select value={wmode} onChange={(e) => setWmode(e.target.value)}><option value="voice">Talk button (voice)</option><option value="chat">Chat bubble (text)</option></Select></Field>
-          <CodeBlock code={embed} /></Card></TabPanel></Tabs>
+          <CodeBlock code={embed} /></Card><WebsiteEmbed agentId={agent || live[0]?.id || ''} /></TabPanel></Tabs>
       <Dialog open={!!made} onOpenChange={(o) => !o && setMade(null)} title="Your new key" description="Copy it now. For safety we only show it once."><CodeBlock code={made ?? ''} /><div className="mt-3 flex justify-end"><CopyButton text={made ?? ''} /></div></Dialog>
       <ConfirmDialog open={!!ask} onOpenChange={(o) => !o && setAsk(null)} title="Revoke this key?" text="Apps using it stop working right away." confirm="Revoke" danger
         onConfirm={() => ask && P.revokeKey(ask).then(() => { toast.success('Key revoked'); qc.invalidateQueries({ queryKey: ['keys'] }) }).catch(say)} />
