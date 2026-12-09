@@ -2,12 +2,12 @@
 
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import delete as sa_delete, select
 
 from sqlalchemy import func
 
 from api.db.models import CampaignModel, UserModel, WorkflowModel, WorkflowRunModel
-from api.db.product_models import ProductWorkspaceModel
+from api.db.product_models import ProductNotificationModel, ProductWorkspaceModel
 from api.product import conversations as conv
 from api.product import emailer
 from api.product.ids import encode_call_id
@@ -96,7 +96,9 @@ async def scan(session, mailer: emailer.Mailer, wallet=None, now: datetime | Non
             raised += await notify(session, ws.id, "campaign", f"Campaign finished: {c.name}" if c.state == "completed" else f"Campaign stopped: {c.name}", done, "/campaigns", f"camp:{c.id}:{c.state}")
         if wallet is not None:
             w = await wallet.summary(ws.live_org_id)
-            if w.get("low_balance") and await notify(session, ws.id, "balance", "Your balance is running low", "Add money to keep taking calls.", "/billing", f"low:{now.strftime('%Y-%m-%d')}"):
+            if not w.get("low_balance"):  # topped up: forget the warning, so the next time it runs low it is told once again
+                await session.execute(sa_delete(ProductNotificationModel).where(ProductNotificationModel.workspace_id == ws.id, ProductNotificationModel.dedupe_key == "low"))
+            elif await notify(session, ws.id, "balance", "Your balance is running low", "Add money to keep taking calls.", "/billing", "low"):  # once per time it runs low, not every day
                 raised += 1
                 if to:
                     await mailer.send(to, "Your balance is running low", "Add money so your agent keeps answering calls.",

@@ -1,4 +1,4 @@
-"""Low balance, auto top-up: we email the owner a one-tap payment link for their chosen amount (at most once a day).
+"""Low balance, auto top-up: we email the owner a one-tap payment link for their chosen amount (once each time it runs low, not every day).
 Money is never taken without the customer paying, so this works with any card or UPI."""
 
 from datetime import UTC, datetime, timedelta
@@ -25,9 +25,10 @@ async def send_links(session, wallet, mailer: emailer.Mailer, provider=None, now
         if ws is None or ws.adopted:
             continue
         st = await get_settings(session, ws.id)
-        if st.topup_link_at and now - st.topup_link_at < timedelta(hours=24):
-            continue
         if float((await wallet.summary(ws.live_org_id)).get("balance") or 0) >= b.auto_topup_threshold:
+            st.topup_link_at = None  # topped up: the next time it runs low, one new link is sent
+            continue
+        if st.topup_link_at:  # already sent for this low spell: no daily repeats
             continue
         owner = await session.get(UserModel, ws.owner_user_id)
         if owner is None or not owner.email:
