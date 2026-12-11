@@ -429,3 +429,10 @@ def test_custom_steering_prompt_is_kept_trimmed_and_replaces_the_automatic_guide
     assert svc._steering_guide() == ""
     svc._steering = "low"
     assert "clear emotional moments" in svc._steering_guide()
+
+
+def test_the_written_greeting_is_what_the_realtime_voice_opens_with():
+    from api.services.pipecat.realtime.inworld_realtime import greeting_instruction
+
+    g = greeting_instruction("  [say warmly] Namaste, Aanya bol rahi hoon.  ")
+    assert "word for word" in g and g.endswith("[say warmly] Namaste, Aanya bol rahi hoon.") and "square brackets" in g

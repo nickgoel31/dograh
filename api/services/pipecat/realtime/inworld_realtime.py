@@ -109,6 +109,15 @@ STEERING_GUIDES = {
 }
 
 
+def greeting_instruction(text: str) -> str:
+    """Tells the realtime model to open the call with the agent's written greeting, word for word (a leading [direction] is a voice direction, not words)."""
+    return (
+        "Open the call now by saying exactly this first line, word for word, and nothing else; then stop and wait for the caller. "
+        "If it starts with a direction in square brackets, keep that direction at the very start of your reply exactly as written (it is never spoken). "
+        f"First line: {text.strip()}"
+    )
+
+
 class DograhInworldRealtimeLLMService(InworldRealtimeLLMService):
     """Inworld Realtime with Dograh engine integration quirks. See module docstring."""
 
@@ -297,6 +306,7 @@ class DograhInworldRealtimeLLMService(InworldRealtimeLLMService):
         self._llm_model = llm_model
         self._user_is_muted: bool = False
         self._handled_initial_context: bool = False
+        self._greeting_text: str | None = None  # the agent's written greeting, spoken as the first reply
         self._bot_is_speaking: bool = False
         self._deferred_function_calls: list[FunctionCallFromLLM] = []
 
@@ -397,6 +407,7 @@ class DograhInworldRealtimeLLMService(InworldRealtimeLLMService):
             # response and later tool-result turns share the same context
             # lifecycle even when Dograh has already pre-populated self._context.
             if not self._handled_initial_context:
+                self._greeting_text = (getattr(frame, "text", None) or "").strip() or None
                 # Google models behind Inworld fail if there is no non-system message
                 # before the first response.create.
                 model_name = getattr(self._settings, "model", "") or ""
@@ -548,6 +559,25 @@ class DograhInworldRealtimeLLMService(InworldRealtimeLLMService):
             return
         if self._api_session_ready:
             self._mark_response_active()
+        if self._greeting_text and self._api_session_ready:
+            # The very first reply says the written greeting (the realtime model would otherwise make up its own opening and drop the text).
+            from pipecat.services.inworld.realtime.events import ResponseCreateEvent
+
+            original_send, text = self.send_client_event, self._greeting_text
+
+            async def _greeting_send(event):
+                if isinstance(event, ResponseCreateEvent) and self._greeting_text:
+                    self._greeting_text = None
+                    await self._ws_send({"type": "response.create", "response": {"modalities": ["audio", "text"], "instructions": greeting_instruction(text)}})
+                    return
+                await original_send(event)
+
+            self.send_client_event = _greeting_send
+            try:
+                await super()._create_response()
+            finally:
+                self.send_client_event = original_send
+            return
         await super()._create_response()
 
     async def _speak_kb_search_filler(self) -> None:
