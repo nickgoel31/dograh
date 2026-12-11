@@ -438,7 +438,8 @@ def test_the_written_greeting_is_what_the_realtime_voice_opens_with():
     assert "word for word" in g and g.endswith("[say warmly] Namaste, Aanya bol rahi hoon.") and "square brackets" in g
 
 
-def test_the_greeting_is_spoken_by_the_voice_service_then_recorded_and_falls_back_to_the_model(monkeypatch):
+def test_the_greeting_is_spoken_by_the_voice_service_then_recorded_and_falls_back_to_the_model(monkeypatch, tmp_path):
+    monkeypatch.setenv("GREETING_AUDIO_DIR", str(tmp_path))
     import asyncio
     import base64
 
@@ -478,5 +479,9 @@ def test_the_greeting_is_spoken_by_the_voice_service_then_recorded_and_falls_bac
     assert ok and seen["body"]["text"] == "[say warmly] Hello there" and seen["body"]["voiceId"] == "Riya" and seen["body"]["audioConfig"]["sampleRateHertz"] == 24000
     assert sum(isinstance(f, TTSAudioRawFrame) for f in pushed) == 3 and ("text", "[say warmly] Hello there") in pushed  # 12000 bytes in pieces of 4800
     assert items and items[0].item.role == "assistant" and svc._response_active is False
+    calls = []
+    seen.clear(); pushed.clear()
+    assert asyncio.run(svc._speak_greeting_directly("[say warmly] Hello there", send)) and not seen  # the second time it is played from the saved file, no request
+    assert sum(isinstance(f, TTSAudioRawFrame) for f in pushed) == 3 and len(list(tmp_path.glob("*.pcm"))) == 1
     status["code"] = 500  # the voice service refuses: the model is asked to say it instead
     assert asyncio.run(svc._speak_greeting_directly("Hi", send)) is False

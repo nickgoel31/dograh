@@ -593,23 +593,44 @@ class DograhInworldRealtimeLLMService(InworldRealtimeLLMService):
         import httpx
         from pipecat.frames.frames import LLMFullResponseEndFrame, LLMFullResponseStartFrame, TTSAudioRawFrame, TTSStartedFrame, TTSStoppedFrame
 
+        import hashlib
+        import os
+        from pathlib import Path
+
         try:
             rate = self._get_output_sample_rate()
-            async with httpx.AsyncClient(timeout=15) as c:
-                r = await c.post(
-                    "https://api.inworld.ai/tts/v1/voice",
-                    headers={"Authorization": f"Basic {self.api_key}"},
-                    json={"text": text, "voiceId": self._greeting_voice, "modelId": self._tts_model or "inworld-tts-2",
-                          "audioConfig": {"audioEncoding": "LINEAR16", "sampleRateHertz": rate}},
-                )
-            if r.status_code != 200:
-                logger.warning(f"{self}: greeting speech refused ({r.status_code}); asking the model to say it instead")
-                return False
-            audio = base64.b64decode(r.json()["audioContent"])
-            if audio.startswith(b"RIFF") and len(audio) > 44:
-                audio = audio[44:]
-            if len(audio) < 1000:
-                return False
+            # The same greeting in the same voice is made once and kept on disk; later calls play the saved audio and cost nothing.
+            folder = Path(os.getenv("GREETING_AUDIO_DIR", "/tmp/greeting_audio"))
+            saved = folder / (hashlib.sha256(f"{self._greeting_voice}|{self._tts_model}|{rate}|{text}".encode()).hexdigest()[:32] + ".pcm")
+            audio = saved.read_bytes() if saved.exists() else b""
+            if audio:
+                logger.info(f"{self}: greeting played from the saved audio")
+        except OSError:
+            audio, saved = b"", None
+        try:
+            if not audio:
+                async with httpx.AsyncClient(timeout=15) as c:
+                    r = await c.post(
+                        "https://api.inworld.ai/tts/v1/voice",
+                        headers={"Authorization": f"Basic {self.api_key}"},
+                        json={"text": text, "voiceId": self._greeting_voice, "modelId": self._tts_model or "inworld-tts-2",
+                              "audioConfig": {"audioEncoding": "LINEAR16", "sampleRateHertz": rate}},
+                    )
+                if r.status_code != 200:
+                    logger.warning(f"{self}: greeting speech refused ({r.status_code}); asking the model to say it instead")
+                    return False
+                audio = base64.b64decode(r.json()["audioContent"])
+                if audio.startswith(b"RIFF") and len(audio) > 44:
+                    audio = audio[44:]
+                if len(audio) < 1000:
+                    return False
+                if saved is not None:
+                    try:
+                        folder.mkdir(parents=True, exist_ok=True)
+                        if sum(1 for _ in folder.iterdir()) < 3000:  # greetings with a caller's name in them are not worth keeping forever
+                            saved.write_bytes(audio)
+                    except OSError:
+                        pass
             # What the agent said goes into the conversation first, so the model knows the greeting is done.
             await send(events.ConversationItemCreateEvent(item=events.ConversationItem(
                 type="message", role="assistant", content=[events.ItemContent(type="output_text", text=text)])))
