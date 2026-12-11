@@ -388,3 +388,46 @@ def test_stream_handshake_over_a_real_websocket(monkeypatch):
     assert captured["transport_kwargs"] == {"stream_id": "MZ9", "call_id": "CSID", "ref_id": "R-1"}
     saved = db.updates[7]["gathered_context"]
     assert saved["smartflo_call_sid"] == "CSID" and saved["smartflo_stream_sid"] == "MZ9" and saved["smartflo_connected"] is True
+
+
+# ---------- Tata's "Bi-Directional Audio Streaming Integration Document": its own sample messages ----------
+@pytest.mark.asyncio
+async def test_every_message_in_tatas_document_is_understood():
+    s = await _serializer()
+    doc = [
+        {"event": "connected"},
+        {"event": "start", "sequenceNumber": "1", "start": {"accountSid": "ACX", "streamSid": "MZX", "callSid": "CAX", "from": "XXXXXXXXXX", "to": "XXXXXXXXXX",
+         "mediaFormat": {"encoding": "audio/x-mulaw", "sampleRate": 8000, "bitRate": 64, "bitDepth": 8}, "customParameters": {"FirstName": "Jane", "LastName": "Doe", "RemoteParty": "Bob"}}, "streamSid": "MZX"},
+        {"event": "mark", "sequenceNumber": "4", "streamSid": "MZX", "mark": {"name": "mark label"}},
+    ]
+    for m in doc:
+        assert await s.deserialize(json.dumps(m)) is None  # handshake and marks never reach the pipeline
+    media = await s.deserialize(json.dumps({"event": "media", "sequenceNumber": "3", "media": {"chunk": "1", "timestamp": "5", "payload": base64.b64encode(b"\xff" * 160).decode()}, "streamSid": "MZX"}))
+    assert media is not None and media.sample_rate == 8000
+    dtmf = await s.deserialize(json.dumps({"event": "dtmf", "streamSid": "MZX", "sequenceNumber": "5", "dtmf": {"digit": "1"}}))
+    assert dtmf is not None and dtmf.button.value == "1"
+    assert await s.deserialize(json.dumps({"event": "stop", "sequenceNumber": "5", "stop": {"accountSid": "ACX", "callSid": "CAX", "reason": "The caller disconnected the call"}, "streamSid": "MZX"})) is None
+    assert s.stop_reason == "The caller disconnected the call"
+    # what we send back has exactly the documented shape: event, streamSid, media.payload (base64 mulaw/8000) and media.chunk
+    out = None
+    for _ in range(4):
+        out = await s.serialize(OutputAudioRawFrame(audio=b"\x10\x00" * 160, sample_rate=8000, num_channels=1)) or out
+    m = json.loads(out)
+    assert set(m) == {"event", "streamSid", "media"} and set(m["media"]) == {"payload", "chunk"} and isinstance(m["media"]["chunk"], int)
+
+
+@pytest.mark.asyncio
+async def test_the_goodbye_is_not_clipped_by_an_instant_hangup(monkeypatch):
+    import asyncio
+
+    s = await _serializer()
+    waited = []
+
+    async def fake_sleep(t):
+        waited.append(t)
+
+    monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+    for _ in range(10):  # 1 second of audio sent in no time at all
+        await s.serialize(OutputAudioRawFrame(audio=b"\x10\x00" * 400, sample_rate=8000, num_channels=1))
+    await s._let_the_audio_finish()
+    assert waited and 0.3 < waited[0] <= 3.0

@@ -5,8 +5,10 @@ What differs from Twilio: the server sends ``connected`` before ``start``, media
 multiples of 160 bytes (20 ms) or gaps are heard, and the call is ended over Smartflo's REST API (see strategies.py), not Twilio's.
 """
 
+import asyncio
 import base64
 import json
+import time
 from typing import TYPE_CHECKING
 
 from loguru import logger
@@ -66,11 +68,23 @@ class SmartfloFrameSerializer(FrameSerializer):
         self._output_resampler = create_stream_resampler()
         self._pending = bytearray()  # μ-law not yet sent: only whole 160-byte frames go out
         self._chunk = 0
+        self._sent_bytes = 0  # μ-law bytes handed to Smartflo so far (8000 a second), to know how much is still playing
+        self._first_media_at: float | None = None
+        self.stop_reason: str | None = None  # why Smartflo ended the stream, from its `stop` event
         self._hangup_attempted = False
         self._transfer_attempted = False
 
     async def setup(self, frame: StartFrame):
         self._sample_rate = self._params.sample_rate or frame.audio_in_sample_rate
+
+    async def _let_the_audio_finish(self, longest: float = 3.0) -> None:
+        """Smartflo plays what we send a little behind real time. Hanging up the instant the pipeline ends would clip the last words ("...goodbye"),
+        so wait until what we sent has had time to play (never more than ``longest`` seconds)."""
+        if self._first_media_at is None:
+            return
+        still_playing = self._sent_bytes / WIRE_RATE - (time.monotonic() - self._first_media_at)
+        if still_playing > 0:
+            await asyncio.sleep(min(still_playing + 0.25, longest))
 
     def _call_context(self) -> dict:
         return {"call_id": self._call_id, "ref_id": self._ref_id, "account_token": self._account_token}
@@ -87,6 +101,7 @@ class SmartfloFrameSerializer(FrameSerializer):
                     logger.warning(f"[Smartflo] no transfer strategy for call {self._call_id}")
             elif self._params.auto_hang_up and not self._hangup_attempted:
                 self._hangup_attempted = True
+                await self._let_the_audio_finish()
                 if self._hangup_strategy:
                     if not await self._hangup_strategy.execute_hangup(self._call_context()):
                         logger.error(f"[Smartflo] hangup failed for call {self._call_id}")
@@ -106,6 +121,9 @@ class SmartfloFrameSerializer(FrameSerializer):
                 return None
             data, self._pending = bytes(self._pending[:whole]), self._pending[whole:]
             self._chunk += 1
+            self._sent_bytes += len(data)
+            if self._first_media_at is None:
+                self._first_media_at = time.monotonic()
             return json.dumps({"event": "media", "streamSid": self._stream_sid, "media": {"payload": base64.b64encode(data).decode("ascii"), "chunk": self._chunk}})
         if isinstance(frame, (OutputTransportMessageFrame, OutputTransportMessageUrgentFrame)):
             if self.should_ignore_frame(frame):
@@ -130,4 +148,7 @@ class SmartfloFrameSerializer(FrameSerializer):
                 return InputDTMFFrame(KeypadEntry(message.get("dtmf", {}).get("digit")))
             except ValueError:
                 return None
-        return None  # connected, start, mark, stop: nothing for the pipeline
+        if event == "stop":
+            self.stop_reason = str((message.get("stop") or {}).get("reason") or "") or None
+            logger.info(f"[Smartflo] stream stopped: {self.stop_reason or 'no reason given'}")
+        return None  # connected, start, mark (playback finished / buffer cleared), stop: nothing for the pipeline

@@ -142,11 +142,16 @@ class SmartfloProvider(TelephonyProvider):
             await websocket.close(code=4400, reason="Missing streamSid")
             return
 
+        fmt = start.get("mediaFormat") or {}
+        if fmt and (str(fmt.get("encoding", "")).lower() != "audio/x-mulaw" or int(fmt.get("sampleRate") or 8000) != 8000):
+            logger.warning(f"[run {workflow_run_id}] Smartflo stream is not μ-law 8 kHz as documented: {fmt}")
         run = await db_client.get_workflow_run(workflow_run_id)
         gc = dict((run.gathered_context if run else None) or {})
         ref_id = gc.get("smartflo_ref_id")
         call_id = gc.get("call_id") or call_sid  # outbound calls already hold Smartflo's ref_id as their call id
         gc.update({"call_id": call_id, "smartflo_call_sid": call_sid, "smartflo_stream_sid": stream_sid, "smartflo_connected": True})
+        if start.get("customParameters"):  # whatever was set on the stream in Smartflo (name, reference, ...) is kept with the call
+            gc["smartflo_custom"] = start["customParameters"]
         await db_client.update_workflow_run(workflow_run_id, gathered_context=gc)
         if not call_id:
             await websocket.close(code=4400, reason="Missing call id")
