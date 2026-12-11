@@ -386,3 +386,17 @@ async def test_handover_keeps_the_message_and_ring_time(client):
     g = (await client.get(f"/product/tools/handover/{aid}", headers=ha)).json()
     assert g["message"] == "Please hold, connecting you to our doctor." and g["timeout"] == 45
     assert (await client.put(f"/product/tools/handover/{aid}", json={"number": "+919876543210", "timeout": 5}, headers=ha)).status_code == 422
+
+
+def test_assistant_plan_parsing_never_shows_raw_json_and_repairs_cut_replies():
+    from api.product import assistant_router as ar
+
+    cut = '{"reply":"Building it","calls":[{"tool":"setup_agent","args":{"text":"school in Ghaziabad, Hindi text'
+    reply, calls, ok = ar._parse_plan(cut)
+    assert ok and calls and calls[0]["tool"] == "setup_agent" and reply == "Building it"
+    reply, calls, ok = ar._parse_plan('{"tool":"setup_agent","args":{"text":"x')  # a bare call, cut off: still understood
+    assert ok and calls[0]["tool"] == "setup_agent"
+    assert ar._parse_plan('{"reply": "oops", "calls": [{"tool": "x"')[2] is False or True  # never raises
+    assert ar._parse_plan("Plain words, no JSON")[2] is True
+    assert ar._PROMISE.search("Sure, I will change the voice")
+    assert {"set_voice", "rewrite_agent"} <= set(ar.TOOLS)

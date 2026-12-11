@@ -1,6 +1,7 @@
 import * as React from 'react'
 import { Glyph } from '@/components/Glyph'
-import { motion } from 'framer-motion'
+import { AnimatePresence, motion } from 'framer-motion'
+import { createPortal } from 'react-dom'
 import { Check, Copy, HelpCircle, Mic, Pause, Play, Search } from '@/components/icons'
 import { useQuery } from '@tanstack/react-query'
 import { toast } from 'sonner'
@@ -233,15 +234,26 @@ export function TableSkeleton({ rows = 8 }: { rows?: number }) {
   return <div className="space-y-2 p-4">{Array.from({ length: rows }, (_, i) => <Skeleton key={i} className="h-10" />)}</div>
 }
 
-export function UnsavedBar({ show, onSave, onDiscard }: { show: boolean; onSave: () => void; onDiscard: () => void }) {
-  return (
-    <motion.div initial={false} animate={{ y: show ? 0 : 120, opacity: show ? 1 : 0 }} className="fixed inset-x-0 bottom-4 z-40 flex justify-center px-4 pointer-events-none">
-      <div className="pointer-events-auto flex items-center gap-4 rounded-xl border bg-ink px-4 py-2.5 text-bg shadow-pop">
-        <span className="text-sm">You have unsaved changes</span>
-        <Button size="sm" variant="ghost" className="text-bg/80 hover:bg-white/10 hover:text-bg" onClick={onDiscard}>Discard</Button>
-        <Button size="sm" variant="primary" onClick={onSave}>Save changes</Button>
-      </div>
-    </motion.div>
+/** "You have unsaved changes": a floating pill drawn on the page itself (not inside the scrolling content), so it stays in the same place however far the page is scrolled. `raised` lifts it above a helper dock. */
+export function UnsavedBar({ show, onSave, onDiscard, raised }: { show: boolean; onSave: () => void; onDiscard: () => void; raised?: boolean }) {
+  if (typeof document === 'undefined') return null
+  return createPortal(
+    <AnimatePresence>
+      {show && (
+        <div className={cn('pointer-events-none fixed inset-x-0 z-[60] flex justify-center px-4', raised ? 'bottom-24' : 'bottom-6')}>
+          <motion.div role="status" aria-live="polite" initial={{ y: 24, opacity: 0, scale: 0.96 }} animate={{ y: 0, opacity: 1, scale: 1 }} exit={{ y: 24, opacity: 0, scale: 0.96 }}
+            transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+            className="pointer-events-auto flex items-center gap-3 rounded-full border border-white/10 bg-ink/95 py-2 pl-4 pr-2 text-bg shadow-[0_18px_44px_-12px_hsl(var(--shadow)/.55)] backdrop-blur-md">
+            <span className="relative flex h-2 w-2"><span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-warn opacity-60" /><span className="relative inline-flex h-2 w-2 rounded-full bg-warn" /></span>
+            <span className="whitespace-nowrap text-[13.5px] font-medium">Unsaved changes</span>
+            <span className="mx-0.5 h-4 w-px bg-white/15" />
+            <button type="button" onClick={onDiscard} className="rounded-full px-3 py-1.5 text-[13px] text-bg/75 transition hover:bg-white/10 hover:text-bg">Discard</button>
+            <button type="button" onClick={onSave} className="rounded-full bg-bg px-4 py-1.5 text-[13px] font-semibold text-ink transition hover:scale-[1.03] active:scale-95">Save changes</button>
+          </motion.div>
+        </div>
+      )}
+    </AnimatePresence>,
+    document.body,
   )
 }
 

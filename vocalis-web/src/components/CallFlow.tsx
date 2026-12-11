@@ -95,7 +95,7 @@ const clean = (ns: Node[], es: Edge[]): FlowData => ({
 const sig = (f: FlowData) => JSON.stringify(f)
 const typeFor = (k: string) => (k === 'greeting' ? 'startCall' : k === 'end' ? 'endCall' : k === 'global' ? 'globalNode' : k === 'webhook' ? 'webhook' : 'agentNode')
 
-function Editor({ value, onChange, onSimulate, header }: { value: FlowData; onChange: (v: FlowData) => void; onSimulate?: () => void | Promise<void>; header?: React.ReactNode }) {
+function Editor({ value, onChange, onSimulate, header, dock }: { value: FlowData; onChange: (v: FlowData) => void; onSimulate?: () => void | Promise<void>; header?: React.ReactNode; dock?: React.ReactNode }) {
   const [nodes, setNodes, onNodesChange] = useNodesState(value.nodes)
   const [edges, setEdges, onEdgesChange] = useEdgesState(value.edges)
   const [sel, setSel] = React.useState<{ type: 'node' | 'edge'; id: string } | null>(null)
@@ -196,6 +196,7 @@ function Editor({ value, onChange, onSimulate, header }: { value: FlowData; onCh
       {header}
       <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)_auto] lg:grid-cols-[1fr_340px] lg:grid-rows-1">
         <div className="relative min-h-0 overflow-hidden bg-muted/40">
+          {dock}
           <div className="absolute inset-x-2 top-2 z-10 flex gap-1 overflow-x-auto rounded-xl border bg-surface p-1.5 shadow-pop lg:inset-x-auto lg:left-3 lg:top-3 lg:max-h-[calc(100%-1.5rem)] lg:w-44 lg:flex-col lg:overflow-y-auto lg:overflow-x-hidden">
             {palette.map((k) => (
               <button key={k} onClick={() => add(k)} title={kinds[k].hint} className="flex shrink-0 items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] font-medium transition hover:bg-muted lg:w-full">
@@ -251,6 +252,6 @@ function Editor({ value, onChange, onSimulate, header }: { value: FlowData; onCh
   )
 }
 
-export function CallFlowEditor(p: { value: FlowData; onChange: (v: FlowData) => void; onSimulate?: () => void | Promise<void>; header?: React.ReactNode }) {
+export function CallFlowEditor(p: { value: FlowData; onChange: (v: FlowData) => void; onSimulate?: () => void | Promise<void>; header?: React.ReactNode; dock?: React.ReactNode }) {
   return <ReactFlowProvider><Editor {...p} /></ReactFlowProvider>
 }

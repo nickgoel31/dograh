@@ -16,7 +16,7 @@ import { loadSetup } from '@/components/GetStarted'
 import SetupFlow from '@/components/SetupFlow'
 import { cn } from '@/lib/utils'
 
-type Call = { id: string; tool: string; kind: 'read' | 'write' | 'ui' | 'auto'; args: Record<string, any> }
+export type Call = { id: string; tool: string; kind: 'read' | 'write' | 'ui' | 'auto'; args: Record<string, any> }
 type Built = { agent: { id: string; name: string; role: string; status: string; voice: string | null; languages: string[]; number: string | null }; steps: { id: string; label: string; status: string; note: string | null }[]; tools: { key: string; why: string; connected: boolean }[] }
 type Item =
   | { k: 'user'; text: string }
@@ -25,7 +25,7 @@ type Item =
   | { k: 'building'; text: string }
   | { k: 'language'; msg: string }
   | { k: 'plan'; call: Call; status: 'pending' | 'running' | 'done' | 'skipped' | 'failed'; note?: string; link?: string }
-type Msg = { role: 'user' | 'assistant'; content: string }
+export type Msg = { role: 'user' | 'assistant'; content: string }
 
 const PAGES = ['/', '/agents', '/conversations', '/contacts', '/numbers', '/campaigns', '/knowledge', '/tools', '/voices', '/analytics', '/billing', '/settings', '/developers', '/help']
 
@@ -44,6 +44,8 @@ const WANTS_AGENT = /\b(create|build|make|set ?up|start|need)\b.{0,24}\b(agent|a
 const ASKS_ABOUT_SITE = /\b(pric\w*|rates?|fees?|cost|charges?|timings?|hours|services?|read|check|extract|summar\w*|nikal\w*|padh\w*|dekh\w*|bata\w*|batao|kya|kitn\w*)\b/i
 const URLISH = /(https?:\/\/|www\.)\S+|\b[a-z0-9-]+\.(com|in|co|net|org|io|ai|store|shop)\b/i
 const BUSINESS = /\b(dental|dentist|clinic|doctor|hospital|salon|spa|parlou?r|restaurant|cafe|caf\u00e9|hotel|resort|real estate|property|properties|coaching|classes|tuition|institute|school|college|gym|fitness|shop|store|boutique|pharmacy|agency|studio|garage|showroom|we (sell|run|offer|are|make)|i (sell|run|own|have|make)|my (business|shop|store|clinic|salon|company|restaurant|hotel)|mera|meri|mere|hamari|humara|hamara)\b/i
+// Words that mean the person is changing something that already exists: never build a second agent for that.
+const EDITS = /\b(change|changes|update|edit|fix|improve|modify|rewrite|replace|better|voice|script|tone|greeting|publish|existing|already|my agent|this agent|same agent|isko|isme|badal\w*)\b/i
 const QUESTION = /\b(balance|wallet|campaigns?|conversations?|calls? (are|going|today)|numbers?|invoice|billing|how (many|much|are|do|can)|show me|what (is|are)|why)\b/i
 const STARTERS = [
   { emoji: '\u{1F9B7}', label: 'Dental clinic', prompt: 'I run a dental clinic. Answer calls, answer questions about treatments and book appointments.' },
@@ -59,17 +61,17 @@ const SAID_LANGUAGE = /\b(hinglish|english|hindi|marathi|tamil|telugu|bengali|gu
 const STAGES: [number, string][] = [[0, 'Reading about your business'], [7, 'Writing how your agent talks'], [16, 'Choosing the best voice'], [23, 'Adding what it should know'], [30, 'Putting it live']]
 const SpeechRec = typeof window !== 'undefined' ? ((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition) : undefined
 
-const LABEL: Record<string, string> = {
+export const LABEL: Record<string, string> = {
   list_agents: 'Looking at your agents', list_templates: 'Looking at agent templates', list_numbers: 'Looking at your phone numbers', list_contacts: 'Looking at your contacts',
   list_conversations: 'Looking at your recent calls', list_campaigns: 'Looking at your campaigns', list_knowledge: 'Looking at your knowledge', list_integrations: 'Looking at your integrations',
   setup_agent: 'Setting up your agent', get_wallet: 'Checking your wallet', go_to: 'Opening a page', create_agent: 'Create an agent', update_agent: 'Change an agent', publish_agent: 'Publish an agent live',
-  assign_number: 'Assign a phone number', block_numbers: 'Add to the do-not-call list', add_knowledge_text: 'Add a note to knowledge', add_knowledge_qa: 'Add questions and answers',
+  set_voice: 'Change the voice', rewrite_agent: 'Rewrite the script', assign_number: 'Assign a phone number', block_numbers: 'Add to the do-not-call list', add_knowledge_text: 'Add a note to knowledge', add_knowledge_qa: 'Add questions and answers',
 }
 
 const short = (v: unknown) => { const t = typeof v === 'string' ? v : JSON.stringify(v); return t.length > 140 ? t.slice(0, 140) + '…' : t }
-const clip = (v: unknown) => { const t = JSON.stringify(v ?? null); return t.length > 3500 ? t.slice(0, 3500) + '…(cut)' : t }
+export const clip = (v: unknown) => { const t = JSON.stringify(v ?? null); return t.length > 3500 ? t.slice(0, 3500) + '…(cut)' : t }
 
-async function execute(c: Call, nav: (to: string) => void): Promise<{ result: unknown; link?: string; built?: Built }> {
+export async function execute(c: Call, nav: (to: string) => void): Promise<{ result: unknown; link?: string; built?: Built }> {
   const a = c.args
   const id = (x: unknown) => encodeURIComponent(String(x ?? ''))
   switch (c.tool) {
@@ -104,6 +106,20 @@ async function execute(c: Call, nav: (to: string) => void): Promise<{ result: un
       const r = await http<any>(`/agents/${id(agent_id)}`, { method: 'PATCH', json: patch })
       return { result: { id: r.id, name: r.name }, link: `/agents/${r.id}` }
     }
+    case 'set_voice': {
+      const pick = await http<{ id: string | null; name: string | null; reason: string; languages: string[] }>('/assistant/voice', { method: 'POST', json: { agent_id: a.agent_id, voice: a.voice ?? '', languages: a.languages ?? [] } })
+      if (!pick.id) return { result: { changed: false, why: pick.reason } }
+      const r = await http<any>(`/agents/${id(a.agent_id)}`, { method: 'PATCH', json: { voice_id: pick.id } })
+      return { result: { changed: true, voice: pick.name, why: pick.reason }, link: `/agents/${r.id}` }
+    }
+    case 'rewrite_agent': {
+      const d = await http<{ ok: boolean; problem?: string; script: string; what_you_do: string; tone: string | null }>('/assistant/rewrite', { method: 'POST', json: { agent_id: a.agent_id, wishes: a.wishes ?? '' }, timeoutMs: 120000 })
+      if (!d.ok) throw new Error(d.problem || 'I could not rewrite it just now.')
+      const patch: Record<string, unknown> = { script: d.script, what_you_do: d.what_you_do }
+      if (d.tone) patch.tone = d.tone
+      const r = await http<any>(`/agents/${id(a.agent_id)}`, { method: 'PATCH', json: patch })
+      return { result: { rewritten: true, script_preview: d.script.slice(0, 300) }, link: `/agents/${r.id}` }
+    }
     case 'publish_agent': { const r = await http<any>(`/agents/${id(a.agent_id)}/publish`, { method: 'POST' }); return { result: { id: r.id, status: r.status }, link: `/agents/${r.id}` } }
     case 'assign_number': return { result: await http(`/numbers/${id(a.number_id)}/assign`, { method: 'POST', json: { agent_id: a.agent_id ?? null } }), link: '/numbers' }
     case 'block_numbers': return { result: await http('/contacts/blocked', { method: 'POST', json: { numbers: String(a.numbers ?? '') } }), link: '/contacts' }
@@ -121,7 +137,7 @@ const bucket = (t: number) => { const d = (Date.now() - t) / 864e5; return d < 1
 
 const ago = (t: number) => { const m = Math.max(1, Math.round((Date.now() - t) / 6e4)); return m < 60 ? `${m}m ago` : m < 1440 ? `${Math.round(m / 60)}h ago` : `${Math.round(m / 1440)}d ago` }
 
-const refreshAgents = async () => { try { useData.getState().setAgents((await agentsApi.list()).map((x) => toAgent(x))) } catch { /* the Agents page reloads on its own */ } }
+export const refreshAgents = async () => { try { useData.getState().setAgents((await agentsApi.list()).map((x) => toAgent(x))) } catch { /* the Agents page reloads on its own */ } }
 
 /** Shown while the agent is being built: honest stages on a timer, so it never looks stuck. */
 function Building() {
@@ -272,7 +288,7 @@ export default function AssistantHome() {
 
   /** A business or website was described: ask the language once (unless they already said it), then build. */
   const startBuild = async (msg: string) => {
-    history.current.push({ role: 'user', content: msg.slice(0, 2000) })
+    history.current.push({ role: 'user', content: msg.slice(0, 6000) })
     setItems((xs) => [...xs, { k: 'user', text: msg }])
     if (SAID_LANGUAGE.test(msg)) return build(msg)
     setItems((xs) => [...xs, { k: 'language', msg }])
@@ -319,10 +335,11 @@ export default function AssistantHome() {
   const send = async (t: string) => {
     const msg = t.trim()
     if (!msg || busy) return
-    if (!USE_MOCKS && !items.length && (WANTS_AGENT.test(msg) || (URLISH.test(msg) && (!ASKS_ABOUT_SITE.test(msg) || /\b(agent|bot|assistant)\b/i.test(msg))) || (BUSINESS.test(msg) && !QUESTION.test(msg)))) { setText(''); await startBuild(msg); return } // a business or a website builds the agent (after one question: the language)
+    const mentionsExisting = agents.some((x) => x.name && new RegExp(`\\b${x.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(msg))
+    if (!USE_MOCKS && !items.length && !EDITS.test(msg) && !mentionsExisting && (WANTS_AGENT.test(msg) || (URLISH.test(msg) && (!ASKS_ABOUT_SITE.test(msg) || /\b(agent|bot|assistant)\b/i.test(msg))) || (BUSINESS.test(msg) && !QUESTION.test(msg)))) { setText(''); await startBuild(msg); return } // a business or a website builds the agent (after one question: the language)
     setText('')
     round.current = 0
-    history.current.push({ role: 'user', content: msg.slice(0, 2000) })
+    history.current.push({ role: 'user', content: msg.slice(0, 6000) })
     setItems((xs) => [...xs, { k: 'user', text: msg }])
     await think()
   }
@@ -357,8 +374,15 @@ export default function AssistantHome() {
         <span className="flex items-center gap-1.5 px-1.5 text-xs text-soft">
           {listening ? 'Listening…' : <><Check size={12} />Builds instantly, no questions</>}
         </span>
+        <div className="flex items-center gap-1.5">
+          <button onClick={() => setVlang((l) => (l === 'en-IN' ? 'hi-IN' : 'en-IN'))} title="Speaking language" aria-label="Speaking language" className="rounded-full px-2 py-1 text-[11px] font-medium text-soft transition hover:bg-muted hover:text-ink">{vlang === 'en-IN' ? 'EN' : 'हिं'}</button>
+          <button onClick={listen} aria-label={listening ? 'Stop listening' : 'Speak your message'} aria-pressed={listening} title={listening ? 'Stop' : 'Speak'}
+            className={cn('relative flex h-9 w-9 items-center justify-center rounded-full border transition hover:bg-muted', listening ? 'border-bad/40 bg-bad/10 text-bad' : 'text-soft hover:text-ink')}>
+            {listening && <span className="absolute inset-0 animate-ping rounded-full bg-bad/20" />}<Mic size={16} className="relative" />
+          </button>
         <button onClick={() => void send(text)} disabled={!text.trim() || busy} aria-label="Send"
           className="flex h-9 w-9 items-center justify-center rounded-full bg-ink text-surface transition hover:scale-105 disabled:scale-100 disabled:opacity-30"><ArrowUp size={17} /></button>
+        </div>
       </div>
     </div>
   )

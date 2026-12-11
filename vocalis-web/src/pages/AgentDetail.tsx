@@ -1,5 +1,6 @@
 import * as React from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { AgentDock } from '@/components/AgentDock'
 import { CallFlowEditor, defaultFlow, type FlowData } from '@/components/CallFlow'
 import { AlertTriangle, Check, History, Mic, Play, Rocket, Square } from '@/components/icons'
 import { toast } from 'sonner'
@@ -144,6 +145,12 @@ export default function AgentDetail() {
   }, [agent?.prompt]) // eslint-disable-line react-hooks/exhaustive-deps
   // Opening the Call flow tab shows the latest instructions, tools and knowledge, unless there are unsaved flow edits.
   const flowTab = sp.get('tab') === 'flow'
+  // the helper changed this agent: pull in the new script, voice and flow without a page reload
+  const refreshAfterHelper = React.useCallback(() => {
+    if (USE_MOCKS || !id) return
+    agentsApi.get(id).then((a) => upsertAgent(toAgent(a, useData.getState().agents.find((x) => x.id === id)))).catch(() => {})
+    agentsApi.flow(id).then((f) => setLoadedFlow(fromWorkflowDefinition(f.definition as never) as unknown as FlowData)).catch(() => {})
+  }, [id, upsertAgent])
   React.useEffect(() => {
     if (USE_MOCKS || !flowTab || !agent || (d && saved && JSON.stringify(d.flow) !== JSON.stringify(saved.flow))) return
     agentsApi.flow(agent.id).then((fl) => setLoadedFlow(fromWorkflowDefinition(fl.definition as never) as unknown as FlowData)).catch(() => {})
@@ -253,7 +260,7 @@ export default function AgentDetail() {
         <TabPanel value="tools">{USE_MOCKS ? (<><Q title="What can your agent do?" hint="Switch on the abilities you want.">
           <div className="divide-y">{toolList.map(([k, t, p]) => <div key={k} className="flex items-center justify-between py-3"><div><div className="font-medium">{t}</div><div className="text-[13px] text-soft">{p}</div></div><Switch label={t} checked={d.tools.includes(k)} onChange={(v) => up({ tools: v ? [...d.tools, k] : d.tools.filter((x) => x !== k) })} /></div>)}</div></Q></>) : <Q title="What can your agent do?" hint="Tick the tools it may use during a call."><AttachPicker kind="tools" agentId={agent.id} /></Q>}</TabPanel>
 
-        <TabPanel value="flow"><CallFlowEditor header={
+        <TabPanel value="flow"><CallFlowEditor dock={<AgentDock agentId={agent.id} agentName={d.name} inFlow onChanged={refreshAfterHelper} />} header={
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b bg-surface px-3 py-2">
         <div className="flex min-w-0 items-center gap-2"><h1 className="truncate text-[15px] font-bold">{d.name}</h1><StatusBadge status={agent.status} /></div>
         <div className="inline-flex rounded-lg bg-muted p-0.5" role="tablist" aria-label="Agent view">
@@ -295,7 +302,8 @@ export default function AgentDetail() {
           <ul className="space-y-2">{checks.map((c) => <li key={c.t} className={cn('flex items-center gap-3 rounded-lg p-3', c.ok ? 'bg-ok/10' : 'bg-warn/10')}>{c.ok ? <Check size={18} className="text-ok" /> : <AlertTriangle size={18} className="text-warn" />}<span className="flex-1 font-medium">{c.t}</span>{!c.ok && <span className="text-[13px] text-warn">{c.fix}</span>}</li>)}</ul>
           <div className="mt-6 flex items-center gap-3"><Button variant="primary" size="lg" disabled={agent.status === 'live'} onClick={() => { updateAgent(agent.id, { status: 'live' }); toast.success('Your agent is live!') }}><Rocket size={18} />{agent.status === 'live' ? 'Already live' : 'Go live'}</Button>{agent.status !== 'live' && checks.some((c) => !c.ok) && <span className="text-sm text-soft">You can still go live with orange items.</span>}</div></Q></TabPanel>
       </Tabs>
-      <UnsavedBar show={dirty} onSave={save} onDiscard={() => setD(saved)} />
+      <UnsavedBar raised show={dirty} onSave={save} onDiscard={() => setD(saved)} />
+      {tab !== 'flow' && <AgentDock agentId={agent.id} agentName={d.name} onChanged={refreshAfterHelper} />}
     </>
   )
 }

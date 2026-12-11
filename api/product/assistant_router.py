@@ -39,7 +39,7 @@ FACTS = """- Calls are billed per minute, rounded up (61 seconds = 2 minutes). A
 
 class Msg(BaseModel):
     role: str = Field(pattern="^(user|assistant)$")
-    content: str = Field(max_length=2000)
+    content: str = Field(max_length=16000)
 
 
 class ChatBody(BaseModel):
@@ -73,10 +73,10 @@ def _fallback(question: str) -> str:
     return "I couldn't reach the assistant just now. Try the [Help](/help) page, or ask again in a moment."
 
 
-async def _state(ctx: Ctx) -> str:
-    agents = (await ctx.session.execute(select(ProductAgentModel.name, ProductAgentModel.status).where(ProductAgentModel.workspace_id == ctx.workspace.id).limit(8))).all()
+async def _state(ctx: Ctx, page: str = "/") -> str:
+    agents = (await ctx.session.execute(select(ProductAgentModel.public_id, ProductAgentModel.name, ProductAgentModel.status).where(ProductAgentModel.workspace_id == ctx.workspace.id).limit(12))).all()
     numbers = await ctx.session.scalar(select(func.count()).select_from(TelephonyPhoneNumberModel).where(TelephonyPhoneNumberModel.organization_id == ctx.workspace.live_org_id)) or 0
-    listing = ", ".join(f"{n} ({s})" for n, s in agents) or "none yet"
+    listing = ", ".join(f"{n} [id {i}] ({s})" for i, n, s in agents) or "none yet"
     extra = ""
     try:  # how busy today was, and what needs the person: best effort, never blocks an answer
         from datetime import datetime, time
@@ -90,7 +90,14 @@ async def _state(ctx: Ctx) -> str:
         extra = f" calls today: {len(rows)} ({mine} on their own number via My Number); urgent: {tagged.count('urgent')}; asked for WhatsApp: {tagged.count('whatsapp')}."
     except Exception:  # noqa: BLE001
         pass
-    return f"role {ctx.role}; agents: {listing}; phone numbers: {numbers}.{extra}"
+    here = ""
+    m = re.match(r"^/agents/([\w-]+)", page or "")
+    if m:  # the person is looking at one agent: "this agent", "it", "change the voice" all mean this one
+        a = await ctx.session.scalar(select(ProductAgentModel).where(ProductAgentModel.public_id == m.group(1), ProductAgentModel.workspace_id == ctx.workspace.id))
+        if a is not None:
+            here = (f" THE PERSON IS LOOKING AT THIS AGENT RIGHT NOW (every request about 'this agent' or 'it' is about it): id {a.public_id}, name {a.name}, status {a.status}, role {a.role}, tone {a.tone}, voice {a.voice_id or 'default'}, "
+                    f"business {a.business}. Current script: {(a.script or '(empty)')[:1500]}")
+    return f"role {ctx.role}; agents: {listing}; phone numbers: {numbers}.{extra}{here}"
 
 
 @router.post("/chat", response_model=ChatOut)
@@ -123,6 +130,8 @@ TOOLS: dict[str, tuple[str, str]] = {
     "go_to": ("ui", "{path: string}  -> open a page. Use only paths from the page list"),
     "create_agent": ("auto", "{name: string, template?: string, business?: string, what_you_do?: string, script?: string, tone?: string}  -> new agent (private test copy)"),
     "update_agent": ("auto", "{agent_id: string, name?, business?, what_you_do?, script?, tone?}  -> change an agent"),
+    "set_voice": ("auto", "{agent_id: string, voice?: string, languages?: string[]}  -> sets the agent's voice. Leave voice empty to get the recommended best voice for the agent's language; or pass a voice name or a hint like \"female\", \"male\", \"calm\". Use this whenever they talk about the voice"),
+    "rewrite_agent": ("auto", "{agent_id: string, wishes?: string}  -> rewrites the agent's script and how it talks so it sounds like a real, warm person (short natural sentences, fillers, real examples for this business), keeping its name. Use it when they say the script is bad, robotic, too long or ask for a better or more human script. wishes = what they want changed"),
     "publish_agent": ("auto", "{agent_id: string}  -> send the latest changes live"),
     "assign_number": ("write", "{number_id: string, agent_id: string | null}  -> point a number at an agent (null removes it)"),
     "block_numbers": ("write", "{numbers: string}  -> add to the do-not-call list"),
@@ -146,6 +155,69 @@ async def read_website(body: SiteBody, ctx: Ctx = Depends(get_ctx), fetch=Depend
     return {"ok": True, "pages": [{"url": p.url, "title": p.title, "text": p.text[:5000]} for p in pages]}
 
 
+class VoiceBody(BaseModel):
+    agent_id: str = Field(max_length=40)
+    voice: str = Field(default="", max_length=80)
+    languages: list[str] = Field(default_factory=list, max_length=3)
+
+
+async def _own_agent(ctx: Ctx, agent_id: str) -> ProductAgentModel:
+    from api.product.errors import product_error
+
+    a = await ctx.session.scalar(select(ProductAgentModel).where(ProductAgentModel.public_id == agent_id, ProductAgentModel.workspace_id == ctx.workspace.id))
+    if a is None:
+        raise product_error(404, "not_found", "I couldn't find that agent.")
+    return a
+
+
+@router.post("/voice")
+async def pick_agent_voice(body: VoiceBody, ctx: Ctx = Depends(get_ctx)):
+    """The voice to give an agent: the one asked for (name or a hint like female/male), else the best for the agent's language."""
+    from api.product import setup_auto, setup_flow
+
+    a = await _own_agent(ctx, body.agent_id)
+    langs = setup_auto.clean_languages(body.languages) or setup_auto.clean_languages((a.style or {}).get("languages")) or setup_auto.clean_languages(["Hinglish"])
+    cat, usable = await setup_flow.usable_voices(ctx.session, ctx.user.email)
+    want = body.voice.strip().lower()
+    if want:
+        hit = [v for v in cat if usable(v) and (want == v.id.lower() or want == v.name.lower())]
+        if not hit:
+            gender = "female" if want in ("female", "woman", "girl", "lady") else "male" if want in ("male", "man", "boy") else ""
+            pool = [v for v in cat if usable(v) and (not gender or (getattr(v, "gender", "") or "").lower() == gender) and setup_flow._supports(v, langs[0])]  # noqa: SLF001
+            hit = [v for v in pool if want in f"{v.name} {v.style or ''} {v.tts.get('description') or ''}".lower()] or (pool if gender else [])
+        if hit:
+            v = hit[0]
+            return {"id": v.id, "name": v.name, "reason": "The voice you asked for.", "languages": langs}
+    pick = setup_flow.pick_voice(cat, usable, langs)
+    if pick is None:
+        return {"id": None, "name": None, "reason": "No voice is ready for that language yet.", "languages": langs}
+    return {"id": pick["id"], "name": pick["name"], "reason": pick["reason"], "languages": langs}
+
+
+class RewriteBody(BaseModel):
+    agent_id: str = Field(max_length=40)
+    wishes: str = Field(default="", max_length=3000)
+
+
+@router.post("/rewrite")
+async def rewrite_agent_script(body: RewriteBody, ctx: Ctx = Depends(get_ctx), llm: LLMGateway = Depends(get_llm)):
+    """A fresh, human-sounding script and description for an existing agent, from what it already knows plus what the person wants changed."""
+    from api.product import agent_writer, setup_auto, voices as voices_mod
+
+    await rate_limit.enforce(f"prewrite:{ctx.user.id}", 20, 600, "You're going quickly. Give it a minute and try again.")
+    a = await _own_agent(ctx, body.agent_id)
+    langs = setup_auto.clean_languages((a.style or {}).get("languages")) or setup_auto.clean_languages(["Hinglish"])
+    v = next((x for x in voices_mod.catalogue() if x.id == a.voice_id), None) if a.voice_id else None
+    notes = "\n".join(x for x in (
+        f"Business: {a.business}" if a.business else "", f"What they do: {a.what_you_do}" if a.what_you_do else "", f"Role: {a.role}" if a.role else "",
+        f"Current script (improve it, keep every real fact, drop robotic phrasing):\n{a.script}" if a.script else "", f"What the owner wants changed: {body.wishes}" if body.wishes else "") if x)
+    draft, generated = await agent_writer.write_agent(llm, ctx.workspace.test_org_id, ctx.user.id, usecase="custom", description=notes, languages=langs,
+                                                       voice_gender=getattr(v, "gender", None) if v else None, voice_name=v.name if v else None)
+    if not generated:
+        return {"ok": False, "problem": "I couldn't reach the writer just now. Try again in a moment."}
+    return {"ok": True, "script": draft.get("script") or "", "what_you_do": draft.get("what_you_do") or "", "tone": draft.get("tone") or None}
+
+
 class PlanBody(BaseModel):
     messages: list[Msg] = Field(min_length=1, max_length=40)
     page: str = Field(default="/", max_length=120)
@@ -163,11 +235,11 @@ class PlanOut(BaseModel):
     calls: list[Call] = Field(default_factory=list)
 
 
-def _plan_system(state: str) -> str:
+def _plan_system(state: str, page: str = "/") -> str:
     pages = "\n".join(f"- {p}: {d}" for p, d in PAGES)
     tools = "\n".join(f"- {n} ({k}): {d}" for n, (k, d) in TOOLS.items())
     return (
-        f"You are the assistant on the home page of {config.PRODUCT_NAME}, a voice-agent platform. You run the platform for the person: you can look things up and, when asked, create and change things.\n"
+        f"You are the assistant inside {config.PRODUCT_NAME}, a voice-agent platform. You run the platform for the person: you can look things up and, when asked, create and change things.\n"
         'Reply with ONLY a JSON object: {"reply": "short message to the person", "calls": [{"tool": "name", "args": {...}}]}. No text outside the JSON.\n'
         "Rules:\n- Use tools instead of guessing. To find ids, call a list_ tool first, then use the ids it returns.\n"
         "- Results of tools you called come back as a message starting with TOOL RESULTS. Use them to finish the job, then answer with an empty calls list.\n"
@@ -180,35 +252,77 @@ def _plan_system(state: str) -> str:
         "- If the person gives a website and asks something about it (prices, services, timings, \"read my site\", \"pricing nikal lo\"), call read_website, never setup_agent. Only call setup_agent when they want an agent built.\n"
         "- After setup_agent returns, reply in two short sentences: say the agent is ready and live, and tell them to press Talk to try it. Then suggest the single most useful next thing (for example adding their calendar), and do it for them if they say yes.\n"
         "- When creating an agent by hand with create_agent, write a useful script (numbered steps of what the agent should do on a call) from what the person told you.\n"
+        "- EXISTING AGENTS: if the person talks about an agent that already exists (it is in 'agents' in their account, or they are looking at it right now, or they say 'my agent', 'it', 'this one', 'change', 'edit', 'update', 'fix', 'improve'), change THAT agent with update_agent, set_voice or rewrite_agent using its id. NEVER call setup_agent or create_agent for it, and never make a second agent. Only build a new agent when they clearly ask for a new, different one.\n"
+        "- VOICE: when they mention the voice (change it, make it female, calmer, better), call set_voice. With no preference, leave voice empty: it picks the recommended best voice for the agent's language.\n"
+        "- SCRIPT: when they say the script is bad, robotic, long, or ask for a better or human script, call rewrite_agent (it writes a warm, natural, business-specific script). Do not write long scripts yourself in this JSON.\n"
+        "- DO IT NOW: never reply 'sure', 'okay, I will', 'it can be done' or 'working on it' without the matching call in the SAME reply. If you say you will do something, put the call in calls. If nothing needs doing, answer the question instead. After changing an agent, publish_agent only if they asked to put it live or it is already live and they want the change to reach callers; otherwise tell them it is saved in the test copy and offer to publish.\n"
+        "- Keep the JSON small: put long text only where a tool needs it, and never paste a website or long text back into your reply.\n"
         "- Be brief and plain. Short sentences. Use **bold** sparingly and markdown links like [Billing & Usage](/billing) with paths from the page list.\n\n"
-        f"Pages:\n{pages}\n\nTools:\n{tools}\n\nFacts:\n{FACTS}\n\nTheir account right now: {state}"
+        f"Pages:\n{pages}\n\nTools:\n{tools}\n\nFacts:\n{FACTS}\n\nThe person is on the page: {page}.\nTheir account right now: {state}"
     )
 
 
-def _parse_plan(text: str) -> tuple[str, list[dict]]:
+_PROMISE = re.compile(r"\b(sure|surely|of course|certainly|okay|ok|will do|i('| wi)ll|let me|working on it|on it|right away|one moment|ho jayega|kar deta|kar dunga|kar raha|ठीक है|कर देता|हो जाएगा)\b", re.I)
+
+
+def _looks_like_plan(text: str) -> bool:
+    t = text.lstrip()
+    return t.startswith("{") or t.startswith("```") or '"calls"' in t or '"tool"' in t
+
+
+def _loads(raw: str):
     import json
 
+    start, end = raw.find("{"), raw.rfind("}")
+    if start < 0:
+        return None
+    for chunk in ([raw[start:end + 1]] if end > start else []) + [raw[start:] + tail for tail in ('"}', '"}}', '"}]}', '"}}]}', '"}}}]}', '}}', '}]}', '}}]}')]:  # a reply cut off mid-way: close it
+        try:
+            data = json.loads(chunk)
+            if isinstance(data, dict):
+                return data
+        except ValueError:
+            continue
+    return None
+
+
+def _parse_plan(text: str) -> tuple[str, list[dict], bool]:
+    """(reply, calls, ok). ok is False when the model wrote something that looks like a plan but could not be read: the caller asks again and never shows it."""
     raw = text.strip()
     if raw.startswith("```"):
         raw = re.sub(r"^```[a-z]*\n?|```$", "", raw).strip()
-    start, end = raw.find("{"), raw.rfind("}")
-    try:
-        data = json.loads(raw[start:end + 1]) if start >= 0 and end > start else None
-    except ValueError:
-        data = None
+    data = _loads(raw)
     if not isinstance(data, dict):
-        return raw[:2500], []
-    calls = [c for c in (data.get("calls") or []) if isinstance(c, dict) and c.get("tool") in TOOLS][:5]
-    return str(data.get("reply") or "")[:2500], [{"tool": c["tool"], "args": c.get("args") if isinstance(c.get("args"), dict) else {}} for c in calls]
+        return ("", [], False) if _looks_like_plan(raw) else (raw[:2500], [], True)
+    raw_calls = data.get("calls") or ([data] if data.get("tool") in TOOLS else [])  # a bare {"tool": ..., "args": ...} is a call too
+    calls = [c for c in raw_calls if isinstance(c, dict) and c.get("tool") in TOOLS][:5]
+    return str(data.get("reply") or "")[:2500], [{"tool": c["tool"], "args": c.get("args") if isinstance(c.get("args"), dict) else {}} for c in calls], True
 
 
 @router.post("/plan", response_model=PlanOut)
 async def plan(body: PlanBody, ctx: Ctx = Depends(get_ctx), llm: LLMGateway = Depends(get_llm)):
     await rate_limit.enforce(f"pplan:{ctx.user.id}", 60, 600, "You're asking quickly. Give it a minute and try again.")
-    messages = [{"role": m.role, "content": m.content} for m in body.messages[-24:]]
+    messages = [{"role": m.role, "content": m.content[:6000]} for m in body.messages[-24:]]
+    system = _plan_system(await _state(ctx, body.page), body.page)
+    reply, raw_calls = "", []
     try:
-        text = await llm.complete(ctx.workspace.test_org_id, ctx.user.id, _plan_system(await _state(ctx)), messages, platform=True)
-        reply, raw_calls = _parse_plan(text)
+        text = await llm.complete(ctx.workspace.test_org_id, ctx.user.id, system, messages, platform=True)
+        reply, raw_calls, ok = _parse_plan(text)
+        last_is_result = messages[-1]["content"].startswith("TOOL RESULTS")
+        why = ""
+        if not ok:
+            why = "Your last reply was not valid JSON (it may have been cut off). Reply again with ONLY a short, valid JSON object {\"reply\": ..., \"calls\": [...]}. Keep long text out of it."
+        elif not raw_calls and not last_is_result and _PROMISE.search(reply or "") and re.search(r"\b(agent|voice|script|change|update|set|make|create|publish|add|rewrite|assign)\b", messages[-1]["content"], re.I):
+            why = "You said you would do it but returned no calls. Return the JSON now with the calls that actually do what the person asked."
+        if why:  # one more try, so the person never has to say \"continue\"
+            text = await llm.complete(ctx.workspace.test_org_id, ctx.user.id, system, [*messages, {"role": "assistant", "content": text[:3000]}, {"role": "user", "content": why}], platform=True)
+            reply2, calls2, ok2 = _parse_plan(text)
+            if ok2:
+                reply, raw_calls = reply2, calls2
+            elif not ok:
+                reply, raw_calls = "That was a lot at once, and my answer got cut off. Please say it again in a shorter way and I will do it.", []
+        if not ok and not raw_calls and not reply:
+            reply = "That was a lot at once, and my answer got cut off. Please say it again in a shorter way and I will do it."
     except Exception:  # noqa: BLE001 - no model available
         reply, raw_calls = "I couldn't reach the assistant just now. Please try again in a moment.", []
     import secrets
