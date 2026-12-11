@@ -127,6 +127,7 @@ export default function App() {
         <Route path="connect/authorize" element={<ConnectPage />} />
         <Route element={<Shell />}>
           <Route index element={<Home />} />
+          <Route path="login" element={<Navigate to={new URLSearchParams(window.location.search).get('product') === 'build-a-company' ? '/company' : '/'} replace />} />
           <Route path="welcome" element={USE_MOCKS ? <Onboarding /> : <Navigate to="/" replace />} />
           <Route path="contacts" element={USE_MOCKS ? <Home /> : <Contacts />} />
           <Route path="agents" element={<Agents />} />

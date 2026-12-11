@@ -5,7 +5,7 @@ import { AlertCircle, ArrowLeft, ArrowRight, Check, Eye, EyeOff, Lock, Mail, Mic
 import { ApiError, authApi } from '@/lib/api'
 import { pixelsApi } from '@/lib/api/pixels'
 import { BRAND } from '@/config/brand'
-import { useSiteBrand } from '@/components/SiteBrand'
+import { BrandMark, BrandName } from '@/components/SiteBrand'
 import { CLASSIC_URL } from '@/lib/api/env'
 import { Button } from '@/components/ui'
 import { cn } from '@/lib/utils'
@@ -40,9 +40,9 @@ function GoogleButton({ clientId, onToken }: { clientId: string; onToken: (crede
 
 
 export default function AuthPage() {
-  const site = useSiteBrand()
+  const building = new URLSearchParams(window.location.search).get('product') === 'build-a-company'
   const qc = useQueryClient()
-  const [signup, setSignup] = React.useState(false)
+  const [signup, setSignup] = React.useState(building)
   const [busy, setBusy] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
   const [f, setF] = React.useState({ name: '', email: '', password: '' })
@@ -101,8 +101,9 @@ export default function AuthPage() {
         <div className="pointer-events-none absolute -left-24 -top-24 h-72 w-72 rounded-full bg-accent/[.07] blur-3xl" aria-hidden />
         <div className="relative w-full max-w-[400px]">
           <div className="flex items-center gap-3 text-[19px] font-extrabold tracking-tight">
-            <img src={site.logo || `${import.meta.env.BASE_URL}swarvo-logo.webp`} alt="" className={`h-10 w-10 rounded-xl object-contain ${site.logo ? '' : 'dark:invert'}`} />{site.name || BRAND}
+            <BrandMark size={40} /><BrandName />
           </div>
+          {building && <p className="mt-5 rounded-xl bg-accent/10 px-3.5 py-2.5 text-sm">Create your account to build your own AI voice company: your name, logo, colours, web address and prices.</p>}
 
           {deviceMode ? (<>
             <h1 className="mt-12 text-[32px] font-extrabold leading-tight tracking-[-0.03em]">Sign in with your device</h1>

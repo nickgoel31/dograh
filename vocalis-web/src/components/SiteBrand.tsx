@@ -2,11 +2,34 @@ import * as React from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { resellerApi, type SiteBrand } from '@/lib/api/reseller'
 import { BRAND, TAGLINE } from '@/config/brand'
+import { useMe } from '@/lib/useMe'
+import { cn } from '@/lib/utils'
 
 /** The look of the site being visited, known before anyone signs in: a reseller's own name, logo and colours on its web address. */
 export function useSiteBrand(): SiteBrand & { name: string } {
   const q = useQuery({ queryKey: ['site-brand'], queryFn: resellerApi.brand, staleTime: Infinity, retry: false })
   return q.data ?? { reseller: false, name: BRAND, powered_by: false, tagline: TAGLINE }
+}
+
+/** Who the page belongs to: a reseller's own name and logo when the site (or the signed-in account) is a reseller's, otherwise the platform's. */
+export function useBrandIdentity() {
+  const site = useSiteBrand()
+  const mine = useMe().data?.branding
+  const reseller = !!(mine?.reseller || site.reseller)
+  return { reseller, name: mine?.name || site.name || BRAND, logo: mine?.logo || (site.reseller ? site.logo ?? null : null) }
+}
+
+export function BrandName() {
+  return <>{useBrandIdentity().name}</>
+}
+
+/** The logo: a reseller's own, or (when it has none) a plain initial in its colour. The platform's logo only ever shows on the platform's own site. */
+export function BrandMark({ size = 40, className }: { size?: number; className?: string }) {
+  const { reseller, name, logo } = useBrandIdentity()
+  const box = { width: size, height: size }
+  if (logo) return <img src={logo} alt="" style={box} className={cn('shrink-0 rounded-xl object-contain', className)} />
+  if (reseller) return <div style={{ ...box, fontSize: size * 0.5 }} className={cn('grid shrink-0 place-items-center rounded-xl bg-accent font-bold text-accent-fg', className)}>{(name || '?').trim()[0]?.toUpperCase()}</div>
+  return <img src={`${import.meta.env.BASE_URL}swarvo-logo.webp`} alt="" style={box} className={cn('shrink-0 rounded-xl object-contain dark:invert', className)} />
 }
 
 function hsl(hex?: string | null): string | null {
@@ -34,11 +57,12 @@ export function SiteBrandApplier() {
     const a = hsl(b.accent)
     if (a) root.style.setProperty('--brand-accent', a)
     document.title = b.name
-    if (b.logo) {
-      let link = document.querySelector<HTMLLinkElement>('link[rel~="icon"]')
-      if (!link) { link = document.createElement('link'); link.rel = 'icon'; document.head.appendChild(link) }
-      link.href = b.logo
-    }
+    // The browser tab shows the reseller's logo, or a plain initial in its colour, never the platform's icon.
+    let link = document.querySelector<HTMLLinkElement>('link[rel~="icon"]')
+    if (!link) { link = document.createElement('link'); link.rel = 'icon'; document.head.appendChild(link) }
+    const initial = (b.name || '?').trim()[0]?.toUpperCase() ?? '?'
+    link.removeAttribute('type')
+    link.href = b.logo || `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="${b.primary || '#2563eb'}"/><text x="32" y="44" font-size="34" font-family="Arial" font-weight="700" text-anchor="middle" fill="#fff">${initial.replace(/[<>&"]/g, '')}</text></svg>`)}`
   }, [b.reseller, b.primary, b.accent, b.name, b.logo])
   return null
 }

@@ -11,6 +11,7 @@ import { http } from '@/lib/api/http'
 import { api } from '@/lib/api'
 import { useData } from '@/store/data'
 import { useUI } from '@/store/ui'
+import { BrandName } from '@/components/SiteBrand'
 import { BRAND } from '@/config/brand'
 import { cn } from '@/lib/utils'
 import type { components } from '@/lib/api/schema'
@@ -84,7 +85,7 @@ export default function Onboarding() {
           </div>
         </div>
       </Card>
-      <p className="mt-4 text-center text-xs text-soft">Welcome to {BRAND}.</p>
+      <p className="mt-4 text-center text-xs text-soft">Welcome to <BrandName />.</p>
     </div>
   )
 }

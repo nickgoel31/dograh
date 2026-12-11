@@ -4,6 +4,7 @@ import { Check, Copy, Download, Lock, ShieldCheck } from '@/components/icons'
 import { Badge, Button, Card } from '@/components/ui'
 import { BASE, API_URL } from '@/lib/api/env'
 import { BRAND, SECURITY_EMAIL, SUPPORT_EMAIL } from '@/config/brand'
+import { BrandMark, BrandName, useBrandIdentity } from '@/components/SiteBrand'
 import { cn } from '@/lib/utils'
 
 /** Pages anyone can open without signing in: status, changelog, security and the API reference. */
@@ -19,12 +20,13 @@ const get = async <T,>(path: string): Promise<T> => {
 }
 
 export default function PublicSite({ page }: { page: PublicPage }) {
-  React.useEffect(() => { document.title = `${PUBLIC_PAGES[page]} · ${BRAND}` }, [page])
+  const brandName = useBrandIdentity().name
+  React.useEffect(() => { document.title = `${PUBLIC_PAGES[page]} · ${brandName}` }, [page, brandName])
   return (
     <div className="min-h-screen bg-bg text-ink">
       <header className="sticky top-0 z-10 border-b bg-bg/90 backdrop-blur">
         <div className="mx-auto flex h-14 max-w-4xl items-center gap-4 px-4">
-          <a href={`${BASE}/`} className="font-semibold tracking-tight">{BRAND}</a>
+          <a href={`${BASE}/`} className="flex items-center gap-2 font-semibold tracking-tight"><BrandMark size={24} /><BrandName /></a>
           <nav className="ml-2 flex items-center gap-1 overflow-x-auto text-sm">
             {(Object.keys(PUBLIC_PAGES) as PublicPage[]).map((k) => (
               <a key={k} href={`${BASE}/${k}`} className={cn('whitespace-nowrap rounded-full px-3 py-1.5 transition hover:bg-muted', k === page ? 'bg-muted font-medium text-ink' : 'text-soft')}>{PUBLIC_PAGES[k]}</a>
@@ -41,7 +43,7 @@ export default function PublicSite({ page }: { page: PublicPage }) {
         {page === 'privacy' && <PrivacyView />}
         {page === 'terms' && <TermsView />}
       </main>
-      <footer className="border-t py-8 text-center text-xs text-soft">© {new Date().getFullYear()} {BRAND}</footer>
+      <footer className="border-t py-8 text-center text-xs text-soft">© {new Date().getFullYear()} <BrandName /></footer>
     </div>
   )
 }

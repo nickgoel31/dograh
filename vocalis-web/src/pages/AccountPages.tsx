@@ -3,11 +3,11 @@ import { CheckCircle2, Lock } from '@/components/icons'
 import { Button, Card, Input } from '@/components/ui'
 import { authApi } from '@/lib/api'
 import { BASE } from '@/lib/api/env'
-import { BRAND } from '@/config/brand'
+import { BrandMark, BrandName } from '@/components/SiteBrand'
 
 const token = () => new URLSearchParams(window.location.search).get('token') ?? ''
 const Shell = ({ children }: { children: React.ReactNode }) => (
-  <div className="flex min-h-screen items-center justify-center bg-bg p-4"><Card className="w-full max-w-sm p-8"><div className="mb-6 text-lg font-semibold">{BRAND}</div>{children}</Card></div>
+  <div className="flex min-h-screen items-center justify-center bg-bg p-4"><Card className="w-full max-w-sm p-8"><div className="mb-6 flex items-center gap-2.5 text-lg font-semibold"><BrandMark size={32} /><BrandName /></div>{children}</Card></div>
 )
 
 export function ResetPage() {

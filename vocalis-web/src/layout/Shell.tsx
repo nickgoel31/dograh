@@ -5,10 +5,11 @@ import { Command } from 'cmdk'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
   AlertCircle, AlertTriangle, CheckCircle2, Coins, Globe, Info, Key, Loader2, Mail, BarChart3, BookOpen, Bell, Bot, ChevronDown, ChevronRight, Code2, CreditCard, FlaskConical, HelpCircle, Home, Megaphone, Menu as MenuIcon,
-  Building2, GitBranch, MessageCircle, Mic2, Moon, Plus, Users, Wallet, PanelLeftClose, PanelLeftOpen, Phone, PhoneCall, Plug, Search, Settings, Sparkles, Sun, Check, ChevronsUpDown, Zap,
+  GitBranch, MessageCircle, Mic2, Moon, Plus, Users, Wallet, PanelLeftClose, PanelLeftOpen, Phone, PhoneCall, Plug, Search, Settings, Sparkles, Sun, Check, ChevronsUpDown, Zap,
 } from '@/components/icons'
 import { Toaster, toast } from 'sonner'
 import { SupportChat } from '@/components/SupportChat'
+import { BrandMark, BrandName } from '@/components/SiteBrand'
 import { VerifyPhone, useVerify } from '@/components/VerifyPhone'
 import { BRAND } from '@/config/brand'
 import { useMe, useSees } from '@/lib/useMe'
@@ -41,7 +42,7 @@ const extra = [
   { to: '/chat', label: 'Overview', icon: MessageCircle }, { to: '/chat/agents', label: 'Agents', icon: Bot }, { to: '/chat/inbox', label: 'Inbox', icon: Mail }, { to: '/chat/channels', label: 'Channels', icon: Globe }, { to: '/chat/pricing', label: 'Pricing', icon: Coins }, { to: '/swarvo-api', label: 'Overview', icon: Code2 },
   { to: 'https://docs.swarvoai.com', label: 'Documentation', icon: BookOpen }, { to: '/swarvo-api/playground', label: 'Playground', icon: Mic2 }, { to: '/swarvo-api/models', label: 'Models', icon: Sparkles }, { to: '/swarvo-api/pricing', label: 'Pricing', icon: Coins },
   { to: '/developers', label: 'API keys & webhooks', icon: Key },
-  { to: '/followups', label: 'WhatsApp follow-ups', icon: MessageCircle }, { to: '/sub-accounts', label: 'Sub-accounts', icon: Users }, { to: '/company', label: 'Your AI company', icon: Building2 }, { to: '/ivr', label: 'Menus', icon: GitBranch }, { to: '/ivr/calls', label: 'Calls', icon: PhoneCall }, { to: '/ivr/live', label: 'Live calls', icon: Zap }, { to: '/ivr/campaigns', label: 'Campaigns', icon: Megaphone }, { to: '/usage', label: 'Usage', icon: BarChart3 }, { to: '/ivr/pricing', label: 'Pricing', icon: Coins },
+  { to: '/followups', label: 'WhatsApp follow-ups', icon: MessageCircle }, { to: '/sub-accounts', label: 'Sub-accounts', icon: Users }, { to: '/ivr', label: 'Menus', icon: GitBranch }, { to: '/ivr/calls', label: 'Calls', icon: PhoneCall }, { to: '/ivr/live', label: 'Live calls', icon: Zap }, { to: '/ivr/campaigns', label: 'Campaigns', icon: Megaphone }, { to: '/usage', label: 'Usage', icon: BarChart3 }, { to: '/ivr/pricing', label: 'Pricing', icon: Coins },
 ]
 for (const n of extra) if (!all[n.to] || n.to === '/developers') all[n.to] = n.to === '/developers' ? all[n.to] : n
 const pick = (...paths: string[]) => paths.map((p) => all[p])
@@ -52,7 +53,7 @@ const GROUPS: Record<'voice' | 'chat' | 'api' | 'ivr', Group[]> = {
     { title: 'Build', items: pick('/agents', '/voices', '/knowledge', '/tools', '/testing') },
     { title: 'Data', items: pick('/conversations', '/live', '/contacts', '/analytics') },
     { title: 'Reach', items: pick('/numbers', '/campaigns', '/followups') },
-    { title: 'Account', items: pick('/usage', '/billing', '/sub-accounts', '/company', '/developers') },
+    { title: 'Account', items: pick('/usage', '/billing', '/sub-accounts', '/developers') },
   ],
   chat: CHAT_LIVE ? [{ items: pick('/chat') }, { title: 'Build', items: pick('/chat/agents', '/knowledge') }, { title: 'Conversations', items: pick('/chat/inbox') }, { title: 'Set up', items: pick('/chat/channels') }, { title: 'Account', items: pick('/chat/pricing', '/billing') }] : [{ items: [{ to: '/chat', label: 'Chat Agents', icon: MessageCircle }] }],
   ivr: [
@@ -60,7 +61,7 @@ const GROUPS: Record<'voice' | 'chat' | 'api' | 'ivr', Group[]> = {
     { title: 'Set up', items: pick('/numbers') },
     { title: 'Data', items: pick('/ivr/calls', '/ivr/live') },
     { title: 'Reach', items: pick('/ivr/campaigns') },
-    { title: 'Account', items: pick('/usage', '/ivr/pricing', '/billing', '/sub-accounts', '/company') },
+    { title: 'Account', items: pick('/usage', '/ivr/pricing', '/billing', '/sub-accounts') },
   ],
   api: [
     { items: pick('/swarvo-api') },
@@ -161,7 +162,7 @@ function SidebarBody({ collapsed, close }: { collapsed: boolean; close?: () => v
   const pick = (w: { id: string; name: string }) => { set(USE_MOCKS ? { workspace: Number(w.id) } : { workspaceId: w.id }); toast.success(`Switched to ${w.name}`) }
   return (
     <div className="flex h-full flex-col gap-5 px-3 pb-2 pt-5">
-      <div className={cn('flex items-center px-1 pt-1', 'justify-between')}>{collapsed ? <img src={`${import.meta.env.BASE_URL}swarvo-logo.webp`} alt="" className="ml-1 h-6 w-6 rounded-md object-contain dark:invert" /> : <Logo name={me?.branding?.name} logo={me?.branding?.logo} />}</div>
+      <div className={cn('flex items-center px-1 pt-1', 'justify-between')}>{collapsed ? <BrandMark size={24} className="ml-1 rounded-md" /> : <Logo name={me?.branding?.name} logo={me?.branding?.logo} />}</div>
       {!collapsed && (
         <Menu>
           <MenuTrigger asChild>
@@ -177,7 +178,7 @@ function SidebarBody({ collapsed, close }: { collapsed: boolean; close?: () => v
       )}
       <nav className="flex flex-1 flex-col gap-1 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" aria-label="Main">
         {(platform === 'voice' && (pixels.data?.length ?? 0) > 0 ? GROUPS.voice.map((g) => (g.title === 'Reach' ? { ...g, items: [...g.items, { to: '/devices', label: 'Devices', icon: Zap }] } : g)) : GROUPS[platform]).map((g, gi) => {
-          const shown = g.items.filter((n) => (view === 'advanced' || !advancedOnly.has(n.to)) && !(me?.device && deviceHides.has(n.to)) && !(!sees.wallet && n.to === '/billing') && !(!sees.pricing && /pricing$/.test(n.to)) && !(sees.sub && n.to === '/sub-accounts') && !((sees.sub || (!!me?.branding?.reseller && !me?.reseller)) && n.to === '/company') && !(!sees.sub && n.to === '/usage'))
+          const shown = g.items.filter((n) => (view === 'advanced' || !advancedOnly.has(n.to)) && !(me?.device && deviceHides.has(n.to)) && !(!sees.wallet && n.to === '/billing') && !(!sees.pricing && /pricing$/.test(n.to)) && !(sees.sub && n.to === '/sub-accounts') && !(!sees.sub && n.to === '/usage'))
           if (!shown.length) return null
           return (
             <div key={gi} className="flex flex-col gap-1">
@@ -218,7 +219,7 @@ function Breadcrumbs() {
   const name = (p: string, i: number) => crumbNames[p] ?? (parts[0] === 'agents' ? agents.find((a) => a.id === p)?.name : p) ?? p
   return (
     <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5 text-sm text-soft [&>*:not(:last-child)]:max-sm:hidden">
-      <Link to="/" className="hover:text-ink">{BRAND}</Link>
+      <Link to="/" className="hover:text-ink"><BrandName /></Link>
       {parts.map((p, i) => (
         <React.Fragment key={i}><ChevronRight size={13} />
           {i === parts.length - 1 ? <span className="truncate font-medium text-ink">{name(p, i)}</span> : <Link to={'/' + parts.slice(0, i + 1).join('/')} className="hover:text-ink">{name(p, i)}</Link>}

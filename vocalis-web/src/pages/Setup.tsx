@@ -1,7 +1,7 @@
 import * as React from 'react'
 import { toast } from 'sonner'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { BRAND } from '@/config/brand'
+import { BrandName } from '@/components/SiteBrand'
 import { Button, Card } from '@/components/ui'
 import { http } from '@/lib/api/http'
 import { authApi } from '@/lib/api'
@@ -29,7 +29,7 @@ export default function SetupPage() {
   return (
     <div className="flex min-h-screen items-center justify-center bg-bg p-4">
       <Card className="w-full max-w-lg p-6">
-        <h1 className="text-xl font-semibold">Welcome to {BRAND}</h1>
+        <h1 className="text-xl font-semibold">Welcome to <BrandName /></h1>
         <p className="mt-1 text-sm text-soft">Your account is ready. Choose how to start.</p>
         {isPending ? <p className="mt-6 text-sm text-soft">Looking for your existing setup…</p> : (data?.length ?? 0) > 0 && (
           <div className="mt-6 space-y-3">

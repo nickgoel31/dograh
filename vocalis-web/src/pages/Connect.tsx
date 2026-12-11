@@ -4,7 +4,7 @@ import { Plug, ShieldCheck } from '@/components/icons'
 import { Button, Chip } from '@/components/ui'
 import { http } from '@/lib/api/http'
 import { useMe } from '@/lib/useMe'
-import { BRAND } from '@/config/brand'
+import { BrandMark, BrandName } from '@/components/SiteBrand'
 
 type Info = { name: string; host: string }
 const asks = ['code_challenge', 'state'] as const
@@ -37,8 +37,8 @@ export default function ConnectPage() {
     <div className="flex min-h-screen items-center justify-center bg-bg p-4">
       <div className="w-full max-w-md rounded-2xl border border-line bg-surface p-7 shadow-sm">
         <div className="mb-5 flex items-center gap-3">
-          <img src={`${import.meta.env.BASE_URL}swarvo-logo.webp`} alt="" className="h-9 w-9 rounded-xl object-contain dark:invert" />
-          <span className="text-lg font-semibold">{BRAND}</span>
+          <BrandMark size={36} />
+          <span className="text-lg font-semibold"><BrandName /></span>
         </div>
         {bad ? (
           <div>
@@ -50,7 +50,7 @@ export default function ConnectPage() {
             <div className="flex items-start gap-3">
               <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent"><Plug size={19} /></span>
               <div>
-                <h1 className="text-xl font-semibold leading-tight">{app} wants to connect to your {BRAND} account</h1>
+                <h1 className="text-xl font-semibold leading-tight">{app} wants to connect to your <BrandName /> account</h1>
                 <p className="mt-1 text-[13px] text-soft">Signed in as <b>{me?.user.email ?? '…'}</b>{me ? <> · workspace <b>{me.current_workspace.name}</b></> : null}</p>
               </div>
             </div>
