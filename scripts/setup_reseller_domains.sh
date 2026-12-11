@@ -9,7 +9,7 @@
 #   2. In Cloudflare create an API token (My Profile > API Tokens > Edit zone DNS template, only for your domain) and put it in
 #      ~/.secrets/cloudflare.ini  as one line:   dns_cloudflare_api_token = YOUR_TOKEN        then:  chmod 600 ~/.secrets/cloudflare.ini
 #      (the token stays on the server; this script never prints it)
-# What it does: backs up .env and the certificate, gets ONE certificate for the app, the classic app, the base domain and *.base domain
+# What it does: backs up .env and the certificate, gets ONE certificate for the base domain and *.base domain (which covers app, old, chat, bot, meet and every reseller)
 # (checked by Let's Encrypt through DNS, so the website stays up), installs it, adds a renewal hook, re-renders nginx and checks the result.
 set -euo pipefail
 
@@ -52,13 +52,11 @@ cp .env "$BACKUPS/env-before-resellers-$STAMP" && chmod 600 "$BACKUPS/env-before
 sudo cp -r certs "$BACKUPS/certs-before-resellers-$STAMP" 2>/dev/null || true
 [ -f /etc/letsencrypt/renewal-hooks/deploy/dograh-reload.sh ] && sudo cp /etc/letsencrypt/renewal-hooks/deploy/dograh-reload.sh "$BACKUPS/renewal-hook-before-resellers-$STAMP" || true
 
-echo; echo "== 2/5 One certificate for the app, the classic app and *.$BASE"
+echo; echo "== 2/5 One certificate for $BASE and *.$BASE (covers app, old, chat, bot, meet and every reseller)"
 sudo apt-get install -y -qq certbot python3-certbot-dns-cloudflare
-DOMAINS=(-d "$APP_HOST")
-[ -n "$OLD_HOST" ] && DOMAINS+=(-d "$OLD_HOST")
-DOMAINS+=(-d "$BASE" -d "*.$BASE")
+# Let's Encrypt refuses a name that the wildcard already covers, so app, old, chat, bot, meet... are all covered by *.$BASE and are not listed.
 sudo certbot certonly --dns-cloudflare --dns-cloudflare-credentials "$CF_INI" --dns-cloudflare-propagation-seconds 40 \
-  --non-interactive --agree-tos --email "$EMAIL" --cert-name "$APP_HOST" --expand "${DOMAINS[@]}"
+  --non-interactive --agree-tos --email "$EMAIL" --cert-name "$APP_HOST" --renew-by-default -d "$BASE" -d "*.$BASE"
 sudo cp "/etc/letsencrypt/live/$APP_HOST/fullchain.pem" certs/local.crt
 sudo cp "/etc/letsencrypt/live/$APP_HOST/privkey.pem" certs/local.key
 sudo chmod 644 certs/local.crt certs/local.key
