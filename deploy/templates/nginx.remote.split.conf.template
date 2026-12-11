@@ -5,7 +5,7 @@ __DOGRAH_UPSTREAM_BLOCK__
 
 server {
     listen 80;
-    server_name __DOGRAH_PUBLIC_HOST__ __DOGRAH_OLD_HOST__;
+    server_name __DOGRAH_PUBLIC_HOST__ __DOGRAH_OLD_HOST__ __DOGRAH_WILDCARD_HOSTS__;
 
     # Redirect all HTTP to HTTPS
     return 301 https://$host$request_uri;
@@ -13,7 +13,8 @@ server {
 
 server {
     listen 443 ssl;
-    server_name __DOGRAH_PUBLIC_HOST__;
+    # Also every reseller's <name>.<base domain> (an exact name such as the classic app's still wins over the wildcard).
+    server_name __DOGRAH_PUBLIC_HOST__ __DOGRAH_WILDCARD_HOSTS__;
 
     ssl_certificate     /etc/nginx/certs/local.crt;
     ssl_certificate_key /etc/nginx/certs/local.key;
