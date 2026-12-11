@@ -8,6 +8,7 @@ import { ApiError } from '@/lib/api/http'
 import { resellerApi, type Reseller, type ResellerForm } from '@/lib/api/reseller'
 import { money } from '@/lib/utils'
 import { BRAND } from '@/config/brand'
+import { CompanyOnboarding, SitePreview } from '@/components/CompanyOnboarding'
 
 const say = (e: unknown) => toast.error(e instanceof Error ? e.message : 'Something went wrong. Please try again.')
 const slugOf = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30)
@@ -15,24 +16,6 @@ const num = (s: string) => (s.trim() === '' ? null : Number(s))
 const DOMAIN = 'swarvoai.com'
 
 const EMPTY: ResellerForm = { slug: '', brand_name: '', logo_url: '', primary_color: '#2563eb', accent_color: '#f59e0b', support_email: '', support_phone: '', tagline: '', default_rate: null, custom_domain: '' }
-
-function Preview({ f, domain }: { f: ResellerForm; domain: string }) {
-  const p = f.primary_color || '#2563eb', a = f.accent_color || '#f59e0b'
-  return (
-    <div className="overflow-hidden rounded-2xl border bg-surface shadow-raised">
-      <div className="flex items-center gap-2 border-b px-3 py-2 text-[11px] text-soft"><span className="h-2 w-2 rounded-full bg-bad/60" /><span className="h-2 w-2 rounded-full bg-amber-400/70" /><span className="h-2 w-2 rounded-full bg-ok/60" /><span className="ml-2 truncate rounded-md bg-muted px-2 py-0.5">{domain}</span></div>
-      <div className="relative p-6" style={{ background: `linear-gradient(135deg, ${p}14, ${a}1f)` }}>
-        <div className="flex items-center gap-2.5 text-[17px] font-extrabold tracking-tight">
-          {f.logo_url ? <img src={f.logo_url} alt="" className="h-9 w-9 rounded-lg object-contain" /> : <div className="grid h-9 w-9 place-items-center rounded-lg text-white" style={{ background: p }}>{(f.brand_name || 'A')[0].toUpperCase()}</div>}
-          {f.brand_name || 'Your company'}
-        </div>
-        <h3 className="mt-6 text-[22px] font-extrabold leading-tight tracking-tight">{f.tagline || 'AI voice agents that answer your calls'}</h3>
-        <div className="mt-4 inline-block rounded-xl px-4 py-2 text-sm font-semibold text-white" style={{ background: p }}>Create your account</div>
-        <div className="mt-4 text-xs text-soft">{f.support_email || 'support@yourcompany.com'}{f.support_phone ? ` · ${f.support_phone}` : ''}</div>
-      </div>
-    </div>
-  )
-}
 
 function Setup({ r, onDone }: { r: Reseller | null; onDone: () => void }) {
   const [f, setF] = React.useState<ResellerForm>(r ? { slug: r.slug, brand_name: r.brand_name, logo_url: r.logo_url ?? '', primary_color: r.primary_color ?? '', accent_color: r.accent_color ?? '', support_email: r.support_email ?? '', support_phone: r.support_phone ?? '', tagline: r.tagline ?? '', default_rate: r.default_rate, custom_domain: r.custom_domain ?? '' } : EMPTY)
@@ -92,7 +75,7 @@ function Setup({ r, onDone }: { r: Reseller | null; onDone: () => void }) {
         </Card>
         <div className="flex justify-end"><Button variant="primary" size="lg" onClick={save} disabled={busy}>{busy ? 'Saving…' : r ? 'Save changes' : 'Create my company'}</Button></div>
       </div>
-      <div className="space-y-3 lg:sticky lg:top-4 lg:self-start"><div className="text-xs font-semibold uppercase tracking-wider text-soft">Live preview</div><Preview f={f} domain={address} /></div>
+      <div className="space-y-3 lg:sticky lg:top-4 lg:self-start"><div className="text-xs font-semibold uppercase tracking-wider text-soft">Live preview</div><SitePreview f={f} domain={address} /></div>
     </div>
   )
 }
@@ -142,6 +125,7 @@ export function ResellerPage() {
   if (mine && q.error instanceof ApiError) return <EmptyState emoji="⚠️" title="Couldn't load your company" text={q.error.message} />
   const r = q.data ?? null
   const state = r?.status
+  if (!mine) return <CompanyOnboarding onDone={done} />
   return (
     <div>
       <PageHeader title={mine ? 'Your AI company' : 'Build your own AI voice company'} subtitle={mine ? `Your customers see your name, logo and colours, not ${BRAND}.` : `Set up your name, logo, colours, web address and prices in a few minutes. Your customers sign up on your site and you earn on every minute they use.`}

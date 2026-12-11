@@ -19,6 +19,7 @@ export type SiteBrand = {
 export const resellerApi = {
   brand: () => http<SiteBrand>('/brand'),
   get: () => http<Reseller>('/reseller'),
+  check: (slug: string) => http<{ ok: boolean; address?: string; reason: string | null }>(`/reseller/check?slug=${encodeURIComponent(slug)}`),
   apply: (b: ResellerForm) => http<Reseller>('/reseller', { method: 'POST', json: b }),
   change: (b: Partial<Omit<ResellerForm, 'slug'>>) => http<Reseller>('/reseller', { method: 'PUT', json: b }),
   customers: () => http<ResellerSheet>('/reseller/customers'),

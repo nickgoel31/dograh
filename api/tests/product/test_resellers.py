@@ -99,11 +99,15 @@ async def test_setup_is_checked_and_sub_accounts_cannot_be_resellers(client):
                       ({"custom_domain": "x.swarvoai.com"}, "bad_domain"), ({"support_email": "nope"}, "bad_email")):
         r = await client.post("/product/reseller", json={**APPLY, **bad}, headers=_as(h, pub))
         assert r.status_code == 400 and r.json()["detail"]["code"] == code, (bad, r.text)
+    assert (await client.get("/product/reseller/check", params={"slug": "acme"}, headers=_as(h, pub))).json()["ok"] is True
+    assert (await client.get("/product/reseller/check", params={"slug": "app"}, headers=_as(h, pub))).json()["ok"] is False
     sub = (await client.post("/product/subaccounts", json={"name": "Branch"}, headers=_as(h, pub))).json()["id"]
     assert (await client.post("/product/reseller", json=APPLY, headers=_as(h, sub))).json()["detail"]["code"] == "not_main_account"
     assert (await client.post("/product/reseller", json=APPLY, headers=_as(h, pub))).status_code == 201
     h2, pub2, _, _ = await _workspace(client, "other@x.com")
     assert (await client.post("/product/reseller", json=APPLY, headers=_as(h2, pub2))).json()["detail"]["code"] == "slug_taken"
+    taken = (await client.get("/product/reseller/check", params={"slug": "acme"}, headers=_as(h2, pub2))).json()
+    assert taken["ok"] is False and taken["reason"] == "That address is already taken."
 
 
 @pytest.mark.asyncio

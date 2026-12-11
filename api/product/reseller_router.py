@@ -86,6 +86,17 @@ async def apply(body: ApplyIn, ctx: Ctx = Depends(require(Perm.BILLING_MANAGE)))
     return await _view(ctx, r)
 
 
+@router.get("/reseller/check")
+async def check_address(slug: str = Query(max_length=40), ctx: Ctx = Depends(require(Perm.BILLING_MANAGE))):
+    """Is this web address free? Used while someone is choosing theirs."""
+    try:
+        clean = rs.clean_slug(slug)
+    except Exception:  # noqa: BLE001 - the same message the sign-up would give
+        return {"ok": False, "reason": "Use 3 to 30 letters, numbers or dashes. Some names are kept for us."}
+    taken = await ctx.session.scalar(select(ProductResellerModel.workspace_id).where(ProductResellerModel.slug == clean))
+    return {"ok": taken is None, "address": f"{clean}.{rs.base_domain()}", "reason": None if taken is None else "That address is already taken."}
+
+
 @router.get("/reseller")
 async def mine(ctx: Ctx = Depends(require(Perm.BILLING_MANAGE))):
     return await _view(ctx, await _mine(ctx))
