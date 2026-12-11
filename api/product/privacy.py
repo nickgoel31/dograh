@@ -47,7 +47,13 @@ async def get_settings(session, workspace_id: int) -> ProductSettingsModel:
 
 
 async def branding_for(session, ws: ProductWorkspaceModel) -> dict:
-    """Name, colour and logo for this workspace; sub-accounts inherit their agency's when they set none."""
+    """Name, colour and logo for this workspace; a reseller's customers see the reseller's brand, sub-accounts inherit their agency's when they set none."""
+    from api.product import resellers
+
+    r = await resellers.reseller_of(session, ws)
+    if r is not None and (r.status == "active" or r.workspace_id == ws.id):
+        b = resellers.public_brand(r)
+        return {"name": b["name"], "color": b["primary"], "logo": b["logo"], "accent": b["accent"], "support_email": b["support_email"], "support_phone": b["support_phone"], "powered_by": b["powered_by"], "reseller": True}
     s = await get_settings(session, ws.id)
     if not (s.brand_name or s.brand_color or s.logo_url) and ws.parent_workspace_id:
         parent = await session.get(ProductWorkspaceModel, ws.parent_workspace_id)

@@ -1,0 +1,26 @@
+import { http } from './http'
+
+export type Reseller = {
+  status: 'pending' | 'active' | 'suspended'; slug: string; address: string; custom_domain: string | null; domain_ok: boolean; base_domain: string
+  brand_name: string; logo_url: string | null; primary_color: string | null; accent_color: string | null; support_email: string | null; support_phone: string | null
+  tagline: string | null; default_rate: number | null; powered_by: boolean; wholesale_rate: number; customers: number
+}
+export type ResellerForm = {
+  slug: string; brand_name: string; logo_url: string | null; primary_color: string | null; accent_color: string | null; support_email: string | null
+  support_phone: string | null; tagline: string | null; default_rate: number | null; custom_domain: string | null
+}
+export type ResellerCustomer = { id: string; name: string; calls: number; minutes: number; revenue: number; cost: number; margin: number; rate: number | null; balance: number; joined: string | null }
+export type ResellerSheet = { period: string; wholesale_rate: number; customers: ResellerCustomer[]; totals: { calls: number; minutes: number; revenue: number; cost: number; margin: number } }
+export type SiteBrand = {
+  reseller: boolean; name: string; logo?: string | null; primary?: string | null; accent?: string | null; support_email?: string | null; support_phone?: string | null
+  tagline?: string | null; powered_by: boolean; powered_by_name?: string
+}
+
+export const resellerApi = {
+  brand: () => http<SiteBrand>('/brand'),
+  get: () => http<Reseller>('/reseller'),
+  apply: (b: ResellerForm) => http<Reseller>('/reseller', { method: 'POST', json: b }),
+  change: (b: Partial<Omit<ResellerForm, 'slug'>>) => http<Reseller>('/reseller', { method: 'PUT', json: b }),
+  customers: () => http<ResellerSheet>('/reseller/customers'),
+  setRate: (id: string, rate: number) => http<{ id: string; rate: number }>(`/reseller/customers/${id}/rate`, { method: 'PUT', json: { rate } }),
+}

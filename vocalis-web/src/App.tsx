@@ -14,6 +14,8 @@ import Shell from '@/layout/Shell'
 import Home from '@/pages/Home'
 import { FollowupsPage } from '@/pages/Followups'
 import { SubAccountsPage } from '@/pages/SubAccounts'
+import { ResellerPage } from '@/pages/Reseller'
+import { SiteBrandApplier } from '@/components/SiteBrand'
 import { AccessGate } from '@/components/AccessGate'
 import UsagePage from '@/pages/Usage'
 import { IvrCampaignsPage } from '@/pages/IvrCampaigns'
@@ -117,6 +119,7 @@ export default function App() {
   }
   return (
     <QueryClientProvider client={queryClient}>
+    <SiteBrandApplier />
     <CacheReset />
     <Gate>
     <BrowserRouter basename={BASE}>
@@ -151,6 +154,7 @@ export default function App() {
           <Route path="chat/channels" element={CHAT_LIVE ? <ChatLock><ChatChannelsPage /></ChatLock> : <ChatAgentsPage />} />
           <Route path="followups" element={<FollowupsPage />} />
           <Route path="sub-accounts" element={<SubAccountsPage />} />
+          <Route path="company" element={<ResellerPage />} />
           <Route path="ivr" element={<IvrOverviewPage />} />
           <Route path="ivr/calls" element={<IvrCallsPage />} />
           <Route path="ivr/live" element={<IvrLivePage />} />

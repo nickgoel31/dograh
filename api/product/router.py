@@ -5,7 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.db.models import UserModel
-from api.db.product_models import ProductUserProfileModel
+from api.db.product_models import ProductResellerModel, ProductUserProfileModel
 from api.product import config, emailer, pixels, rollout, totp
 from api.product.deps import Ctx, get_ctx, get_session, get_user_only
 from api.product.errors import product_error
@@ -74,6 +74,7 @@ async def _me(session: AsyncSession, user: UserModel, workspace_id: str | None, 
     from api.product.privacy import branding_for
 
     brand = await branding_for(session, cur.workspace)
+    own = await session.get(ProductResellerModel, cur.workspace.id)
     await session.commit()
     return MeOut(
         branding=brand,
@@ -92,6 +93,7 @@ async def _me(session: AsyncSession, user: UserModel, workspace_id: str | None, 
         feature_flags={"sso": False, "ip_allowlist": False, "voice_cloning": False},
         brand=config.PRODUCT_NAME,
         is_admin=_is_admin(user),
+        reseller=own.status if own is not None else None,
         device=await pixels.is_device_account(session, user.id),
     )
 
@@ -125,12 +127,18 @@ async def signup(
     session.add(user)
     await session.flush()
     session.add(ProductUserProfileModel(user_id=user.id, display_name=body.name))
-    await create_workspace(session, user, body.workspace_name or f"{body.name}'s workspace")
+    ws = await create_workspace(session, user, body.workspace_name or f"{body.name}'s workspace")
+    from api.product import resellers
+
+    site = await resellers.find_by_host(session, request.headers.get("x-forwarded-host") or request.headers.get("host"))
+    if site is not None:  # signed up on a reseller's own site: this customer belongs to them
+        await resellers.attach_customer(session, ws, site)
     if mailer.enabled:
         from api.product.account_router import send_verification
 
         await send_verification(session, mailer, user)
-        await mailer.send(email, f"Welcome to {config.PRODUCT_NAME}", f"Welcome, {body.name}! Your account is ready: {emailer.app_url()}/",
+        shop = site.brand_name if site is not None else config.PRODUCT_NAME
+        await mailer.send(email, f"Welcome to {shop}", f"Welcome, {body.name}! Your account is ready: {emailer.app_url()}/",
                           emailer.wrap(f"Welcome, {body.name}", "<p>Your account is ready. Build an agent or a phone menu, connect a number, and take your first call. If you need help, the chat bubble in the corner answers any time.</p>",
                                        ("Open your account", f"{emailer.app_url()}/")))
     await session.commit()

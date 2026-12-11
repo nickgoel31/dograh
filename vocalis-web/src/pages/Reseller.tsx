@@ -1,0 +1,154 @@
+import * as React from 'react'
+import { toast } from 'sonner'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Badge, Button, Card, Field, Input } from '@/components/ui'
+import { EmptyState, PageHeader, StatCard, TableSkeleton } from '@/components/shared'
+import { useMe } from '@/lib/useMe'
+import { ApiError } from '@/lib/api/http'
+import { resellerApi, type Reseller, type ResellerForm } from '@/lib/api/reseller'
+import { money } from '@/lib/utils'
+import { BRAND } from '@/config/brand'
+
+const say = (e: unknown) => toast.error(e instanceof Error ? e.message : 'Something went wrong. Please try again.')
+const slugOf = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30)
+const num = (s: string) => (s.trim() === '' ? null : Number(s))
+const DOMAIN = 'swarvoai.com'
+
+const EMPTY: ResellerForm = { slug: '', brand_name: '', logo_url: '', primary_color: '#2563eb', accent_color: '#f59e0b', support_email: '', support_phone: '', tagline: '', default_rate: null, custom_domain: '' }
+
+function Preview({ f, domain }: { f: ResellerForm; domain: string }) {
+  const p = f.primary_color || '#2563eb', a = f.accent_color || '#f59e0b'
+  return (
+    <div className="overflow-hidden rounded-2xl border bg-surface shadow-raised">
+      <div className="flex items-center gap-2 border-b px-3 py-2 text-[11px] text-soft"><span className="h-2 w-2 rounded-full bg-bad/60" /><span className="h-2 w-2 rounded-full bg-amber-400/70" /><span className="h-2 w-2 rounded-full bg-ok/60" /><span className="ml-2 truncate rounded-md bg-muted px-2 py-0.5">{domain}</span></div>
+      <div className="relative p-6" style={{ background: `linear-gradient(135deg, ${p}14, ${a}1f)` }}>
+        <div className="flex items-center gap-2.5 text-[17px] font-extrabold tracking-tight">
+          {f.logo_url ? <img src={f.logo_url} alt="" className="h-9 w-9 rounded-lg object-contain" /> : <div className="grid h-9 w-9 place-items-center rounded-lg text-white" style={{ background: p }}>{(f.brand_name || 'A')[0].toUpperCase()}</div>}
+          {f.brand_name || 'Your company'}
+        </div>
+        <h3 className="mt-6 text-[22px] font-extrabold leading-tight tracking-tight">{f.tagline || 'AI voice agents that answer your calls'}</h3>
+        <div className="mt-4 inline-block rounded-xl px-4 py-2 text-sm font-semibold text-white" style={{ background: p }}>Create your account</div>
+        <div className="mt-4 text-xs text-soft">{f.support_email || 'support@yourcompany.com'}{f.support_phone ? ` · ${f.support_phone}` : ''}</div>
+      </div>
+    </div>
+  )
+}
+
+function Setup({ r, onDone }: { r: Reseller | null; onDone: () => void }) {
+  const [f, setF] = React.useState<ResellerForm>(r ? { slug: r.slug, brand_name: r.brand_name, logo_url: r.logo_url ?? '', primary_color: r.primary_color ?? '', accent_color: r.accent_color ?? '', support_email: r.support_email ?? '', support_phone: r.support_phone ?? '', tagline: r.tagline ?? '', default_rate: r.default_rate, custom_domain: r.custom_domain ?? '' } : EMPTY)
+  const [rate, setRate] = React.useState(r?.default_rate != null ? String(r.default_rate) : '')
+  const [touched, setTouched] = React.useState(!!r)
+  const [busy, setBusy] = React.useState(false)
+  const set = <K extends keyof ResellerForm>(k: K, v: ResellerForm[K]) => setF((x) => ({ ...x, [k]: v }))
+  const base = r?.base_domain ?? DOMAIN
+  const address = r ? r.address : `${f.slug || 'yourcompany'}.${base}`
+  const floor = r?.wholesale_rate ?? 0
+  const save = async () => {
+    if (!f.brand_name.trim()) return toast.error('Give your company a name.')
+    if (!r && f.slug.length < 3) return toast.error('Pick a web address of at least 3 letters.')
+    const body = { ...f, default_rate: num(rate), logo_url: f.logo_url?.trim() || null, support_email: f.support_email?.trim() || null, support_phone: f.support_phone?.trim() || null, tagline: f.tagline?.trim() || null, custom_domain: f.custom_domain?.trim() || null }
+    setBusy(true)
+    try {
+      if (r) { const { slug: _s, ...rest } = body; await resellerApi.change(rest); toast.success('Saved') } else { await resellerApi.apply(body); toast.success('Your company is created. We will switch it on after a quick check.') }
+      onDone()
+    } catch (e) { say(e) } finally { setBusy(false) }
+  }
+  return (
+    <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_380px]">
+      <div className="space-y-5">
+        <Card className="space-y-4 p-5">
+          <h3 className="font-semibold">1 · Your company</h3>
+          <Field label="Company name"><Input value={f.brand_name} onChange={(e) => { set('brand_name', e.target.value); if (!r && !touched) set('slug', slugOf(e.target.value)) }} placeholder="Acme Voice" maxLength={60} /></Field>
+          <Field label="Tagline" hint="One line on your sign-up page."><Input value={f.tagline ?? ''} onChange={(e) => set('tagline', e.target.value)} placeholder="Calls that sound like you" maxLength={140} /></Field>
+          <Field label="Logo link" hint="A link that starts with https:// to your logo image (PNG, SVG or WebP)."><Input value={f.logo_url ?? ''} onChange={(e) => set('logo_url', e.target.value)} placeholder="https://yourcompany.com/logo.png" /></Field>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="Main colour"><div className="flex items-center gap-2"><input type="color" value={f.primary_color || '#2563eb'} onChange={(e) => set('primary_color', e.target.value)} className="h-10 w-12 cursor-pointer rounded-lg border bg-transparent" /><Input value={f.primary_color ?? ''} onChange={(e) => set('primary_color', e.target.value)} placeholder="#2563eb" maxLength={7} /></div></Field>
+            <Field label="Accent colour"><div className="flex items-center gap-2"><input type="color" value={f.accent_color || '#f59e0b'} onChange={(e) => set('accent_color', e.target.value)} className="h-10 w-12 cursor-pointer rounded-lg border bg-transparent" /><Input value={f.accent_color ?? ''} onChange={(e) => set('accent_color', e.target.value)} placeholder="#f59e0b" maxLength={7} /></div></Field>
+          </div>
+        </Card>
+        <Card className="space-y-4 p-5">
+          <h3 className="font-semibold">2 · Web address</h3>
+          {r ? <p className="text-sm">Your customers sign up at <b>{r.address}</b>.</p> : (
+            <Field label="Your web address"><div className="flex items-center gap-2"><Input value={f.slug} onChange={(e) => { setTouched(true); set('slug', slugOf(e.target.value)) }} placeholder="acme-voice" maxLength={30} /><span className="shrink-0 text-sm text-soft">.{base}</span></div></Field>
+          )}
+          <Field label="Your own domain (optional)" hint={r?.custom_domain ? (r.domain_ok ? 'Switched on.' : 'Waiting for us to check it points here.') : undefined}>
+            <Input value={f.custom_domain ?? ''} onChange={(e) => set('custom_domain', e.target.value)} placeholder="ai.yourcompany.com" />
+          </Field>
+          {!!f.custom_domain && <p className="rounded-xl bg-muted p-3 text-xs text-soft">At your domain provider, add a <b>CNAME</b> record: name <b>{f.custom_domain.split('.')[0]}</b>, pointing to <b>{r ? r.slug : f.slug || 'yourcompany'}.{base}</b>. We switch your domain on once it points here, and the security certificate is automatic.</p>}
+        </Card>
+        <Card className="space-y-4 p-5">
+          <h3 className="font-semibold">3 · Support details</h3>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="Support email"><Input type="email" value={f.support_email ?? ''} onChange={(e) => set('support_email', e.target.value)} placeholder="help@yourcompany.com" /></Field>
+            <Field label="Support phone"><Input value={f.support_phone ?? ''} onChange={(e) => set('support_phone', e.target.value)} placeholder="+91 98765 43210" /></Field>
+          </div>
+        </Card>
+        <Card className="space-y-4 p-5">
+          <h3 className="font-semibold">4 · Your price</h3>
+          <Field label="Price per minute for your customers (₹)" hint={floor ? `You pay ${BRAND} ₹${floor} per minute, so charge at least that. The rest is yours.` : `${BRAND} sets your wholesale price per minute when it switches you on. You keep the difference.`}>
+            <Input type="number" min={0} step="0.1" value={rate} onChange={(e) => setRate(e.target.value)} placeholder="6" />
+          </Field>
+          {num(rate) != null && floor > 0 && <p className="text-sm">You earn <b>{money(Math.max(0, (num(rate) ?? 0) - floor))}</b> on every minute your customers use.</p>}
+        </Card>
+        <div className="flex justify-end"><Button variant="primary" size="lg" onClick={save} disabled={busy}>{busy ? 'Saving…' : r ? 'Save changes' : 'Create my company'}</Button></div>
+      </div>
+      <div className="space-y-3 lg:sticky lg:top-4 lg:self-start"><div className="text-xs font-semibold uppercase tracking-wider text-soft">Live preview</div><Preview f={f} domain={address} /></div>
+    </div>
+  )
+}
+
+function Customers() {
+  const qc = useQueryClient()
+  const q = useQuery({ queryKey: ['reseller-customers'], queryFn: resellerApi.customers })
+  const [rates, setRates] = React.useState<Record<string, string>>({})
+  const save = async (id: string) => {
+    const v = Number(rates[id])
+    if (!(v >= 0)) return toast.error('Enter a price per minute.')
+    try { await resellerApi.setRate(id, v); toast.success('Price saved'); setRates((x) => { const { [id]: _g, ...rest } = x; return rest }); qc.invalidateQueries({ queryKey: ['reseller-customers'] }) } catch (e) { say(e) }
+  }
+  const d = q.data
+  return (
+    <div className="space-y-5">
+      <div className="grid gap-4 sm:grid-cols-4">
+        <StatCard label="Customers" value={d?.customers.length ?? 0} loading={q.isLoading} />
+        <StatCard label="Minutes this month" value={Math.round(d?.totals.minutes ?? 0)} loading={q.isLoading} />
+        <StatCard label="Billed to customers" value={money(d?.totals.revenue ?? 0)} loading={q.isLoading} />
+        <StatCard label="You keep" value={money(d?.totals.margin ?? 0)} hint={`Billed to customers minus what you pay ${BRAND} (₹${d?.wholesale_rate ?? 0} per minute).`} loading={q.isLoading} />
+      </div>
+      <Card className="overflow-x-auto p-0">
+        {q.isLoading ? <TableSkeleton rows={4} /> : !d?.customers.length ? <EmptyState emoji="🤝" title="No customers yet" text="When someone signs up on your web address, they show up here with their usage and your earnings." /> : (
+          <table className="w-full text-sm">
+            <thead><tr className="border-b text-left text-xs uppercase tracking-wider text-soft"><th className="p-3">Customer</th><th className="p-3 text-right">Minutes</th><th className="p-3 text-right">Billed</th><th className="p-3 text-right">You keep</th><th className="p-3 text-right">Wallet</th><th className="p-3">Price / min</th></tr></thead>
+            <tbody>{d.customers.map((c) => (
+              <tr key={c.id} className="border-b last:border-0">
+                <td className="p-3 font-medium">{c.name}</td><td className="p-3 text-right">{c.minutes}</td><td className="p-3 text-right">{money(c.revenue)}</td><td className="p-3 text-right">{money(c.margin)}</td><td className="p-3 text-right">{money(c.balance)}</td>
+                <td className="p-3"><div className="flex items-center gap-2"><Input className="h-8 w-20" type="number" min={0} step="0.1" value={rates[c.id] ?? String(c.rate ?? '')} onChange={(e) => setRates((x) => ({ ...x, [c.id]: e.target.value }))} />{rates[c.id] != null && <Button size="sm" onClick={() => save(c.id)}>Save</Button>}</div></td>
+              </tr>))}</tbody>
+          </table>)}
+      </Card>
+    </div>
+  )
+}
+
+export function ResellerPage() {
+  const me = useMe().data
+  const qc = useQueryClient()
+  const mine = me?.reseller
+  const q = useQuery({ queryKey: ['reseller'], queryFn: resellerApi.get, enabled: !!mine, retry: false })
+  const [tab, setTab] = React.useState<'setup' | 'customers'>('setup')
+  const done = () => { qc.invalidateQueries({ queryKey: ['reseller'] }); qc.invalidateQueries({ queryKey: ['me'] }) }
+  if (me?.current_workspace?.sub_account || (me?.branding?.reseller && !mine)) return <EmptyState emoji="🔒" title="Not available here" text="This is only for main accounts." />
+  if (mine && q.isLoading) return <TableSkeleton rows={6} />
+  if (mine && q.error instanceof ApiError) return <EmptyState emoji="⚠️" title="Couldn't load your company" text={q.error.message} />
+  const r = q.data ?? null
+  const state = r?.status
+  return (
+    <div>
+      <PageHeader title={mine ? 'Your AI company' : 'Build your own AI voice company'} subtitle={mine ? `Your customers see your name, logo and colours, not ${BRAND}.` : `Set up your name, logo, colours, web address and prices in a few minutes. Your customers sign up on your site and you earn on every minute they use.`}
+        actions={r && <Badge tone={state === 'active' ? 'green' : state === 'suspended' ? 'red' : 'orange'}>{state === 'active' ? 'Live' : state === 'suspended' ? 'Switched off' : 'Waiting for approval'}</Badge>} />
+      {state === 'pending' && <Card className="mb-5 border-amber-300/60 bg-amber-50/60 p-4 text-sm dark:bg-amber-950/20">Your company is created but not live yet. We check your business details first, then switch it on and tell you your wholesale price. Phone numbers also need KYC (company or GST, ID and address proof) before they can be used.</Card>}
+      {r && <div className="mb-5 flex gap-1 rounded-xl bg-muted p-1 text-sm sm:w-fit">{(['setup', 'customers'] as const).map((t) => <button key={t} onClick={() => setTab(t)} className={`rounded-lg px-4 py-1.5 font-medium transition ${tab === t ? 'bg-surface shadow-sm' : 'text-soft'}`}>{t === 'setup' ? 'Brand and prices' : `Customers${r.customers ? ` (${r.customers})` : ''}`}</button>)}</div>}
+      {r && tab === 'customers' ? <Customers /> : <Setup key={r?.slug ?? 'new'} r={r} onDone={done} />}
+    </div>
+  )
+}

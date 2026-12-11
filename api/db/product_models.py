@@ -48,6 +48,8 @@ class ProductWorkspaceModel(Base):
     show_wallet = Column(Boolean, nullable=False, default=True)  # balance, top-ups, payments, invoices and billing settings
     use_parent_numbers = Column(Boolean, nullable=False, default=False)  # place outbound calls from the main account's numbers (never inbound)
     products = Column(JSON, nullable=True)  # a sub-account's products ("voice", "chat", "ivr", "api"); empty means all of them
+    # A customer who signed up on a reseller's own site. Not a sub-account: it has its own wallet, and the reseller pays the platform a wholesale price per minute.
+    reseller_workspace_id = Column(Integer, ForeignKey("product_workspaces.id", ondelete="SET NULL"), nullable=True, index=True)
     created_at = Column(DateTime(timezone=True), default=_now)
 
 
@@ -991,3 +993,29 @@ class ProductFollowupSendModel(Base):
     at = Column(DateTime(timezone=True), default=_now)
 
     __table_args__ = (UniqueConstraint("followup_id", "call_key", name="uq_followup_call"), Index("ix_followup_sends_ws_at", "workspace_id", "at"))
+
+
+class ProductResellerModel(Base):
+    """A reseller account: a company that runs its own AI voice business on this platform, under its own name, colours and web address.
+
+    A separate account type from sub-accounts. Its customers sign up on its own site and keep their own wallets; the reseller pays the platform
+    a wholesale price per minute (set by the platform owner on the reseller's organization) and keeps the difference to its own price.
+    """
+
+    __tablename__ = "product_resellers"
+
+    workspace_id = Column(Integer, ForeignKey("product_workspaces.id", ondelete="CASCADE"), primary_key=True)
+    slug = Column(String(30), nullable=False, unique=True)  # <slug>.<base domain>
+    custom_domain = Column(String(120), nullable=True, unique=True)
+    domain_ok = Column(Boolean, nullable=False, default=False)  # the platform owner has checked the domain points here and issued its certificate
+    brand_name = Column(String(60), nullable=False)
+    logo_url = Column(String(500), nullable=True)
+    primary_color = Column(String(9), nullable=True)
+    accent_color = Column(String(9), nullable=True)
+    support_email = Column(String(120), nullable=True)
+    support_phone = Column(String(30), nullable=True)
+    tagline = Column(String(140), nullable=True)
+    default_rate = Column(Float, nullable=True)  # price per minute new customers start at
+    powered_by = Column(Boolean, nullable=False, default=True)  # show "Powered by" in the footer
+    status = Column(String(10), nullable=False, default="pending")  # pending | active | suspended
+    created_at = Column(DateTime(timezone=True), default=_now)

@@ -136,7 +136,7 @@ async def test_website_chat_and_white_label_branding(client):
     assert (await client.post(f"/public/widget/{aid}/chat/say", json={**ok, "session": "chat_nope", "text": "hi"})).status_code == 400
 
     me = (await client.get("/product/me", headers=h)).json()
-    assert me["branding"] == {"name": "Acme Voice", "color": "#112233", "logo": "https://acme.example.com/logo.png"}
+    assert {k: me["branding"][k] for k in ("name", "color", "logo")} == {"name": "Acme Voice", "color": "#112233", "logo": "https://acme.example.com/logo.png"} and me["branding"]["reseller"] is False
     assert (await client.put("/product/team/settings", headers=h, json={"record_calls": True, "redact_pii": False, "brand_color": "red"})).json()["detail"]["code"] == "bad_color"
     sub = (await client.post("/product/team/sub-accounts", json={"name": "Client One"}, headers=h)).json()
     child = (await client.get("/product/me", headers={**h, "X-Workspace": sub["id"]})).json()

@@ -38,6 +38,11 @@ class BrandingOut(BaseModel):
     name: str | None = None
     color: str | None = None
     logo: str | None = None
+    accent: str | None = None  # a reseller's second colour
+    support_email: str | None = None
+    support_phone: str | None = None
+    powered_by: bool = False  # a reseller's site shows "Powered by" in its footer
+    reseller: bool = False  # this account is on a reseller's site
 
 
 class MeOut(BaseModel):
@@ -51,6 +56,7 @@ class MeOut(BaseModel):
     feature_flags: dict[str, bool]
     brand: str
     is_admin: bool = False  # the platform owner: the app shows the Admin area
+    reseller: str | None = None  # this account is itself a reseller account: its status (pending | active | suspended)
     device: bool = False  # a Swarvo Pixel's own account: no phone numbers, campaigns or WhatsApp check
 
 

@@ -78,7 +78,8 @@ async def ensure_billing(session: AsyncSession, wallet: WalletGateway, ws: Produ
         return  # pays from its parent's wallet: no wallet to switch on and no welcome gifts
     if org is not None and not org.wallet_enabled and not ws.adopted:
         org.wallet_enabled = True
-        org.billing_rate = config.PRICE_PER_MIN
+        first = await get_settings(session, ws)
+        org.billing_rate = first.voice_rate if first.voice_rate is not None else config.PRICE_PER_MIN  # a price set by hand (or by a reseller) applies from the start
         org.billing_currency = config.CURRENCY
         org.billing_pulse = 60
         org.allow_overdraft = False
@@ -89,7 +90,7 @@ async def ensure_billing(session: AsyncSession, wallet: WalletGateway, ws: Produ
     # forever for the row lock this request is still holding.
     await session.commit()
     try:
-        if free_minutes() > 0:
+        if free_minutes() > 0 and ws.reseller_workspace_id is None:  # a reseller's customers get what the reseller gives them, not our free minutes
             await wallet.grant_minutes(ws.live_org_id, free_minutes(), "Welcome minutes", f"welcome:{ws.id}")
         if await _give_signup_bonus(session, wallet, ws, s) is False:
             return  # waiting for the WhatsApp number check: ask again once it is done
@@ -103,7 +104,7 @@ async def _give_signup_bonus(session: AsyncSession, wallet: WalletGateway, ws: P
     """The first accounts to sign up get a little money to try the product. Brought-over organizations and sub-accounts do not."""
     amount = signup_bonus()
     created = ws.created_at if ws.created_at is None or ws.created_at.tzinfo else ws.created_at.replace(tzinfo=UTC)
-    if amount <= 0 or ws.adopted or ws.parent_workspace_id is not None or s.signup_bonus_at is not None:
+    if amount <= 0 or ws.adopted or ws.parent_workspace_id is not None or ws.reseller_workspace_id is not None or s.signup_bonus_at is not None:
         return True
     if created is not None and datetime.now(UTC) - created > timedelta(days=3):  # only new sign-ups, not older workspaces opening billing for the first time
         return True

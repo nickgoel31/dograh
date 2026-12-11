@@ -1,0 +1,250 @@
+"""Reseller accounts: a company runs its own AI voice business on the platform, under its own name, colours and web address.
+
+Not a sub-account. A reseller's customers sign up on the reseller's own site (<slug>.<base domain>, or its own domain once the platform owner has
+switched it on), keep their own wallets and pay the reseller's price per minute. The reseller pays the platform a wholesale price per minute from
+its own wallet (the wallet engine already does this for any organization with a parent), and keeps the difference.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+
+from sqlalchemy import func, select
+
+from api.db.models import OrganizationModel
+from api.db.product_models import ProductBillingSettingsModel, ProductResellerModel, ProductWorkspaceModel
+from api.product import billing as bl
+from api.product import config
+from api.product.errors import product_error
+
+RESERVED = {"app", "old", "api", "www", "admin", "mail", "docs", "status", "help", "support", "billing", "static", "cdn", "dev", "test", "staging", "swarvo", "vocalis"}
+_SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{1,28}[a-z0-9]$")
+_COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
+_DOMAIN = re.compile(r"^(?=.{4,120}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}$")
+_EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+STATUSES = ("pending", "active", "suspended")
+
+
+def base_domain() -> str:
+    return os.getenv("PRODUCT_RESELLER_BASE_DOMAIN", "swarvoai.com").strip().lower()
+
+
+def clean_slug(value: str | None) -> str:
+    slug = (value or "").strip().lower()
+    if not _SLUG.fullmatch(slug) or slug in RESERVED:
+        raise product_error(400, "bad_slug", "Pick a web address of 3 to 30 letters, numbers or dashes (for example acme-voice). Some names are kept for us.")
+    return slug
+
+
+def clean_color(value: str | None) -> str | None:
+    value = (value or "").strip()
+    if value and not _COLOR.fullmatch(value):
+        raise product_error(400, "bad_color", "Colours look like #1a73e8.")
+    return value or None
+
+
+def clean_domain(value: str | None) -> str | None:
+    value = (value or "").strip().lower().removeprefix("https://").removeprefix("http://").strip("/")
+    if not value:
+        return None
+    if not _DOMAIN.fullmatch(value) or value == base_domain() or value.endswith("." + base_domain()):
+        raise product_error(400, "bad_domain", "Enter a domain like ai.yourcompany.com.")
+    return value
+
+
+def clean_email(value: str | None) -> str | None:
+    value = (value or "").strip()
+    if value and not _EMAIL.fullmatch(value):
+        raise product_error(400, "bad_email", "That email address doesn't look right.")
+    return value or None
+
+
+def clean_logo(value: str | None) -> str | None:
+    value = (value or "").strip()
+    if value and not value.lower().startswith("https://"):
+        raise product_error(400, "bad_logo", "The logo link must start with https://")
+    return value or None
+
+
+def host_of(host: str | None) -> str:
+    return (host or "").split(",")[0].strip().lower().split(":")[0]
+
+
+async def find_by_host(session, host: str | None) -> ProductResellerModel | None:
+    """The active reseller whose site this web address is: <slug>.<base domain>, or its own domain once switched on."""
+    host = host_of(host)
+    if not host:
+        return None
+    base = base_domain()
+    if host.endswith("." + base):
+        label = host[: -len(base) - 1]
+        if "." not in label:
+            r = await session.scalar(select(ProductResellerModel).where(ProductResellerModel.slug == label))
+            return r if r is not None and r.status == "active" else None
+        return None
+    r = await session.scalar(select(ProductResellerModel).where(ProductResellerModel.custom_domain == host, ProductResellerModel.domain_ok.is_(True)))
+    return r if r is not None and r.status == "active" else None
+
+
+def address_of(r: ProductResellerModel) -> str:
+    return r.custom_domain if r.custom_domain and r.domain_ok else f"{r.slug}.{base_domain()}"
+
+
+def public_brand(r: ProductResellerModel | None) -> dict:
+    """What every visitor of a reseller's site sees (also before signing in)."""
+    if r is None:
+        return {"reseller": False, "name": config.PRODUCT_NAME, "powered_by": False}
+    return {"reseller": True, "name": r.brand_name, "logo": r.logo_url, "primary": r.primary_color, "accent": r.accent_color, "support_email": r.support_email,
+            "support_phone": r.support_phone, "tagline": r.tagline, "powered_by": bool(r.powered_by), "powered_by_name": config.PRODUCT_NAME}
+
+
+async def reseller_of(session, ws: ProductWorkspaceModel | None) -> ProductResellerModel | None:
+    """The reseller this workspace belongs to as a customer, or is itself."""
+    if ws is None:
+        return None
+    own = await session.get(ProductResellerModel, ws.id)
+    if own is not None:
+        return own
+    return await session.get(ProductResellerModel, ws.reseller_workspace_id) if ws.reseller_workspace_id else None
+
+
+async def wholesale_rate(session, r: ProductResellerModel) -> float:
+    """What this reseller pays the platform per minute (set by the platform owner)."""
+    ws = await session.get(ProductWorkspaceModel, r.workspace_id)
+    org = await session.get(OrganizationModel, ws.live_org_id) if ws is not None else None
+    return float(org.wholesale_rate or 0.0) if org is not None else 0.0
+
+
+async def check_rate(session, r: ProductResellerModel, rate: float | None) -> None:
+    floor = await wholesale_rate(session, r)
+    if rate is not None and rate < floor:
+        raise product_error(400, "rate_too_low", f"Your price can't be below your wholesale price of ₹{floor:g} per minute.")
+
+
+async def create(session, ws: ProductWorkspaceModel, *, slug: str, brand_name: str, **fields) -> ProductResellerModel:
+    """Apply to become a reseller. It starts as pending until the platform owner switches it on (after your business checks)."""
+    if await session.get(ProductResellerModel, ws.id) is not None:
+        raise product_error(400, "already_reseller", "This account is already a reseller account.")
+    if ws.parent_workspace_id is not None or ws.reseller_workspace_id is not None:
+        raise product_error(400, "not_main_account", "Only a main account that isn't a customer of another reseller can become a reseller.")
+    slug = clean_slug(slug)
+    if await session.scalar(select(ProductResellerModel.workspace_id).where(ProductResellerModel.slug == slug)):
+        raise product_error(400, "slug_taken", "That web address is already taken.")
+    r = ProductResellerModel(workspace_id=ws.id, slug=slug, brand_name=brand_name.strip()[:60], status="pending", powered_by=True)
+    session.add(r)
+    await session.flush()
+    await update(session, r, **fields)
+    return r
+
+
+async def update(session, r: ProductResellerModel, *, brand_name=..., logo_url=..., primary_color=..., accent_color=..., support_email=..., support_phone=..., tagline=...,
+                 default_rate=..., custom_domain=...) -> ProductResellerModel:
+    if brand_name is not ...:
+        if not (brand_name or "").strip():
+            raise product_error(400, "bad_name", "Your company needs a name.")
+        r.brand_name = brand_name.strip()[:60]
+    if logo_url is not ...:
+        r.logo_url = clean_logo(logo_url)
+    if primary_color is not ...:
+        r.primary_color = clean_color(primary_color)
+    if accent_color is not ...:
+        r.accent_color = clean_color(accent_color)
+    if support_email is not ...:
+        r.support_email = clean_email(support_email)
+    if support_phone is not ...:
+        r.support_phone = (support_phone or "").strip()[:30] or None
+    if tagline is not ...:
+        r.tagline = (tagline or "").strip()[:140] or None
+    if default_rate is not ...:
+        await check_rate(session, r, default_rate)
+        r.default_rate = default_rate
+    if custom_domain is not ...:
+        domain = clean_domain(custom_domain)
+        if domain != r.custom_domain:
+            if domain and await session.scalar(select(ProductResellerModel.workspace_id).where(ProductResellerModel.custom_domain == domain, ProductResellerModel.workspace_id != r.workspace_id)):
+                raise product_error(400, "domain_taken", "That domain is already used by another account.")
+            r.custom_domain, r.domain_ok = domain, False  # a new domain is switched on by the platform owner once it points here
+    await session.flush()
+    return r
+
+
+async def attach_customer(session, ws: ProductWorkspaceModel, r: ProductResellerModel) -> None:
+    """A new sign-up on the reseller's site: the customer's calls are billed to the reseller at the wholesale price, and to the customer at the reseller's price."""
+    ws.reseller_workspace_id = r.workspace_id
+    parent = await session.get(ProductWorkspaceModel, r.workspace_id)
+    org = await session.get(OrganizationModel, ws.live_org_id)
+    if org is not None and parent is not None:
+        org.parent_org_id = parent.live_org_id
+        org.hide_model_details = True
+    if r.default_rate is not None:
+        s = await bl.get_settings(session, ws)
+        s.voice_rate = r.default_rate
+        if org is not None:
+            org.billing_rate = r.default_rate
+    await session.flush()
+
+
+async def customers(session, r: ProductResellerModel) -> list[ProductWorkspaceModel]:
+    return list((await session.scalars(select(ProductWorkspaceModel).where(ProductWorkspaceModel.reseller_workspace_id == r.workspace_id).order_by(ProductWorkspaceModel.id))).all())
+
+
+async def customer_count(session, r: ProductResellerModel) -> int:
+    return int(await session.scalar(select(func.count(ProductWorkspaceModel.id)).where(ProductWorkspaceModel.reseller_workspace_id == r.workspace_id)) or 0)
+
+
+async def customer_of(session, r: ProductResellerModel, public_id: str) -> ProductWorkspaceModel | None:
+    return await session.scalar(select(ProductWorkspaceModel).where(ProductWorkspaceModel.public_id == public_id, ProductWorkspaceModel.reseller_workspace_id == r.workspace_id))
+
+
+async def set_customer_rate(session, r: ProductResellerModel, ws: ProductWorkspaceModel, rate: float | None) -> None:
+    await check_rate(session, r, rate)
+    s = await bl.get_settings(session, ws)
+    s.voice_rate = rate
+    org = await session.get(OrganizationModel, ws.live_org_id)
+    if org is not None and rate is not None:
+        org.billing_rate = rate
+    await session.flush()
+
+
+async def earnings(session, r: ProductResellerModel, period: str | None = None) -> dict:
+    """Each customer's calls, minutes, what they were charged and what the reseller keeps after the wholesale price, for a month (YYYY-MM)."""
+    period = period or bl.current_period()
+    start, end = bl.month_bounds(period)
+    wholesale = await wholesale_rate(session, r)
+    rows, tot = [], {"calls": 0, "minutes": 0.0, "revenue": 0.0, "cost": 0.0}
+    for w in await customers(session, r):
+        entries = await bl.usage_entries(session, w.live_org_id, start, end)
+        minutes = round(sum(e["minutes"] for e in entries), 2)
+        revenue = round(sum(e["value"] for e in entries), 2)
+        cost = round(minutes * wholesale, 2)
+        s = await session.get(ProductBillingSettingsModel, w.id)
+        org = await session.get(OrganizationModel, w.live_org_id)
+        rows.append({"id": w.public_id, "name": w.name, "calls": len(entries), "minutes": minutes, "revenue": revenue, "cost": cost, "margin": round(revenue - cost, 2),
+                     "rate": float(s.voice_rate) if s is not None and s.voice_rate is not None else (float(org.billing_rate) if org is not None and org.billing_rate else None),
+                     "balance": round(float(org.balance or 0.0), 2) if org is not None else 0.0, "joined": w.created_at.isoformat() if w.created_at else None})
+        tot["calls"] += len(entries); tot["minutes"] += minutes; tot["revenue"] += revenue; tot["cost"] += cost
+    return {"period": period, "wholesale_rate": wholesale, "customers": rows,
+            "totals": {"calls": tot["calls"], "minutes": round(tot["minutes"], 2), "revenue": round(tot["revenue"], 2), "cost": round(tot["cost"], 2), "margin": round(tot["revenue"] - tot["cost"], 2)}}
+
+
+async def approve(session, r: ProductResellerModel, *, status: str, wholesale: float | None = None, max_customers: int | None = None, clear_max: bool = False) -> None:
+    """The platform owner switches a reseller on (or off) and sets what it pays per minute. The reseller's organization is what the wallet engine bills against."""
+    if status not in STATUSES:
+        raise product_error(400, "bad_status", "Status must be pending, active or suspended.")
+    ws = await session.get(ProductWorkspaceModel, r.workspace_id)
+    org = await session.get(OrganizationModel, ws.live_org_id)
+    if status == "active" and (wholesale is None and not org.wholesale_rate):
+        raise product_error(400, "needs_wholesale", "Set the wholesale price per minute before switching a reseller on.")
+    floor = wholesale if wholesale is not None else float(org.wholesale_rate or 0.0)
+    if status == "active" and (r.default_rate is None or r.default_rate < floor):
+        raise product_error(400, "needs_price", f"The reseller must first set the price new customers pay, at or above the wholesale price of ₹{floor:g} per minute.")
+    if wholesale is not None:
+        org.wholesale_rate = wholesale
+    if max_customers is not None:
+        org.max_child_orgs = max_customers
+    elif clear_max:
+        org.max_child_orgs = None
+    org.is_reseller = status == "active"
+    r.status = status
+    await session.flush()

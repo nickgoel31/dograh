@@ -1686,6 +1686,13 @@ export interface components {
             color?: string | null;
             /** Logo */
             logo?: string | null;
+            accent?: string | null;
+            support_email?: string | null;
+            support_phone?: string | null;
+            /** Powered By */
+            powered_by?: boolean;
+            /** Reseller */
+            reseller?: boolean;
         };
         /** BringBody */
         BringBody: {
@@ -2129,6 +2136,8 @@ export interface components {
         /** MeOut */
         MeOut: {
             branding?: components["schemas"]["BrandingOut"] | null;
+            /** This account is itself a reseller account: its status */
+            reseller?: string | null;
             user: components["schemas"]["UserOut"];
             /** Workspaces */
             workspaces: components["schemas"]["WorkspaceOut"][];

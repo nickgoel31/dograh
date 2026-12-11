@@ -1,0 +1,159 @@
+"""Reseller accounts: a company runs its own AI voice business under its own name, colours and web address. Not a sub-account."""
+
+import contextlib
+
+import pytest
+import pytest_asyncio
+from sqlalchemy import select
+
+from api.db import db_client, models, product_models
+from api.db.models import UserModel
+from api.product import config, reseller_router, subaccounts_router
+from api.services.billing import wallet_service
+from api.tests.product.support import bearer, make_client, signup
+
+PW = product_models.ProductWorkspaceModel
+SITE = {"x-forwarded-host": "acme.swarvoai.com"}
+
+
+@pytest_asyncio.fixture
+async def client(monkeypatch):
+    async with make_client(monkeypatch) as c:
+        app = c._transport.app  # type: ignore[attr-defined]
+        app.include_router(reseller_router.router)
+        app.include_router(subaccounts_router.router)
+
+        @contextlib.asynccontextmanager
+        async def _sess():
+            async with c.session_factory() as s:
+                yield s
+
+        async def _prepare(session, org_id, now):
+            return await wallet_service._lock_org(session, org_id)
+
+        monkeypatch.setattr(wallet_service, "_session", _sess)
+        monkeypatch.setattr(wallet_service, "_prepare", _prepare)
+        monkeypatch.setattr(db_client, "async_session", c.session_factory)
+        c.mp = monkeypatch
+        yield c
+
+
+def _as(h, public_id):
+    return {**h, config.WORKSPACE_HEADER: public_id, config.ENVIRONMENT_HEADER: "live"}
+
+
+async def _admin(client):
+    h = bearer((await signup(client, "owner@twjlabs.com"))[1])
+    client.mp.setenv("PRODUCT_ADMIN_EMAILS", "owner@twjlabs.com")
+    async with client.session_factory() as s:
+        u = (await s.execute(select(UserModel).where(UserModel.email == "owner@twjlabs.com"))).scalar_one()
+        u.is_superuser = True
+        await s.commit()
+    return h
+
+
+async def _workspace(client, email):
+    _, tok = await signup(client, email)
+    h = bearer(tok)
+    async with client.session_factory() as s:
+        u = (await s.execute(select(UserModel).where(UserModel.email == email))).scalar_one()
+        ws = (await s.execute(select(PW).where(PW.owner_user_id == u.id))).scalars().first()
+        return h, ws.public_id, ws.id, ws.live_org_id
+
+
+APPLY = {"slug": "acme", "brand_name": "Acme Voice", "primary_color": "#112233", "accent_color": "#ff8800", "support_email": "help@acme.com",
+         "support_phone": "+911234567890", "tagline": "Calls that sound like you", "default_rate": 6}
+
+
+async def _live_reseller(client):
+    h, pub, pid, org = await _workspace(client, "boss@acme.com")
+    assert (await client.post("/product/reseller", json=APPLY, headers=_as(h, pub))).status_code == 201
+    admin = await _admin(client)
+    out = await client.put(f"/product/admin/resellers/{pub}", json={"status": "active", "wholesale_rate": 4}, headers=admin)
+    assert out.status_code == 200, out.text
+    return h, pub, pid, org, admin
+
+
+@pytest.mark.asyncio
+async def test_a_reseller_applies_and_stays_hidden_until_the_owner_switches_it_on(client):
+    h, pub, _, _ = await _workspace(client, "boss@acme.com")
+    out = (await client.post("/product/reseller", json=APPLY, headers=_as(h, pub))).json()
+    assert out["status"] == "pending" and out["address"] == "acme.swarvoai.com" and out["brand_name"] == "Acme Voice"
+    assert (await client.get("/product/me", headers=_as(h, pub))).json()["reseller"] == "pending"
+    assert (await client.get("/product/brand", params={"host": "acme.swarvoai.com"})).json()["reseller"] is False  # not live yet
+    admin = await _admin(client)
+    no_price = await client.put(f"/product/admin/resellers/{pub}", json={"status": "active"}, headers=admin)
+    assert no_price.status_code == 400 and no_price.json()["detail"]["code"] == "needs_wholesale"
+    too_low = await client.put(f"/product/admin/resellers/{pub}", json={"status": "active", "wholesale_rate": 7}, headers=admin)
+    assert too_low.json()["detail"]["code"] == "needs_price"  # its own price (6) is below what it would pay (7)
+    assert (await client.put(f"/product/admin/resellers/{pub}", json={"status": "active", "wholesale_rate": 4}, headers=admin)).json()["status"] == "active"
+    brand = (await client.get("/product/brand", params={"host": "acme.swarvoai.com"})).json()
+    assert brand["reseller"] and brand["name"] == "Acme Voice" and brand["primary"] == "#112233" and brand["support_email"] == "help@acme.com"
+    assert (await client.get("/product/brand", params={"host": "app.swarvoai.com"})).json()["name"] == config.PRODUCT_NAME
+
+
+@pytest.mark.asyncio
+async def test_setup_is_checked_and_sub_accounts_cannot_be_resellers(client):
+    h, pub, _, _ = await _workspace(client, "boss@acme.com")
+    for bad, code in (({"slug": "app"}, "bad_slug"), ({"slug": "Ac me!"}, "bad_slug"), ({"primary_color": "red"}, "bad_color"), ({"logo_url": "http://x/y.png"}, "bad_logo"),
+                      ({"custom_domain": "x.swarvoai.com"}, "bad_domain"), ({"support_email": "nope"}, "bad_email")):
+        r = await client.post("/product/reseller", json={**APPLY, **bad}, headers=_as(h, pub))
+        assert r.status_code == 400 and r.json()["detail"]["code"] == code, (bad, r.text)
+    sub = (await client.post("/product/subaccounts", json={"name": "Branch"}, headers=_as(h, pub))).json()["id"]
+    assert (await client.post("/product/reseller", json=APPLY, headers=_as(h, sub))).json()["detail"]["code"] == "not_main_account"
+    assert (await client.post("/product/reseller", json=APPLY, headers=_as(h, pub))).status_code == 201
+    h2, pub2, _, _ = await _workspace(client, "other@x.com")
+    assert (await client.post("/product/reseller", json=APPLY, headers=_as(h2, pub2))).json()["detail"]["code"] == "slug_taken"
+
+
+@pytest.mark.asyncio
+async def test_customers_who_sign_up_on_the_site_belong_to_the_reseller_and_see_its_brand(client):
+    h, pub, pid, org, admin = await _live_reseller(client)
+    r = await client.post("/product/auth/signup", json={"email": "cust@shop.com", "password": "password123", "name": "Cy"}, headers=SITE)
+    me = r.json()
+    assert me["branding"]["name"] == "Acme Voice" and me["branding"]["color"] == "#112233" and me["branding"]["reseller"] is True
+    assert me["branding"]["support_email"] == "help@acme.com"
+    async with client.session_factory() as s:
+        cust = (await s.execute(select(PW).where(PW.public_id == me["current_workspace"]["id"]))).scalar_one()
+        assert cust.reseller_workspace_id == pid and cust.parent_workspace_id is None  # a customer, not a sub-account
+        corg = await s.get(models.OrganizationModel, cust.live_org_id)
+        assert corg.parent_org_id == org and corg.hide_model_details is True  # the wallet engine bills the reseller the wholesale price
+        assert (await s.get(product_models.ProductBillingSettingsModel, cust.id)).voice_rate == 6
+    plain = (await client.post("/product/auth/signup", json={"email": "direct@shop.com", "password": "password123", "name": "Di"})).json()
+    assert plain["branding"]["reseller"] is False and plain["branding"]["name"] is None  # signing up on the main site is unaffected
+    sheet = (await client.get("/product/reseller/customers", headers=_as(h, pub))).json()
+    assert [c["name"] for c in sheet["customers"]] == ["Cy's workspace"] and sheet["wholesale_rate"] == 4 and sheet["customers"][0]["rate"] == 6
+
+
+@pytest.mark.asyncio
+async def test_the_reseller_prices_its_customers_but_never_below_what_it_pays(client):
+    h, pub, _, _, _ = await _live_reseller(client)
+    me = (await client.post("/product/auth/signup", json={"email": "cust@shop.com", "password": "password123", "name": "Cy"}, headers=SITE)).json()
+    cust = me["current_workspace"]["id"]
+    low = await client.put(f"/product/reseller/customers/{cust}/rate", json={"rate": 3}, headers=_as(h, pub))
+    assert low.status_code == 400 and low.json()["detail"]["code"] == "rate_too_low"
+    assert (await client.put(f"/product/reseller/customers/{cust}/rate", json={"rate": 5.5}, headers=_as(h, pub))).json()["rate"] == 5.5
+    async with client.session_factory() as s:
+        ws = (await s.execute(select(PW).where(PW.public_id == cust))).scalar_one()
+        assert (await s.get(models.OrganizationModel, ws.live_org_id)).billing_rate == 5.5
+    assert (await client.put(f"/product/reseller", json={"default_rate": 3}, headers=_as(h, pub))).json()["detail"]["code"] == "rate_too_low"
+    other = await client.put("/product/reseller/customers/ws_nobody/rate", json={"rate": 9}, headers=_as(h, pub))
+    assert other.status_code == 404
+    h2, pub2, _, _ = await _workspace(client, "stranger@x.com")
+    assert (await client.get("/product/reseller/customers", headers=_as(h2, pub2))).status_code == 404  # an ordinary account has no reseller area
+    assert (await client.get("/product/admin/resellers", headers=_as(h, pub))).status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_a_reseller_can_use_its_own_domain_once_the_owner_switches_it_on(client):
+    h, pub, _, _, admin = await _live_reseller(client)
+    out = (await client.put("/product/reseller", json={"custom_domain": "https://ai.acme.com/"}, headers=_as(h, pub))).json()
+    assert out["custom_domain"] == "ai.acme.com" and out["domain_ok"] is False and out["address"] == "acme.swarvoai.com"
+    assert (await client.get("/product/brand", params={"host": "ai.acme.com"})).json()["reseller"] is False
+    await client.put(f"/product/admin/resellers/{pub}", json={"status": "active", "domain_ok": True}, headers=admin)
+    assert (await client.get("/product/brand", params={"host": "ai.acme.com"})).json()["name"] == "Acme Voice"
+    assert (await client.get("/product/reseller", headers=_as(h, pub))).json()["address"] == "ai.acme.com"
+    changed = (await client.put("/product/reseller", json={"custom_domain": "voice.acme.com"}, headers=_as(h, pub))).json()
+    assert changed["domain_ok"] is False  # a new domain has to be checked again
+    await client.put(f"/product/admin/resellers/{pub}", json={"status": "suspended"}, headers=admin)
+    assert (await client.get("/product/brand", params={"host": "acme.swarvoai.com"})).json()["reseller"] is False
