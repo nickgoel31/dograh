@@ -940,10 +940,11 @@ class InworldRealtimeLLMConfiguration(BaseLLMConfiguration):
         default="off",
         description=(
             "Steering: the voice is told how to sound for the moment (a short bracketed direction at the start of a reply). "
-            "off, low (only clear emotional moments), medium (most replies where tone matters) or high (rich, frequent directions). inworld-tts-2 only."
+            "off, low (only clear emotional moments), medium (most replies where tone matters), high (rich, frequent directions) or custom (use steering_prompt). inworld-tts-2 only."
         ),
-        json_schema_extra={"examples": ["off", "low", "medium", "high"]},
+        json_schema_extra={"examples": ["off", "low", "medium", "high", "custom"]},
     )
+    steering_prompt: str = Field(default="", description="Your own steering instructions, used when steering is custom: when and how the voice should be directed (for example, whisper when reading a phone number, sound upbeat on greetings).")
     backchannel: bool = Field(default=False, description="Short acknowledgements ('mm-hm') while the caller is still talking. Needs support enabled on the Inworld account.")
     slow_filler: bool = Field(default=False, description="Say a short filler if the AI is slow to start its answer. Needs support enabled on the Inworld account.")
     conversational: bool = Field(

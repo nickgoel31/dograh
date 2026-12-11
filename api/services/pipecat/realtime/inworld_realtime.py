@@ -157,6 +157,7 @@ class DograhInworldRealtimeLLMService(InworldRealtimeLLMService):
         delivery_mode: Literal["STABLE", "BALANCED", "CREATIVE"] = "STABLE",
         conversational: bool = False,
         steering: str = "off",
+        steering_prompt: str = "",
         backchannel: bool = False,
         slow_filler: bool = False,
         kb_search_filler: bool = True,
@@ -284,7 +285,8 @@ class DograhInworldRealtimeLLMService(InworldRealtimeLLMService):
         )
         self._tts_speed = parsed_speed
         self._delivery_mode = delivery_mode
-        self._steering = steering if steering in STEERING_GUIDES else "off"
+        self._steering = steering if steering in STEERING_GUIDES or steering == "custom" else "off"
+        self._steering_prompt = (steering_prompt or "").strip()
         self._extra_provider_data = {}
         if backchannel:
             self._extra_provider_data["backchannel"] = {"enabled": True}
@@ -312,6 +314,12 @@ class DograhInworldRealtimeLLMService(InworldRealtimeLLMService):
     # Speed steering: inject tag into instructions before session.update
     # ------------------------------------------------------------------
 
+    def _steering_guide(self) -> str:
+        """The automatic guide for Low/Medium/High, or the customer's own directions (Custom) wrapped in the same bracket rules."""
+        if self._steering == "custom":
+            return f"{_STEERING_BASE} Your own directions for when and how to use them: {self._steering_prompt}" if self._steering_prompt else ""
+        return STEERING_GUIDES.get(self._steering, "")
+
     async def _send_session_update(self):
         """Override to prepend TTS-2 speed steering tag to system instructions.
 
@@ -328,7 +336,7 @@ class DograhInworldRealtimeLLMService(InworldRealtimeLLMService):
         inject the tag into ``session.instructions`` right before transmission.
         """
         tag = self._speed_to_steering_tag(self._tts_speed)
-        guide = STEERING_GUIDES.get(self._steering, "") if self._tts_model and "tts-2" in self._tts_model.lower() else ""
+        guide = self._steering_guide() if self._tts_model and "tts-2" in self._tts_model.lower() else ""
 
         if not ((tag or guide or self._extra_provider_data) and self._tts_model and "tts-2" in self._tts_model.lower()):
             await super()._send_session_update()

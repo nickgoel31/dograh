@@ -2,6 +2,7 @@ import * as React from 'react'
 import { Sparkles } from '@/components/icons'
 import { toast } from 'sonner'
 import { useQuery } from '@tanstack/react-query'
+import { useUI } from '@/store/ui'
 import { Button, Card, Chip, Field, Input, Select, Slider, Switch, Textarea } from '@/components/ui'
 import { agentsApi, toAgent } from '@/lib/api/agents'
 import { http } from '@/lib/api/http'
@@ -9,7 +10,7 @@ import { useData } from '@/store/data'
 import type { Agent } from '@/mock/types'
 import type { components } from '@/lib/api/schema'
 
-type Style = { pace?: number; patience?: string; turns?: string; steadiness?: string; stt_engine?: string; stt_language?: string; tts_mode?: string; tts_chat_level?: string; steering?: string; backchannel?: boolean; slow_filler?: boolean; fillers?: boolean; interruptions?: boolean; vocabulary?: string; max_minutes?: number; silence_seconds?: number; languages?: string[]; daily_call_cap?: number; monthly_spend_cap?: number }
+type Style = { steering_prompt?: string; pace?: number; patience?: string; turns?: string; steadiness?: string; stt_engine?: string; stt_language?: string; tts_mode?: string; tts_chat_level?: string; steering?: string; backchannel?: boolean; slow_filler?: boolean; fillers?: boolean; interruptions?: boolean; vocabulary?: string; max_minutes?: number; silence_seconds?: number; languages?: string[]; daily_call_cap?: number; monthly_spend_cap?: number }
 
 const LANGS: [string, string][] = [['English', 'Latin'], ['Hindi', 'देवनागरी'], ['Marathi', 'देवनागरी'], ['Gujarati', 'ગુજરાતી'], ['Tamil', 'தமிழ்'], ['Telugu', 'తెలుగు'], ['Kannada', 'ಕನ್ನಡ'], ['Malayalam', 'മലയാളം'], ['Bengali', 'বাংলা'], ['Punjabi', 'ਗੁਰਮੁਖੀ'], ['Odia', 'ଓଡ଼ିଆ'], ['Urdu', 'اردو']]
 
@@ -20,6 +21,7 @@ const Choice = ({ label, hint, value, options, onChange, off }: { label: string;
 
 /** How the agent sounds and behaves in a conversation: pace, patience, interruptions, fillers, call limits. */
 export function HumanFeel({ agent, studio, swarvo = false, falcon = false }: { agent: Agent; studio: boolean; swarvo?: boolean; falcon?: boolean }) {
+  const advancedView = useUI((st) => st.view) === 'advanced'
   const separate = swarvo || falcon // voices that only speak: the agent listens and thinks with separate services
   const upsert = useData((s) => s.upsertAgent)
   const [s, setS] = React.useState<Style>((agent.style as Style) ?? {})
@@ -68,7 +70,15 @@ export function HumanFeel({ agent, studio, swarvo = false, falcon = false }: { a
           <Slider value={Math.round((pace - 0.75) * 100)} min={0} max={100} onChange={(v) => set({ pace: Math.round((0.75 + v / 100) * 20) / 20 })} label="Speaking pace" /></Field>
         <Choice off={separate} label="How long it waits for you to finish" hint="Quick can cut people off. Patient suits people who pause to think." value={s.patience} onChange={(v) => set({ patience: v })} options={[['quick', 'Quick'], ['balanced', 'Balanced'], ['patient', 'Patient']]} />
         <Choice off={separate} label="Delivery" hint="Steady is consistent. Balanced is in between. Expressive sounds livelier." value={s.steadiness} onChange={(v) => set({ steadiness: v })} options={[['steady', 'Steady'], ['balanced', 'Balanced'], ['expressive', 'Expressive']]} />
-        <Choice off={separate} label="Steering" hint="The voice changes its tone to fit the moment, like sounding gentle when a caller is upset. Low: only clear emotional moments. Medium: most replies. High: rich and frequent." value={s.steering ?? 'off'} onChange={(v) => set({ steering: v })} options={[['off', 'Off'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']]} />
+        <Choice off={separate} label="Steering" hint="The voice changes its tone to fit the moment, like sounding gentle when a caller is upset. Low: only clear emotional moments. Medium: most replies. High: rich and frequent." value={s.steering ?? 'off'} onChange={(v) => set({ steering: v })} options={[['off', 'Off'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ...(advancedView || s.steering === 'custom' ? [['custom', 'Write my own']] as [string, string][] : [])]} />
+        {s.steering === 'custom' && (
+          <div className={`md:col-span-2 ${separate ? 'pointer-events-none opacity-50' : ''}`}>
+            <div className="mb-1.5 text-[13px] font-medium">Your steering instructions</div>
+            <Textarea className="min-h-[110px]" maxLength={1500} value={s.steering_prompt ?? ''} onChange={(e) => set({ steering_prompt: e.target.value })}
+              placeholder={'Tell the voice when and how to change its tone. For example:\n- Sound warm and upbeat when greeting.\n- Slow down and speak clearly when reading phone numbers or amounts.\n- Sound calm and apologetic if the caller is upset.'} />
+            <p className="mt-1.5 text-xs text-soft">Written in plain words. The AI turns these into short voice directions during the call (never spoken). {(s.steering_prompt ?? '').length}/1500</p>
+          </div>
+        )}
         <Choice off={separate} label="Knowing when you've finished" hint="Smart listens to the meaning. Fast reacts to silence." value={s.turns} onChange={(v) => set({ turns: v })} options={[['smart', 'Smart'], ['fast', 'Fast']]} />
       </div>
       <div className="mt-6 grid gap-4 md:grid-cols-2">

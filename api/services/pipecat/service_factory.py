@@ -1105,6 +1105,7 @@ def create_realtime_llm_service(user_config, audio_config: "AudioConfig"):
         delivery_mode = _get_attr(realtime_config, "delivery_mode", "STABLE")
         conversational = _get_attr(realtime_config, "conversational", False)
         steering = _get_attr(realtime_config, "steering", "off")
+        steering_prompt = _get_attr(realtime_config, "steering_prompt", "") or ""
         backchannel = bool(_get_attr(realtime_config, "backchannel", False))
         slow_filler = bool(_get_attr(realtime_config, "slow_filler", False))
         try:
@@ -1126,6 +1127,7 @@ def create_realtime_llm_service(user_config, audio_config: "AudioConfig"):
             delivery_mode=delivery_mode,
             conversational=conversational,
             steering=steering,
+            steering_prompt=steering_prompt,
             backchannel=backchannel,
             slow_filler=slow_filler,
         )

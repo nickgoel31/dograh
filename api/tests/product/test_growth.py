@@ -411,3 +411,21 @@ def test_hindi_agents_are_told_to_write_devanagari_and_a_hindi_voice_implies_it(
     assert style.languages_from_voice("Hindi (India)") == ["Hindi", "English"] and style.languages_from_voice("English (India)") == []
     swapped = style.with_language_rule("Be kind.\n\n" + rule, ["Hindi", "English"])  # replacing the paragraph never duplicates it
     assert swapped.count("Languages: You speak") == 1
+
+
+def test_custom_steering_prompt_is_kept_trimmed_and_replaces_the_automatic_guide():
+    from api.product import style
+    from api.services.pipecat.realtime.inworld_realtime import DograhInworldRealtimeLLMService as Svc
+
+    s = style.clean({"steering": "custom", "steering_prompt": "  Whisper when reading numbers.  " + "x" * 2000})
+    assert s["steering"] == "custom" and s["steering_prompt"].startswith("Whisper") and len(s["steering_prompt"]) == 1500
+    rt = style.overlay({}, s)
+    assert rt["steering"] == "custom" and rt["steering_prompt"].startswith("Whisper")
+    assert "steering_prompt" not in style.overlay({}, {"steering": "low", "steering_prompt": "ignored"})
+    svc = Svc.__new__(Svc)
+    svc._steering, svc._steering_prompt = "custom", "Whisper when reading numbers."
+    assert "square brackets" in svc._steering_guide() and "Whisper when reading numbers." in svc._steering_guide()
+    svc._steering_prompt = ""
+    assert svc._steering_guide() == ""
+    svc._steering = "low"
+    assert "clear emotional moments" in svc._steering_guide()

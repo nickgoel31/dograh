@@ -35,7 +35,7 @@ LANGUAGES = {
 MAX_LANGUAGES = 2
 TTS_MODES = ("chat", "read")  # swarvo-tts: chat adds natural pauses and short fillers, read says exactly the words
 TTS_CHAT_LEVELS = ("light", "normal", "heavy")  # only matters in chat mode
-STEERING = ("off", "low", "medium", "high")  # how often the voice is directed for the moment (Studio voices)
+STEERING = ("off", "low", "medium", "high", "custom")  # how often the voice is directed for the moment (Studio voices)
 
 
 def allowed_models() -> list[str]:
@@ -75,8 +75,10 @@ def clean(raw: dict | None) -> dict:
             out[k] = v
         elif k == "steering":
             if v not in STEERING:
-                raise ValueError("Steering must be off, low, medium or high.")
+                raise ValueError("Steering must be off, low, medium, high or custom.")
             out[k] = v
+        elif k == "steering_prompt":
+            out[k] = str(v or "").strip()[:1500]  # the customer's own directions for how the voice should sound (Advanced)
         elif k in ("fillers", "interruptions", "backchannel", "slow_filler"):
             out[k] = bool(v)
         elif k == "vocabulary":
@@ -231,6 +233,8 @@ def overlay(realtime: dict, style: dict | None) -> dict:
         rt["conversational"] = s["fillers"]
     if s.get("steering") in STEERING:
         rt["steering"] = s["steering"]
+        if s["steering"] == "custom":
+            rt["steering_prompt"] = s.get("steering_prompt") or ""
     if "backchannel" in s:
         rt["backchannel"] = s["backchannel"]
     if "slow_filler" in s:
