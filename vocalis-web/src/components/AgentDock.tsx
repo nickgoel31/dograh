@@ -1,4 +1,5 @@
 import * as React from 'react'
+import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
 import { useQueryClient } from '@tanstack/react-query'
@@ -137,7 +138,7 @@ export function AgentDock({ agentId, agentName, onChanged, inFlow }: { agentId: 
   const askPending = pending.current.length > 0 ? lines.filter((l) => l.k === 'act' && l.status === 'pending') : []
   const decide = (yes: boolean) => { const p = pending.current.shift(); p?.resolve(yes) }
 
-  return (
+  const dock = (
     <div className={cn('pointer-events-none z-30 flex justify-center px-3', inFlow ? 'absolute inset-x-0 bottom-4' : 'fixed bottom-5')}
       style={inFlow ? undefined : area ? { left: area.left, width: area.width } : { left: 0, right: 0 }}>
       <style>{CSS}</style>
@@ -200,4 +201,6 @@ export function AgentDock({ agentId, agentName, onChanged, inFlow }: { agentId: 
       </div>
     </div>
   )
+  // Outside the canvas it is drawn on the page itself: a parent that is animating or transformed would otherwise carry a fixed element along with the scrolling content.
+  return inFlow || typeof document === 'undefined' ? dock : createPortal(dock, document.body)
 }
