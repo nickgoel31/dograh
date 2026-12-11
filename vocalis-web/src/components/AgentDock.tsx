@@ -52,6 +52,19 @@ export function AgentDock({ agentId, agentName, onChanged, inFlow }: { agentId: 
   const rec = React.useRef<any>(null)
   const wantMic = React.useRef(false)
   const round = React.useRef(0)
+  // Outside the flow canvas the dock is centred on the page area (right of the sidebar, whether it is open or collapsed), not on the window.
+  const [area, setArea] = React.useState<{ left: number; width: number } | null>(null)
+  React.useEffect(() => {
+    if (inFlow) return
+    const el = document.getElementById('app-scroll')
+    if (!el) return
+    const measure = () => { const r = el.getBoundingClientRect(); setArea((a) => (a && a.left === r.left && a.width === r.width ? a : { left: r.left, width: r.width })) }
+    measure()
+    const ro = new ResizeObserver(measure); ro.observe(el)
+    window.addEventListener('resize', measure)
+    const t = setInterval(measure, 400) // the sidebar animates open and closed
+    return () => { ro.disconnect(); window.removeEventListener('resize', measure); clearInterval(t) }
+  }, [inFlow])
   React.useEffect(() => { setLines(mem.lines); setOpen(false) }, [mem])
   React.useEffect(() => { mem.lines = lines; end.current?.scrollIntoView({ behavior: 'smooth', block: 'end' }) }, [lines, mem])
   React.useEffect(() => { if (open) setTimeout(() => input.current?.focus(), 120) }, [open])
@@ -125,7 +138,8 @@ export function AgentDock({ agentId, agentName, onChanged, inFlow }: { agentId: 
   const decide = (yes: boolean) => { const p = pending.current.shift(); p?.resolve(yes) }
 
   return (
-    <div className={cn('pointer-events-none z-30 flex justify-center px-3', inFlow ? 'absolute inset-x-0 bottom-4' : 'fixed bottom-5 left-0 right-0 md:left-64')}>
+    <div className={cn('pointer-events-none z-30 flex justify-center px-3', inFlow ? 'absolute inset-x-0 bottom-4' : 'fixed bottom-5')}
+      style={inFlow ? undefined : area ? { left: area.left, width: area.width } : { left: 0, right: 0 }}>
       <style>{CSS}</style>
       <div className={cn('pointer-events-auto relative w-full transition-[max-width] duration-500 ease-[cubic-bezier(.2,.8,.2,1)]', open ? 'max-w-[34rem]' : 'max-w-[19rem]')}>
         {/* glow under the dock */}
