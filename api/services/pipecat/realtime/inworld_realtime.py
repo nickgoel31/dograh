@@ -302,6 +302,7 @@ class DograhInworldRealtimeLLMService(InworldRealtimeLLMService):
         if slow_filler:
             self._extra_provider_data["responsiveness"] = {"enabled": True}
         self._tts_model = tts_model
+        self._greeting_voice = voice or "Riya"
         self._stt_model = stt_model
         self._llm_model = llm_model
         self._user_is_muted: bool = False
@@ -568,6 +569,9 @@ class DograhInworldRealtimeLLMService(InworldRealtimeLLMService):
             async def _greeting_send(event):
                 if isinstance(event, ResponseCreateEvent) and self._greeting_text:
                     self._greeting_text = None
+                    # 1) Said exactly as written, through the same voice (never left to the model). 2) If that fails, ask the model to say it.
+                    if await self._speak_greeting_directly(text, original_send):
+                        return
                     await self._ws_send({"type": "response.create", "response": {"modalities": ["audio", "text"], "instructions": greeting_instruction(text)}})
                     return
                 await original_send(event)
@@ -579,6 +583,48 @@ class DograhInworldRealtimeLLMService(InworldRealtimeLLMService):
                 self.send_client_event = original_send
             return
         await super()._create_response()
+
+    async def _speak_greeting_directly(self, text: str, send) -> bool:
+        """Say the written greeting word for word: it is turned into speech by Inworld's voice service (same voice and model as the call) and played,
+        then recorded in the conversation as something the agent already said, so the model carries on from it and never re-greets.
+        Returns False when that could not be done, and the caller falls back to asking the model to say it."""
+        import base64
+
+        import httpx
+        from pipecat.frames.frames import LLMFullResponseEndFrame, LLMFullResponseStartFrame, TTSAudioRawFrame, TTSStartedFrame, TTSStoppedFrame
+
+        try:
+            rate = self._get_output_sample_rate()
+            async with httpx.AsyncClient(timeout=15) as c:
+                r = await c.post(
+                    "https://api.inworld.ai/tts/v1/voice",
+                    headers={"Authorization": f"Basic {self.api_key}"},
+                    json={"text": text, "voiceId": self._greeting_voice, "modelId": self._tts_model or "inworld-tts-2",
+                          "audioConfig": {"audioEncoding": "LINEAR16", "sampleRateHertz": rate}},
+                )
+            if r.status_code != 200:
+                logger.warning(f"{self}: greeting speech refused ({r.status_code}); asking the model to say it instead")
+                return False
+            audio = base64.b64decode(r.json()["audioContent"])
+            if audio.startswith(b"RIFF") and len(audio) > 44:
+                audio = audio[44:]
+            if len(audio) < 1000:
+                return False
+            # What the agent said goes into the conversation first, so the model knows the greeting is done.
+            await send(events.ConversationItemCreateEvent(item=events.ConversationItem(
+                type="message", role="assistant", content=[events.ItemContent(type="output_text", text=text)])))
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"{self}: greeting speech failed ({e}); asking the model to say it instead")
+            return False
+        await self.push_frame(LLMFullResponseStartFrame())
+        await self.push_frame(TTSStartedFrame())
+        for i in range(0, len(audio), 4800):  # about 100 ms a piece
+            await self.push_frame(TTSAudioRawFrame(audio=audio[i:i + 4800], sample_rate=rate, num_channels=1))
+        await self._push_output_transcript_text_frames(text)
+        await self.push_frame(TTSStoppedFrame())
+        await self.push_frame(LLMFullResponseEndFrame())
+        self._response_active = False  # no model response is running, so later replies are not held back
+        return True
 
     async def _speak_kb_search_filler(self) -> None:
         """Ask the model to say a short 'checking' phrase (no answer, no tools)."""

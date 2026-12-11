@@ -50,7 +50,7 @@ function RealCall({ agentId, compact }: { agentId: string; compact?: boolean }) 
           {call.lines.length === 0 && !call.error && <p className="text-sm text-soft">What you and the agent say will show up here.</p>}
           {call.lines.map((m) => (
             <div key={m.id} className={cn('flex', m.who === 'you' && 'justify-end')}>
-              <div className={cn('max-w-[85%] rounded-2xl px-3.5 py-2 text-sm', m.who === 'you' ? 'bg-ink text-surface' : 'bg-muted')}>{m.text}</div>
+              <div className={cn('max-w-[85%] rounded-2xl px-3.5 py-2 text-sm', m.who === 'you' ? 'bg-ink text-surface' : 'bg-muted')}>{m.who === 'you' ? m.text : m.text.replace(/\[[^\]]{1,80}\]\s*/g, '')}</div>
             </div>
           ))}
           <div ref={end} />

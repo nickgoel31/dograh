@@ -34,6 +34,7 @@ if TYPE_CHECKING:
 import asyncio
 import hashlib
 import json
+import re
 
 from loguru import logger
 
@@ -691,7 +692,8 @@ class PipecatEngine:
             return ("audio", node.greeting_recording_id)
 
         if node.greeting:
-            return ("text", self._format_prompt(node.greeting))
+            text = re.sub(r"\s+([,.!?])", r"\1", re.sub(r"[ \t]{2,}", " ", self._format_prompt(node.greeting))).strip()  # a variable with no value leaves no stray gap ("Hi , this" -> "Hi, this")
+            return ("text", text)
 
         return None
 

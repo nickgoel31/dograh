@@ -221,7 +221,8 @@ function Editor({ value, onChange, onSimulate, header, dock }: { value: FlowData
               <div className="flex items-center justify-between"><div className="flex items-center gap-2 text-sm font-semibold"><Glyph e={kinds[n.data.kind as Kind].emoji} size={16} color={kinds[n.data.kind as Kind].color} /> {n.data.kind === 'greeting' ? 'Start call' : n.data.kind === 'global' ? 'Global rules' : 'Edit step'}</div>{n.deletable !== false && <Button size="sm" variant="ghost" className="text-bad" onClick={remove} aria-label="Delete step"><Trash2 size={14} />Delete</Button>}</div>
               <Field label="Name"><Input value={n.data.label} onChange={(e) => patch({ label: e.target.value })} /></Field>
               {n.data.kind === 'greeting' ? (<>
-                <Field label="First thing the agent says"><Textarea className="min-h-[90px]" value={n.data.text} onChange={(e) => patch({ text: e.target.value })} /></Field>
+                <Field label="First thing the agent says" hint="Said word for word. A leading [say warmly] sets the tone.">
+                  <Textarea className="min-h-[90px]" value={n.data.text} onChange={(e) => patch({ text: e.target.value })} /></Field>
                 <Field label="Main instructions" hint={<span className="text-xs text-soft">Who the agent is and how it behaves. Same as the Personality tab.</span>}><Textarea className="min-h-[160px]" value={String(raw.prompt ?? '')} onChange={(e) => setRaw('prompt', e.target.value)} /></Field>
               </>) : n.data.kind === 'global' ? (
                 <Field label="Rules that apply to every step" hint={<span className="text-xs text-soft">Added to every step's instructions.</span>}><Textarea className="min-h-[160px]" value={n.data.text} onChange={(e) => patch({ text: e.target.value })} /></Field>

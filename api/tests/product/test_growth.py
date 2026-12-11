@@ -436,3 +436,47 @@ def test_the_written_greeting_is_what_the_realtime_voice_opens_with():
 
     g = greeting_instruction("  [say warmly] Namaste, Aanya bol rahi hoon.  ")
     assert "word for word" in g and g.endswith("[say warmly] Namaste, Aanya bol rahi hoon.") and "square brackets" in g
+
+
+def test_the_greeting_is_spoken_by_the_voice_service_then_recorded_and_falls_back_to_the_model(monkeypatch):
+    import asyncio
+    import base64
+
+    import httpx
+    from pipecat.frames.frames import TTSAudioRawFrame
+    from api.services.pipecat.realtime.inworld_realtime import DograhInworldRealtimeLLMService as Svc
+
+    status = {"code": 200}
+
+    class Resp:
+        status_code = 200
+
+        def json(self):
+            return {"audioContent": base64.b64encode(b"RIFF" + b"\x00" * 40 + b"\x01\x02" * 6000).decode()}
+
+    class Client:
+        def __init__(self, *a, **k): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): return False
+        async def post(self, url, headers=None, json=None):
+            seen.update(url=url, body=json)
+            r = Resp(); r.status_code = status["code"]; return r
+
+    seen, pushed, items = {}, [], []
+    monkeypatch.setattr(httpx, "AsyncClient", Client)
+    svc = Svc.__new__(Svc)
+    svc._name = "svc"
+    svc.api_key, svc._greeting_voice, svc._tts_model, svc._response_active = "k", "Riya", "inworld-tts-2", True
+    svc._get_output_sample_rate = lambda: 24000
+
+    async def push(f, *a): pushed.append(f)
+    async def transcript(t): pushed.append(("text", t))
+    async def send(e): items.append(e)
+    svc.push_frame, svc._push_output_transcript_text_frames = push, transcript
+
+    ok = asyncio.run(svc._speak_greeting_directly("[say warmly] Hello there", send))
+    assert ok and seen["body"]["text"] == "[say warmly] Hello there" and seen["body"]["voiceId"] == "Riya" and seen["body"]["audioConfig"]["sampleRateHertz"] == 24000
+    assert sum(isinstance(f, TTSAudioRawFrame) for f in pushed) == 3 and ("text", "[say warmly] Hello there") in pushed  # 12000 bytes in pieces of 4800
+    assert items and items[0].item.role == "assistant" and svc._response_active is False
+    status["code"] = 500  # the voice service refuses: the model is asked to say it instead
+    assert asyncio.run(svc._speak_greeting_directly("Hi", send)) is False
