@@ -182,11 +182,26 @@ def language_rule(langs: list[str] | None) -> str:
         "Keep it simple and warm, never formal textbook Hindi. "
         if names[:2] == ["Hindi", "English"] else ""
     )
+    hindi = any(n in ("Hindi", "Marathi") for n in names)
+    script = (
+        "SCRIPT RULE (the voice reads Devanagari best, and Roman letters make it mispronounce): write every Hindi word in Devanagari, never in English letters. "
+        "Write \u0906\u092a\u0915\u093e \u0928\u093e\u092e \u0915\u094d\u092f\u093e \u0939\u0948, not 'aapka naam kya hai'; \u0920\u0940\u0915 \u0939\u0948, not 'theek hai'; \u0927\u0928\u094d\u092f\u0935\u093e\u0926, not 'dhanyavaad'. "
+        "Only real English words (appointment, booking, fees, school, WhatsApp) stay in Latin letters. Never transliterate Hindi into Roman, even if the caller or these instructions do. "
+        if hindi else ""
+    )
     return (
         f"Languages: {first} ALWAYS write every language in its own native script, never in another script: {per}. "
         "For example, never write Hindi in English letters. If you mix two languages in one sentence, write each word in its own language's script "
-        f"(English words in Latin letters, inside a sentence written in the other language's script). {mix}Do not use emoji."
+        f"(English words in Latin letters, inside a sentence written in the other language's script). {script}{mix}Do not use emoji."
     )
+
+
+def languages_from_voice(voice_language: str | None) -> list[str]:
+    """For an agent with no language chosen: the language its voice speaks (a Hindi voice means Hindi and English), so the script rule still applies."""
+    for n in LANGUAGES:
+        if n != "English" and (voice_language or "").lower().startswith(n.lower()):
+            return [n, "English"][:MAX_LANGUAGES]
+    return []
 
 
 _RULE_AT_END = re.compile(r"\s*Languages: You speak .*?Do not use emoji\.\s*$", re.DOTALL)

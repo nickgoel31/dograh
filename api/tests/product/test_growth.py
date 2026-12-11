@@ -400,3 +400,14 @@ def test_assistant_plan_parsing_never_shows_raw_json_and_repairs_cut_replies():
     assert ar._parse_plan("Plain words, no JSON")[2] is True
     assert ar._PROMISE.search("Sure, I will change the voice")
     assert {"set_voice", "rewrite_agent"} <= set(ar.TOOLS)
+
+
+def test_hindi_agents_are_told_to_write_devanagari_and_a_hindi_voice_implies_it():
+    from api.product import style
+
+    rule = style.language_rule(["Hindi", "English"])
+    assert "Devanagari" in rule and "never in English letters" in rule and "SCRIPT RULE" in rule and rule.endswith("Do not use emoji.")
+    assert "SCRIPT RULE" not in style.language_rule(["English"])
+    assert style.languages_from_voice("Hindi (India)") == ["Hindi", "English"] and style.languages_from_voice("English (India)") == []
+    swapped = style.with_language_rule("Be kind.\n\n" + rule, ["Hindi", "English"])  # replacing the paragraph never duplicates it
+    assert swapped.count("Languages: You speak") == 1

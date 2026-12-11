@@ -55,11 +55,20 @@ def _greeting(a: ProductAgentModel) -> str:
     return prompts.compile_greeting(business=a.business, custom=s.get("greeting"), languages=s.get("languages"))
 
 
+def _languages(a: ProductAgentModel) -> list[str] | None:
+    """The languages the agent was set to, else the one its voice speaks (so a Hindi voice never writes Hindi in English letters)."""
+    chosen = (a.style or {}).get("languages")
+    if chosen:
+        return chosen
+    v = voice_catalogue.find(a.voice_id) if a.voice_id else None
+    return style_mod.languages_from_voice(v.language if v else None) or None
+
+
 def _compile(a: ProductAgentModel) -> str:
     text = prompts.compile_prompt(
         business=a.business, what_you_do=a.what_you_do, role=a.role, tone=a.tone, script=a.script or ""
     )
-    rule = style_mod.language_rule((a.style or {}).get("languages"))
+    rule = style_mod.language_rule(_languages(a))
     if rule:
         text += chr(10) * 2 + rule
     return text
@@ -157,9 +166,9 @@ async def update_agent(
             greeting=_greeting(agent),
         )
     elif new_style is not None and "languages" in new_style:  # a hand-edited prompt keeps its own text; only the language paragraph is brought up to date
-        graph = defn.with_prompt(graph, name=agent.name, prompt=style_mod.with_language_rule(defn.get_prompt(graph) or "", agent.style.get("languages")))
+        graph = defn.with_prompt(graph, name=agent.name, prompt=style_mod.with_language_rule(defn.get_prompt(graph) or "", _languages(agent)))
     else:
-        graph = defn.with_prompt(graph, name=agent.name)
+        graph = defn.with_prompt(graph, name=agent.name, prompt=style_mod.with_language_rule(defn.get_prompt(graph) or "", _languages(agent)) if agent.prompt_mode != "simple" and defn.get_prompt(graph) else None)
     if new_style is not None and "interruptions" in (agent.style or {}):
         graph = defn.set_interruptions(graph, bool(agent.style["interruptions"]))
     if new_style is not None and "qa" in new_style:
@@ -266,6 +275,8 @@ async def go_live(
         graph = await remap_tools_for_live(graph, tools or get_tools(), ws, user_id)
     from api.product import audit, privacy
 
+    if _languages(agent) and defn.get_prompt(graph):  # the live copy always carries the script rule, also for agents saved before it existed
+        graph = defn.with_prompt(graph, name=agent.name, prompt=style_mod.with_language_rule(defn.get_prompt(graph) or "", _languages(agent)))
     graph = await privacy.apply_consent(session, ws, graph)
     await audit.record(session, ws.id, user_id, "agent.went_live", agent.public_id)
     if agent.live_workflow_id is None:
