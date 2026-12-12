@@ -13,7 +13,7 @@ import re
 from sqlalchemy import func, select
 
 from api.db.models import OrganizationModel
-from api.db.product_models import ProductBillingSettingsModel, ProductResellerModel, ProductWorkspaceModel
+from api.db.product_models import ProductBillingSettingsModel, ProductMembershipModel, ProductResellerModel, ProductWorkspaceModel
 from api.product import billing as bl
 from api.product import config
 from api.product.errors import product_error
@@ -107,6 +107,18 @@ async def reseller_of(session, ws: ProductWorkspaceModel | None) -> ProductResel
     if own is not None:
         return own
     return await session.get(ProductResellerModel, ws.reseller_workspace_id) if ws.reseller_workspace_id else None
+
+
+async def may_sign_in(session, user, site: ProductResellerModel | None) -> bool:
+    """Accounts stay on their own site. A reseller's customer signs in only on that reseller's site, a platform account only on the platform's own site,
+    and a reseller's own team on the platform site or their own reseller's site. So the same password on another site never opens an account."""
+    rows = (await session.execute(select(ProductWorkspaceModel.id, ProductWorkspaceModel.reseller_workspace_id).join(
+        ProductMembershipModel, ProductMembershipModel.workspace_id == ProductWorkspaceModel.id).where(ProductMembershipModel.user_id == user.id))).all()
+    if site is None:
+        return not rows or not all(r[1] for r in rows)  # not locked to a reseller
+    if any(r[0] == site.workspace_id for r in rows):
+        return True  # part of the reseller's own team
+    return bool(rows) and all(r[1] == site.workspace_id for r in rows)
 
 
 async def wholesale_rate(session, r: ProductResellerModel) -> float:

@@ -2,7 +2,7 @@ import * as React from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { resellerApi, type SiteBrand } from '@/lib/api/reseller'
 import { BRAND, TAGLINE } from '@/config/brand'
-import { useMe } from '@/lib/useMe'
+import { useCachedMe } from '@/lib/useMe'
 import { cn } from '@/lib/utils'
 
 /** The look of the site being visited, known before anyone signs in: a reseller's own name, logo and colours on its web address. */
@@ -14,7 +14,7 @@ export function useSiteBrand(): SiteBrand & { name: string } {
 /** Who the page belongs to: a reseller's own name and logo when the site (or the signed-in account) is a reseller's, otherwise the platform's. */
 export function useBrandIdentity() {
   const site = useSiteBrand()
-  const mine = useMe().data?.branding
+  const mine = useCachedMe().data?.branding
   const reseller = !!(mine?.reseller || site.reseller)
   return { reseller, name: mine?.name || site.name || BRAND, logo: mine?.logo || (site.reseller ? site.logo ?? null : null) }
 }

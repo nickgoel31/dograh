@@ -161,3 +161,18 @@ async def test_a_reseller_can_use_its_own_domain_once_the_owner_switches_it_on(c
     assert changed["domain_ok"] is False  # a new domain has to be checked again
     await client.put(f"/product/admin/resellers/{pub}", json={"status": "suspended"}, headers=admin)
     assert (await client.get("/product/brand", params={"host": "acme.swarvoai.com"})).json()["reseller"] is False
+
+
+@pytest.mark.asyncio
+async def test_an_account_only_opens_on_its_own_site(client):
+    h, pub, pid, org, admin = await _live_reseller(client)  # boss@acme.com owns the reseller
+    login = lambda email, **hdr: client.post("/product/auth/login", json={"email": email, "password": "password123"}, headers=hdr)
+    await client.post("/product/auth/signup", json={"email": "cust@shop.com", "password": "password123", "name": "Cy"}, headers=SITE)  # a customer of the reseller
+    await client.post("/product/auth/signup", json={"email": "plain@x.com", "password": "password123", "name": "Pl"})  # an ordinary platform account
+    assert (await login("cust@shop.com", **SITE)).status_code == 200
+    assert (await login("cust@shop.com")).json()["detail"]["code"] == "bad_credentials"  # the reseller's customer cannot use the platform's own site
+    assert (await login("plain@x.com", **SITE)).json()["detail"]["code"] == "bad_credentials"  # a platform account does not open on a reseller's site
+    assert (await login("plain@x.com")).status_code == 200
+    assert (await login("boss@acme.com")).status_code == 200 and (await login("boss@acme.com", **SITE)).status_code == 200  # the reseller itself works on both
+    other = {"x-forwarded-host": "other.swarvoai.com"}  # not a live reseller site: treated like the platform's own
+    assert (await login("cust@shop.com", **other)).json()["detail"]["code"] == "bad_credentials"

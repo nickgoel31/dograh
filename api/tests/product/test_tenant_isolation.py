@@ -27,6 +27,7 @@ TABLES = [
     product_models.ProductSettingsModel.__table__,
     product_models.ProductPixelModel.__table__,
     product_models.ProductPixelSessionModel.__table__,
+    product_models.ProductResellerModel.__table__,
 ]
 
 

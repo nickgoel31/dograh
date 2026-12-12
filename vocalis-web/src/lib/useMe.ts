@@ -20,3 +20,10 @@ export function useSees() {
   const w = useMe().data?.current_workspace
   return { wallet: w?.sees_wallet !== false, pricing: w?.sees_pricing !== false, sub: !!w?.sub_account }
 }
+
+/** The signed-in user if already loaded, without asking the server. Safe on the sign-in page: asking from there restarts the page in a loop. */
+export function useCachedMe() {
+  const mode = useUI((s) => s.mode)
+  const workspaceId = useUI((s) => s.workspaceId)
+  return useQuery({ queryKey: ['me', mode, workspaceId], queryFn: authApi.me, enabled: false })
+}

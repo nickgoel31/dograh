@@ -91,7 +91,17 @@ async def google_login(body: GoogleBody, request: Request, response: Response, s
     claims = await verify_google_token(body.credential)
     if claims is None:
         raise product_error(401, "google_failed", "We couldn't sign you in with Google. Please try again.")
-    user, _ = await user_from_claims(session, claims)
+    user, created = await user_from_claims(session, claims)
+    from api.product import resellers
+
+    site = await resellers.find_by_host(session, request.headers.get("x-forwarded-host") or request.headers.get("host"))
+    if created and site is not None:  # a new Google sign-up on a reseller's site is that reseller's customer
+        views = await list_workspaces(session, user.id)
+        if views:
+            await resellers.attach_customer(session, views[0].workspace, site)
+            await session.commit()
+    if not await resellers.may_sign_in(session, user, site):
+        raise product_error(401, "google_failed", "We couldn't sign you in with Google. Please try again.")
     _set_session(response, user)
     if not await list_workspaces(session, user.id):
         return SetupOut(user=UserOut(id=user_public_id(user.provider_id), email=user.email, name=await get_display_name(session, user.id)))

@@ -170,6 +170,11 @@ async def login(
             raise product_error(401, "bad_code", "That code isn't right. Check your authenticator app and try again.")
     if await rollout.is_held_back(session, user):  # an existing customer who hasn't been switched on for the new experience
         raise product_error(403, "not_enabled", rollout.NOT_ENABLED)
+    from api.product import resellers
+
+    site = await resellers.find_by_host(session, request.headers.get("x-forwarded-host") or request.headers.get("host"))
+    if not await resellers.may_sign_in(session, user, site):  # an account only opens on its own site; same answer as a wrong password
+        raise product_error(401, "bad_credentials", "That email or password isn't right.")
     from api.product import security
 
     if await security.sso_workspace(session, user.email or ""):
