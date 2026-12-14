@@ -180,7 +180,9 @@ class ProductPaymentModel(Base):
     amount = Column(Float, nullable=False)
     currency = Column(String(8), nullable=False)
     status = Column(String(8), nullable=False, default="created")  # created | paid | canceled
-    kind = Column(String(8), nullable=False, default="topup")  # topup | link (emailed payment link)
+    kind = Column(String(8), nullable=False, default="topup")  # topup | link (emailed payment link) | reseller (paid through the reseller's own gateway)
+    via_workspace_id = Column(Integer, nullable=True)  # the reseller whose payment account took this money
+    provider_ref = Column(String(80), nullable=True)  # the gateway's own id (link, session) used to ask it whether this was paid
     created_at = Column(DateTime(timezone=True), default=_now)
 
     __table_args__ = (Index("ix_product_payments_workspace", "workspace_id"),)
@@ -913,6 +915,7 @@ class ProductIvrCallModel(Base):
     voicemail_url = Column(String(500), nullable=True)
     run_id = Column(Integer, nullable=True)  # the AI call, when the IVR handed over to an agent
     seconds = Column(Integer, nullable=False, default=0)
+    ended_at = Column(DateTime(timezone=True), nullable=True)  # when the phone provider said the call was over
     billed = Column(Boolean, nullable=False, default=False)
     minutes = Column(Float, nullable=False, default=0.0)
     amount = Column(Float, nullable=False, default=0.0)
@@ -1019,3 +1022,19 @@ class ProductResellerModel(Base):
     powered_by = Column(Boolean, nullable=False, default=True)  # show "Powered by" in the footer
     status = Column(String(10), nullable=False, default="pending")  # pending | active | suspended
     created_at = Column(DateTime(timezone=True), default=_now)
+
+
+class ProductResellerGatewayModel(Base):
+    """A reseller's own payment account (Razorpay, Cashfree, Stripe, PayU or Paytm). The money goes straight to them; we only credit the customer's wallet."""
+
+    __tablename__ = "product_reseller_gateways"
+
+    id = Column(Integer, primary_key=True)
+    workspace_id = Column(Integer, ForeignKey("product_workspaces.id", ondelete="CASCADE"), nullable=False)
+    provider = Column(String(16), nullable=False)
+    secrets = Column(Text, nullable=False)  # encrypted JSON of the keys
+    sandbox = Column(Boolean, nullable=False, default=False)
+    active = Column(Boolean, nullable=False, default=False)
+    created_at = Column(DateTime(timezone=True), default=_now)
+
+    __table_args__ = (UniqueConstraint("workspace_id", "provider", name="uq_reseller_gateway"),)

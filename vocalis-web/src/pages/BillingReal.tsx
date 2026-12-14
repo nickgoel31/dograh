@@ -17,6 +17,19 @@ type Summary = components['schemas']['SummaryOut']
 type Invoice = components['schemas']['InvoiceOut']
 type Usage = { currency: string; by_day: { day: string; minutes: number; value: number }[]; by_agent: { name: string; minutes: number; value: number }[]; practice?: { minutes: number; value: number } }
 type Payment = { order_id: string; amount: number; currency: string; status: string; at: string | null }
+type HostedTopup = components['schemas']['TopupOut'] & { redirect_url?: string | null; form?: { action: string; fields: Record<string, string> } | null }
+/** A reseller's customers pay on the reseller's own gateway: send the browser there (a link, or a small form for gateways that need one). */
+function goToGateway(t: HostedTopup): boolean {
+  if (t.redirect_url) { window.location.assign(t.redirect_url); return true }
+  if (t.form) {
+    const f = document.createElement('form')
+    f.method = 'POST'; f.action = t.form.action
+    for (const [k, v] of Object.entries(t.form.fields)) { const i = document.createElement('input'); i.type = 'hidden'; i.name = k; i.value = v; f.appendChild(i) }
+    document.body.appendChild(f); f.submit()
+    return true
+  }
+  return false
+}
 const say = (e: unknown) => toast.error(e instanceof Error ? e.message : 'Something went wrong. Please try again.')
 const fmt = (n: number, cur: string, d = 2) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: cur, maximumFractionDigits: d }).format(n)
 const PRESETS = [500, 1000, 2000, 5000, 10000]
@@ -131,6 +144,17 @@ export default function RealBilling() {
   const [limit, setLimit] = React.useState('')
   const [prof, setProf] = React.useState({ billing_name: '', billing_gstin: '', billing_state: '', billing_address: '' })
   const s = sum.data
+  // Coming back from a reseller's payment page: say how it went, and pick up any payment that finished while the tab was closed.
+  React.useEffect(() => {
+    const url = new URL(window.location.href), res = url.searchParams.get('topup')
+    if (res) {
+      if (res === 'paid') toast.success('Payment received. Your balance is updated.')
+      else if (res === 'pending') toast('We are waiting for the bank to confirm your payment. It will appear here shortly.')
+      else toast.error('That payment did not go through. You have not been charged.')
+      url.searchParams.delete('topup'); window.history.replaceState({}, '', url.pathname + url.search)
+    }
+    http<{ added: number }>('/billing/topups/sync', { method: 'POST' }).then((r) => { if (r.added) { toast.success('Payment received. Your balance is updated.'); refresh() } }).catch(() => undefined)
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
   React.useEffect(() => {
     if (!s) return
     setLimit(s.spend_limit ? String(s.spend_limit) : '')
@@ -143,7 +167,8 @@ export default function RealBilling() {
   const save = (body: Record<string, unknown>, ok = 'Saved!') => http('/billing/settings', { method: 'PATCH', json: body }).then(() => { toast.success(ok); refresh() }).catch(say)
   const pay = async () => {
     try {
-      const t = await http<components['schemas']['TopupOut']>('/billing/topups', { method: 'POST', json: { amount: Number(amount) } })
+      const t = await http<HostedTopup>('/billing/topups', { method: 'POST', json: { amount: Number(amount) } })
+      if (goToGateway(t)) return
       await loadCheckout()
       new window.Razorpay!({
         key: t.key, order_id: t.order_id, amount: Math.round(t.amount * 100), currency: t.currency, name: 'Add money', theme: { color: '#0b5c4c' },

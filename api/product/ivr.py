@@ -5,6 +5,7 @@ State lives in the database (one row per call), and every callback address is si
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import logging
@@ -50,7 +51,7 @@ def speak_language(voice: str, language: str) -> str:
     native = next((v["native"] for v in VOICES if v["id"] == voice), [language])
     return language if language in native else native[0]
 LANGUAGES = {"en-IN": "English (India)", "hi-IN": "Hindi", "en-US": "English (US)", "en-GB": "English (UK)", "en-AU": "English (Australia)"}
-DEFAULT_SETTINGS = {"voice": "Polly.Aditi", "language": "en-IN", "speed": 100, "volume": 0, "pulse": 60, "hours": None, "max_seconds": None, "outbound_number": None, "ab": None, "paused_message": "Sorry, this line isn't taking calls right now. Please try again later."}
+DEFAULT_SETTINGS = {"voice": "Polly.Aditi", "language": "en-IN", "speed": 100, "volume": 0, "pulse": 60, "hours": None, "max_seconds": None, "hard_cut_seconds": None, "input_wait": 10, "no_retry": False, "outbound_number": None, "ab": None, "paused_message": "Sorry, this line isn't taking calls right now. Please try again later."}
 AB_GOALS = {"transferred": "Reached a person", "agent": "Reached the AI agent", "voicemail": "Left a message", "hangup": "Listened to the end"}
 LIVE_FOR = timedelta(seconds=90)  # a call with no step for this long is over; it is billed then
 
@@ -108,6 +109,18 @@ def clean_settings(raw: dict, current: dict) -> dict:
         if v is not None and (not isinstance(v, int) or not 10 <= v <= 14400):
             raise eng.FlowError("Cut the call after between 10 seconds and 4 hours, or leave it empty for no limit.")
         s["max_seconds"] = v
+    if "hard_cut_seconds" in raw:  # the phone line is cut with no goodbye at this point (a voicemail being recorded is kept)
+        v = raw["hard_cut_seconds"]
+        if v is not None and (isinstance(v, bool) or not isinstance(v, int) or not 5 <= v <= 14400):
+            raise eng.FlowError("Hard cut the call after between 5 seconds and 4 hours, or leave it empty to switch it off.")
+        s["hard_cut_seconds"] = v
+    if "input_wait" in raw:
+        v = raw["input_wait"]
+        if isinstance(v, bool) or not isinstance(v, int) or not 3 <= v <= 60:
+            raise eng.FlowError("Wait for an answer between 3 and 60 seconds.")
+        s["input_wait"] = v
+    if "no_retry" in raw:
+        s["no_retry"] = bool(raw["no_retry"])
     if "hours" in raw:
         s["hours"] = hours_mod.validate_hours(raw["hours"]) if raw["hours"] else None
     if "outbound_number" in raw:  # the number this menu rings people from (test calls and campaigns); the router checks it is the account's own
@@ -163,14 +176,34 @@ def open_checker(settings: dict, now: datetime | None = None):
     return lambda hrs: hours_mod.is_open(hrs, now)
 
 
-def seconds_left(call: ProductIvrCallModel, settings: dict, now: datetime | None = None) -> int | None:
-    """How long this call may still last under the menu's time limit (None = no limit)."""
-    limit = settings.get("max_seconds")
+def _left(call: ProductIvrCallModel, limit, now: datetime | None = None) -> int | None:
     if not limit:
         return None
     now = now or datetime.now(UTC)
     started = call.started_at if call.started_at.tzinfo else call.started_at.replace(tzinfo=UTC)
     return int(limit - (now - started).total_seconds())
+
+
+def soft_left(call: ProductIvrCallModel, settings: dict, now: datetime | None = None) -> int | None:
+    """Seconds until the polite time limit (the goodbye), None = no limit."""
+    return _left(call, settings.get("max_seconds"), now)
+
+
+def hard_left(call: ProductIvrCallModel, settings: dict, now: datetime | None = None) -> int | None:
+    """Seconds until the hard cut (the line is dropped with no goodbye), None = switched off."""
+    return _left(call, settings.get("hard_cut_seconds"), now)
+
+
+def seconds_left(call: ProductIvrCallModel, settings: dict, now: datetime | None = None) -> int | None:
+    """How long this call may still last under either limit: transfers and recordings never run past it (None = no limit)."""
+    a, b = soft_left(call, settings, now), hard_left(call, settings, now)
+    return min(x for x in (a, b) if x is not None) if a is not None or b is not None else None
+
+
+def first_limit(settings: dict) -> int | None:
+    """The shortest limit set on the menu, for the first step of a call."""
+    xs = [x for x in (settings.get("max_seconds"), settings.get("hard_cut_seconds")) if x]
+    return min(xs) if xs else None
 
 
 TIME_UP = "We've reached the time limit for this call. Thank you for calling. Goodbye."
@@ -184,7 +217,8 @@ def audio_address(base: str, rid: str) -> str:
 def xml(step: eng.Step, settings: dict, base: str, pid: str, caller_id: str = "", left: int | None = None) -> str:
     return '<?xml version="1.0" encoding="UTF-8"?>' + eng.to_xml(step, voice=settings["voice"], language=settings["language"], url=make_url(base, pid), caller_id=caller_id, left=left,
                                                                     speak_language=speak_language(settings["voice"], settings["language"]),
-                                                                    audio_url=lambda rid: audio_address(base, rid), pro=eng.prosody(settings.get("speed", 100), settings.get("volume", 0)))
+                                                                    audio_url=lambda rid: audio_address(base, rid), pro=eng.prosody(settings.get("speed", 100), settings.get("volume", 0)),
+                                                                    wait=int(settings.get("input_wait") or 10))
 
 
 def say_and_hangup(text: str, settings: dict | None = None) -> str:
@@ -262,10 +296,27 @@ async def begin(session, ivr: ProductIvrModel, *, org_id: int, number_id: int | 
         call = ProductIvrCallModel(ivr_id=ivr_pk, workspace_id=ws_id, org_id=org_id, number_id=number_id, config_id=config_id, call_uuid=call_uuid,
                                    from_number=from_number, to_number=to_number, trail=[], vars={**(extra_vars or {}), "caller": "".join(c for c in from_number if c.isdigit())[-10:], **({"_test": "yes"} if test else {})})
         session.add(call)
+    fresh = call.id is None  # a repeat of the same call must not start a second timer
     st = eng.step(flow, flow["start"], vars=call.vars, is_open=open_checker(s), hours=s.get("hours"))
     _log(call, st, "start")
     await session.commit()
-    return xml(st, s, base, pid, caller_id=to_number, left=s.get("max_seconds"))
+    if fresh and s.get("max_seconds"):
+        await schedule_hard_stop(call_uuid, pid, base, s["max_seconds"])
+    if fresh and s.get("hard_cut_seconds"):
+        await schedule_hard_stop(call_uuid, pid, base, s["hard_cut_seconds"], hard=True)
+    return xml(st, s, base, pid, caller_id=to_number, left=first_limit(s))
+
+
+async def schedule_hard_stop(call_uuid: str, pid: str, base: str, seconds: int, hard: bool = False) -> None:
+    """Queue the hang-up for the moment the call has lasted `seconds`, counted from when it was answered. Never fails the call."""
+    try:
+        from api.tasks.arq import enqueue_job
+        from api.tasks.function_names import FunctionNames
+
+        args = (call_uuid, pid, base, True) if hard else (call_uuid, pid, base)
+        await asyncio.wait_for(enqueue_job(FunctionNames.IVR_TIME_LIMIT, *args, defer_by=seconds), timeout=2)  # never hold the caller waiting on the queue
+    except Exception as e:  # noqa: BLE001  the next-step check still applies if the queue is down
+        log.warning("Could not schedule the IVR time limit for %s: %s", call_uuid, e)
 
 
 def _log(call: ProductIvrCallModel, st: eng.Step, event: str, **extra) -> None:
@@ -279,8 +330,22 @@ async def carry_on(session, ivr: ProductIvrModel, call: ProductIvrCallModel, kin
     """The caller answered (or the phone network reported back). Returns the next Step and its XML."""
     s = settings_of(ivr)
     flow, nodes, pid, to_num = ivr.flow, ivr.flow["nodes"], ivr.public_id, call.to_number
+    if kind == "recorded":  # the phone network reports a finished recording (also when the call was cut mid-message): keep whatever was recorded
+        url = str(form.get("RecordUrl") or form.get("RecordingUrl") or "")[:500]
+        if url:
+            call.voicemail_url = url
+            await session.commit()
+        return eng.Step(), '<?xml version="1.0" encoding="UTF-8"?><Response/>'
     left = seconds_left(call, s)
-    if left is not None and left <= 0 and kind != "agent":  # the time limit is up: say so and hang up, whatever the caller was doing
+    hl, sl = hard_left(call, s), soft_left(call, s)
+    if hl is not None and hl <= 0 and kind != "agent":  # the hard cut is due: drop the line with no goodbye
+        st = eng.Step(then={"kind": "hangup"}, trail=[node] if node in nodes else [])
+        was = call.outcome
+        _log(call, st, "hard_cut")
+        call.outcome = "voicemail" if was == "voicemail" else "hard_cut"
+        await session.commit()
+        return st, '<?xml version="1.0" encoding="UTF-8"?><Response><Hangup/></Response>'
+    if sl is not None and sl <= 0 and kind != "agent":  # the time limit is up: say so and hang up, whatever the caller was doing
         st = eng.Step(say=[TIME_UP], then={"kind": "hangup"}, trail=[node] if node in nodes else [])
         _log(call, st, "time_limit")
         call.outcome = "time_limit"
@@ -293,13 +358,13 @@ async def carry_on(session, ivr: ProductIvrModel, call: ProductIvrCallModel, kin
         st = eng.Step(say=[eng.DEFAULT_GOODBYE])
     elif kind == "input":
         digits, speech = str(form.get("Digits") or ""), str(form.get("Speech") or "")
-        st = eng.answer(flow, node, digits=digits, speech=speech, tries=tries, vars=vars_, **common)
+        st = eng.answer(flow, node, digits=digits, speech=speech, tries=99 if s.get("no_retry") else tries, vars=vars_, **common)
         if n["type"] == "collect" and digits:
             vars_[n["var"]] = "".join(c for c in digits if c.isdigit())[:20]
             call.vars = vars_
         _log(call, st, "input", digits=("*" * len(digits)) if n["type"] == "collect" else digits, speech=speech[:80])
     elif kind == "noinput":
-        st = eng.answer(flow, node, tries=tries, vars=vars_, **common)
+        st = eng.answer(flow, node, tries=99 if s.get("no_retry") else tries, vars=vars_, **common)
         _log(call, st, "no_input")
     elif kind == "dial":
         status = str(form.get("DialStatus") or form.get("DialBLegStatus") or "").lower()
@@ -316,6 +381,73 @@ async def carry_on(session, ivr: ProductIvrModel, call: ProductIvrCallModel, kin
     return st, xml(st, s, base, pid, caller_id=to_num, left=left)
 
 
+# ---------------- knowing when a call really ended ----------------
+_live_cache: dict[int, tuple[float, set[str]]] = {}
+
+
+async def provider_for(config_id: int | None, org_id: int):
+    """The phone provider a call came in on (a seam for tests)."""
+    from api.services.telephony.factory import get_telephony_provider_by_id
+
+    return await get_telephony_provider_by_id(config_id, org_id) if config_id else None
+
+
+async def live_ids(config_id: int | None, org_id: int) -> set[str] | None:
+    """The calls the phone provider says are on the line right now (None when it can't be asked). Asked at most once every 2 seconds per line."""
+    import time
+
+    if not config_id:
+        return None
+    hit = _live_cache.get(config_id)
+    if hit and time.monotonic() - hit[0] < 2:
+        return hit[1]
+    try:
+        provider = await provider_for(config_id, org_id)
+        ids = set(await provider.live_call_ids()) if provider is not None and hasattr(provider, "live_call_ids") else None
+    except Exception as e:  # noqa: BLE001 - not knowing is fine: the old "no step for a while" rule still applies
+        log.warning("Could not ask the phone provider for live calls: %s", e)
+        return None
+    if ids is not None:
+        _live_cache[config_id] = (time.monotonic(), ids)
+    return ids
+
+
+async def reconcile(session, calls, now: datetime | None = None) -> int:
+    """Mark calls the phone provider says are over, with the length it measured (the same number the phone log shows),
+    and fetch a voicemail that never reached us. Calls an AI agent took over are left to the agent's own billing."""
+    now = now or datetime.now(UTC)
+    done = 0
+    by_line: dict[tuple, set[str] | None] = {}
+    for c in calls:
+        if c.ended_at is not None or c.outcome == "agent" or (c.last_at and (now - (c.last_at if c.last_at.tzinfo else c.last_at.replace(tzinfo=UTC))).total_seconds() < 2):
+            continue
+        key = (c.config_id, c.org_id)
+        if key not in by_line:
+            by_line[key] = await live_ids(*key)
+        live = by_line[key]
+        if live is None or c.call_uuid in live:
+            continue
+        provider = await provider_for(c.config_id, c.org_id)
+        rec = await provider.call_record(c.call_uuid) if provider is not None and hasattr(provider, "call_record") else None
+        if not rec or rec.get("seconds") is None:
+            continue  # the provider's record of the call isn't ready yet: try again on the next sweep
+        c.seconds = max(1, int(rec["seconds"])) if rec["seconds"] else duration_seconds(c)
+        c.ended_at = rec.get("ended_at") or now
+        if c.outcome == "voicemail" and not c.voicemail_url and hasattr(provider, "recording_for"):
+            try:
+                c.voicemail_url = (await provider.recording_for(c.call_uuid)) or None
+            except Exception as e:  # noqa: BLE001
+                log.warning("Could not fetch the voicemail of call %s: %s", c.id, e)
+        done += 1
+    if done:
+        await session.commit()
+    return done
+
+
+def is_over(call: ProductIvrCallModel) -> bool:
+    return call.ended_at is not None
+
+
 def duration_seconds(call: ProductIvrCallModel) -> int:
     """How long the IVR carried this call: from the first step to the last one we heard of (plus the few seconds before the caller hung up)."""
     if call.seconds:
@@ -330,10 +462,13 @@ def duration_seconds(call: ProductIvrCallModel) -> int:
 async def charge_calls(session, wallet, now: datetime | None = None, limit: int = 200) -> int:
     """Bill finished IVR calls (no step for 90 seconds, or handed to an AI agent) to the Live wallet, once each."""
     now = now or datetime.now(UTC)
-    rows = (await session.scalars(select(ProductIvrCallModel).where(ProductIvrCallModel.billed.is_(False), ProductIvrCallModel.last_at < now - LIVE_FOR).order_by(ProductIvrCallModel.id).limit(limit))).all()
+    quiet = (await session.scalars(select(ProductIvrCallModel).where(ProductIvrCallModel.billed.is_(False), ProductIvrCallModel.ended_at.is_(None),
+                                                                      ProductIvrCallModel.last_at < now - timedelta(seconds=2)).order_by(ProductIvrCallModel.id).limit(limit))).all()
+    await reconcile(session, quiet, now)  # calls the phone provider says are over are billed now, for the length it measured
+    rows = (await session.scalars(select(ProductIvrCallModel).where(ProductIvrCallModel.billed.is_(False), (ProductIvrCallModel.ended_at.isnot(None)) | (ProductIvrCallModel.last_at < now - LIVE_FOR)).order_by(ProductIvrCallModel.id).limit(limit))).all()
     done = 0
     for c in rows:
-        if c.outcome == "transferred" and c.last_at > now - timedelta(hours=3):
+        if c.ended_at is None and c.outcome == "transferred" and c.last_at > now - timedelta(hours=3):
             continue  # still talking to the transfer number; the call's end is reported when it finishes
         ivr = await session.get(ProductIvrModel, c.ivr_id)
         ws = await session.get(ProductWorkspaceModel, c.workspace_id)

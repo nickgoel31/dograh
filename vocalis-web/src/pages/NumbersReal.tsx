@@ -14,6 +14,7 @@ import { useData } from '@/store/data'
 import { useUI } from '@/store/ui'
 import { money } from '@/lib/utils'
 import { useSees } from '@/lib/useMe'
+import { TimePicker } from '@/components/DateTimePicker'
 
 type N = components['schemas']['NumberOut']
 type Offer = components['schemas']['OfferOut']
@@ -162,7 +163,7 @@ function SettingsDialog({ n, agents, onClose, onSaved }: { n: N; agents: { id: s
           <div className="mb-2 flex items-center justify-between"><span className="text-[13px] font-medium">Business hours</span><Switch checked={h.enabled} onChange={(v) => setH({ ...h, enabled: v })} label="Use business hours" /></div>
           {h.enabled && <div className="space-y-3">
             <div className="flex flex-wrap gap-2">{DAYS.map((d, i) => <button key={d} type="button" aria-pressed={h.days[i]} onClick={() => setH({ ...h, days: h.days.map((x, j) => (j === i ? !x : x)) })} className={`rounded-md border px-2.5 py-1 text-sm ${h.days[i] ? 'border-accent bg-accent-soft text-accent' : 'text-soft'}`}>{d}</button>)}</div>
-            <div className="grid grid-cols-2 gap-3"><Field label="Opens"><Input type="time" value={h.start} onChange={(e) => setH({ ...h, start: e.target.value })} /></Field><Field label="Closes"><Input type="time" value={h.end} onChange={(e) => setH({ ...h, end: e.target.value })} /></Field></div>
+            <div className="grid grid-cols-2 gap-3"><Field label="Opens"><TimePicker value={h.start} onChange={(v) => setH({ ...h, start: v })} /></Field><Field label="Closes"><TimePicker value={h.end} onChange={(v) => setH({ ...h, end: v })} /></Field></div>
             <Field label="Time zone"><Select value={h.tz} onChange={(e) => setH({ ...h, tz: e.target.value })}>{['Asia/Kolkata', 'UTC', 'Europe/London', 'America/New_York', 'America/Los_Angeles', 'Asia/Dubai', 'Asia/Singapore', 'Australia/Sydney'].map((z) => <option key={z}>{z}</option>)}</Select></Field>
             <Field label="What callers hear when you're closed"><Textarea value={h.closed} onChange={(e) => setH({ ...h, closed: e.target.value })} placeholder="We're closed right now. Please call back during our opening hours." /></Field>
           </div>}

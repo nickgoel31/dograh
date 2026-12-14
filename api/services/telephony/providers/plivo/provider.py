@@ -115,6 +115,54 @@ class PlivoProvider(TelephonyProvider):
                     raw_response=response_data,
                 )
 
+    async def live_call_ids(self) -> list[str]:
+        """The UUIDs of the calls on the line right now."""
+        async with aiohttp.ClientSession() as session:
+            auth = aiohttp.BasicAuth(self.auth_id, self.auth_token)
+            async with session.get(f"{self.base_url}/Call/", params={"status": "live"}, auth=auth) as response:
+                if response.status != 200:
+                    raise Exception(f"Failed to list live calls: {response.status}")
+                return [str(x) for x in ((await response.json()).get("calls") or [])]
+
+    async def call_record(self, call_id: str) -> Dict[str, Any] | None:
+        """The provider's own record of a finished call: how long it lasted (answer to hang-up, as in the phone log). None until it is ready."""
+        async with aiohttp.ClientSession() as session:
+            auth = aiohttp.BasicAuth(self.auth_id, self.auth_token)
+            async with session.get(f"{self.base_url}/Call/{call_id}/", auth=auth) as response:
+                if response.status != 200:
+                    return None
+                d = await response.json()
+        raw = d.get("call_duration")
+        if raw in (None, ""):
+            return None
+        return {"seconds": int(float(raw)), "ended_at": None}
+
+    async def recording_for(self, call_id: str) -> str | None:
+        """The link to the newest recording of a call."""
+        async with aiohttp.ClientSession() as session:
+            auth = aiohttp.BasicAuth(self.auth_id, self.auth_token)
+            async with session.get(f"{self.base_url}/Recording/", params={"call_uuid": call_id}, auth=auth) as response:
+                if response.status != 200:
+                    return None
+                objs = (await response.json()).get("objects") or []
+        return str(objs[0].get("recording_url") or "") or None if objs else None
+
+    async def redirect_call(self, call_id: str, url: str) -> None:
+        """Send a live call to new instructions at `url` (the caller's leg only), replacing whatever it is doing now."""
+        async with aiohttp.ClientSession() as session:
+            auth = aiohttp.BasicAuth(self.auth_id, self.auth_token)
+            async with session.post(f"{self.base_url}/Call/{call_id}/", auth=auth, json={"legs": "aleg", "aleg_url": url, "aleg_method": "POST"}) as response:
+                if response.status >= 300:
+                    raise Exception(f"Failed to redirect call: {response.status} {await response.text()}")
+
+    async def hangup_call(self, call_id: str) -> None:
+        """End a live call now. A call that already ended is fine."""
+        async with aiohttp.ClientSession() as session:
+            auth = aiohttp.BasicAuth(self.auth_id, self.auth_token)
+            async with session.delete(f"{self.base_url}/Call/{call_id}/", auth=auth) as response:
+                if response.status >= 300 and response.status != 404:
+                    raise Exception(f"Failed to hang up call: {response.status} {await response.text()}")
+
     async def get_call_status(self, call_id: str) -> Dict[str, Any]:
         if not self.validate_config():
             raise ValueError("Plivo provider not properly configured")

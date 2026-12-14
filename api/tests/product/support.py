@@ -78,6 +78,7 @@ TABLES = [
     product_models.ProductChatSessionModel.__table__,
     product_models.ProductChatMessageModel.__table__,
     product_models.ProductResellerModel.__table__,
+    product_models.ProductResellerGatewayModel.__table__,
 ]
 
 

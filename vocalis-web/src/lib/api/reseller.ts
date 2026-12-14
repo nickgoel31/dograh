@@ -16,6 +16,11 @@ export type SiteBrand = {
   tagline?: string | null; powered_by: boolean; powered_by_name?: string
 }
 
+export type PayField = { key: string; label: string; secret: boolean; optional: boolean }
+export type PayProvider = { provider: string; label: string; link: string; fields: PayField[] }
+export type PayAccount = { provider: string; label: string; sandbox: boolean; active: boolean; keys: Record<string, string> }
+export type PayState = { providers: PayProvider[]; saved: PayAccount[] }
+
 export const resellerApi = {
   brand: () => http<SiteBrand>('/brand'),
   get: () => http<Reseller>('/reseller'),
@@ -23,5 +28,10 @@ export const resellerApi = {
   apply: (b: ResellerForm) => http<Reseller>('/reseller', { method: 'POST', json: b }),
   change: (b: Partial<Omit<ResellerForm, 'slug'>>) => http<Reseller>('/reseller', { method: 'PUT', json: b }),
   customers: () => http<ResellerSheet>('/reseller/customers'),
+  payments: () => http<PayState>('/reseller/payments'),
+  savePayment: (provider: string, credentials: Record<string, string>, sandbox: boolean) => http<PayState>(`/reseller/payments/${provider}`, { method: 'PUT', json: { credentials, sandbox } }),
+  usePayment: (provider: string) => http<PayState>(`/reseller/payments/${provider}/activate`, { method: 'POST' }),
+  pausePayment: (provider: string) => http<PayState>(`/reseller/payments/${provider}/pause`, { method: 'POST' }),
+  removePayment: (provider: string) => http<PayState>(`/reseller/payments/${provider}`, { method: 'DELETE' }),
   setRate: (id: string, rate: number) => http<{ id: string; rate: number }>(`/reseller/customers/${id}/rate`, { method: 'PUT', json: { rate } }),
 }

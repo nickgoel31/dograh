@@ -283,7 +283,7 @@ def _prompt(a: dict, voice: str, language: str, audio_url, pro: str = "") -> str
     return _play({"audio": a["audio"], "text": a["prompt"]} if a.get("audio") else a["prompt"], voice, language, audio_url, pro)
 
 
-def to_xml(s: Step, *, voice: str, language: str, url, caller_id: str = "", left: int | None = None, audio_url=None, speak_language: str | None = None, pro: str = "") -> str:
+def to_xml(s: Step, *, voice: str, language: str, url, caller_id: str = "", left: int | None = None, audio_url=None, speak_language: str | None = None, pro: str = "", wait: int = 10) -> str:
     """Plivo XML for a Step. `url(kind, node, tries)` makes the signed callback address for what happens next.
     `left` is how many seconds the call may still last (the menu's time limit): transfers and recordings never run past it."""
     lang_in, language = language, speak_language or language  # Speak in the voice's own language; listen in the menu's
@@ -293,7 +293,7 @@ def to_xml(s: Step, *, voice: str, language: str, url, caller_id: str = "", left
     if kind == "gather":
         types = " ".join(x for x, on in (("dtmf", a["digits"]), ("speech", a["speech"])) if on) or "dtmf"
         nd = f' numDigits="{a["num_digits"]}"' if a.get("num_digits") else ' finishOnKey="#"'
-        body = (f'<GetInput action={quoteattr(url("input", a["node"], a["tries"]))} method="POST" inputType="{types}" executionTimeout="8" digitEndTimeout="2"'
+        body = (f'<GetInput action={quoteattr(url("input", a["node"], a["tries"]))} method="POST" inputType="{types}" executionTimeout="{int(wait)}" digitEndTimeout="2"'
                 f' speechEndTimeout="2" language={quoteattr(lang_in)}{nd}>{say}{_prompt(a, voice, language, audio_url, pro)}</GetInput>')
         # no input at all: Plivo runs the next element, which asks again
         return f'<Response>{body}<Redirect method="POST">{escape(url("noinput", a["node"], a["tries"]))}</Redirect></Response>'
@@ -304,6 +304,7 @@ def to_xml(s: Step, *, voice: str, language: str, url, caller_id: str = "", left
     if kind == "record":
         longest = min(a["seconds"], max(left, 1)) if left is not None else a["seconds"]
         return (f'<Response>{say}{_prompt(a, voice, language, audio_url, pro)}<Record action={quoteattr(url("record", a["node"], 0))} method="POST" maxLength="{longest}"'
+                f' callbackUrl={quoteattr(url("recorded", a["node"], 0))} callbackMethod="POST"'  # also fires when the call is cut mid-message
                 f' playBeep="true" finishOnKey="#" redirect="true"/></Response>')
     if kind == "agent":
         return f'<Response>{say}<Redirect method="POST">{escape(url("agent", a["node"], 0))}</Redirect></Response>'

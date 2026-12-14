@@ -11,4 +11,5 @@ class FunctionNames:
     REFRESH_KNOWLEDGE_BASE_URL = "refresh_knowledge_base_url"
     REFRESH_DUE_KNOWLEDGE_BASE_URLS = "refresh_due_knowledge_base_urls"
     PROCESS_GENERIC_BATCH = "process_generic_batch"
+    IVR_TIME_LIMIT = "ivr_time_limit"
 

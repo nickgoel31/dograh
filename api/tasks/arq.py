@@ -1,6 +1,7 @@
 """ARQ worker configuration - setup logging before importing tasks"""
 
 import ssl
+from datetime import timedelta
 from urllib.parse import urlparse
 
 from api.constants import REDIS_URL
@@ -52,6 +53,7 @@ from api.tasks.knowledge_base_processing import (
     refresh_due_knowledge_base_urls,
     refresh_knowledge_base_url,
 )
+from api.tasks.ivr_tasks import ivr_time_limit
 from api.tasks.wallet_tasks import reconcile_wallets
 from api.tasks.run_integrations import run_integrations_post_workflow_run
 from api.tasks.s3_upload import (
@@ -71,6 +73,7 @@ class WorkerSettings:
         check_auto_sync,
         process_generic_batch,
         reconcile_wallets,
+        ivr_time_limit,
         process_knowledge_base_url,
         refresh_knowledge_base_url,
         refresh_due_knowledge_base_urls,
@@ -129,6 +132,10 @@ async def get_arq_redis() -> ArqRedis:
     return _redis_pool
 
 
-async def enqueue_job(function_name: FunctionNames, *args):
+async def enqueue_job(function_name: FunctionNames, *args, defer_by: float | None = None):
+    """Queue a job now, or `defer_by` seconds from now."""
     redis = await get_arq_redis()
-    await redis.enqueue_job(function_name, *args)
+    if defer_by is None:
+        await redis.enqueue_job(function_name, *args)
+    else:
+        await redis.enqueue_job(function_name, *args, _defer_by=timedelta(seconds=defer_by))

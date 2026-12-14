@@ -13,6 +13,7 @@ import { CalendarCard } from '@/pages/CalendarCard'
 import { ConnectorGrid } from '@/components/ConnectorCards'
 import { useData } from '@/store/data'
 import { useUI } from '@/store/ui'
+import { TimePicker } from '@/components/DateTimePicker'
 import { cn } from '@/lib/utils'
 import { useMe, useSees } from '@/lib/useMe'
 import { money } from '@/lib/utils'
@@ -289,7 +290,7 @@ function NewCampaign({ open, onClose, agents, onCreated }: { open: boolean; onCl
           {check.invalid.slice(0, 3).map((r) => <div key={r.row as number} className="text-xs text-soft">Row {String(r.row)}: {String(r.reason)}</div>)}</div>}
         <div><div className="mb-2 text-[13px] font-medium">When to call (contacts’ local time, between 09:00 and 21:00)</div>
           <div className="flex flex-wrap gap-2">{DAYS.map((d, i) => <button key={d} type="button" aria-pressed={days[i]} onClick={() => setDays(days.map((x, j) => (j === i ? !x : x)))} className={`rounded-md border px-2.5 py-1 text-sm ${days[i] ? 'border-accent bg-accent-soft text-accent' : 'text-soft'}`}>{d}</button>)}</div>
-          <div className="mt-2 grid grid-cols-3 gap-2"><Input type="time" value={start} onChange={(e) => setStart(e.target.value)} aria-label="From" /><Input type="time" value={end} onChange={(e) => setEnd(e.target.value)} aria-label="Until" />
+          <div className="mt-2 grid grid-cols-3 gap-2"><TimePicker value={start} onChange={(v) => setStart(v)} aria-label="From" /><TimePicker value={end} onChange={(v) => setEnd(v)} aria-label="Until" />
             <Select value={tz} onChange={(e) => setTz(e.target.value)}>{['Asia/Kolkata', 'UTC', 'Europe/London', 'America/New_York', 'Asia/Dubai', 'Asia/Singapore'].map((z) => <option key={z}>{z}</option>)}</Select></div></div>
         <div className="rounded-lg border p-3 text-sm"><div className="mb-2 text-[13px] font-medium">If a call does not connect</div>
           <div className="grid grid-cols-2 gap-2"><Field label="Try again up to"><Select value={tries} onChange={(e) => setTries(Number(e.target.value))}>{[0, 1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{n === 0 ? 'Do not retry' : n === 1 ? '1 more time' : `${n} more times`}</option>)}</Select></Field>

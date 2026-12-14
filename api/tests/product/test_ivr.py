@@ -230,11 +230,11 @@ async def test_build_publish_attach_and_take_a_call(client):
     calls = (await client.get(f"/product/ivr/{pid}/calls", headers=h)).json()
     assert len(calls) == 1 and calls[0]["outcome"] == "voicemail" and calls[0]["voicemail_url"] == "https://rec.test/a.mp3"
     assert calls[0]["from"] == "+919800000001" and calls[0]["path"][:2] == ["hours", "main"]
-    assert calls[0]["pressed"] == ["3"]
+    assert calls[0]["pressed"] == ["Pressed 3"]
 
     # it shows as live while the caller leaves the message, and other workspaces don't see it
     live = (await client.get("/product/ivr/live", headers=h)).json()
-    assert len(live) == 1 and live[0]["where"] and live[0]["pressed"] == ["3"]
+    assert len(live) == 1 and live[0]["where"] and live[0]["pressed"] == ["Pressed 3"]
 
     # the full story of one call, filters, and the spreadsheet
     d = (await client.get(f"/product/ivr/calls/{calls[0]['id']}", headers=h)).json()
@@ -245,9 +245,10 @@ async def test_build_publish_attach_and_take_a_call(client):
     assert (await client.get("/product/ivr/calls?outcome=hangup", headers=h)).json() == []
     assert (await client.get("/product/ivr/calls?start=2999-01-01", headers=h)).json() == []
     assert (await client.get("/product/ivr/calls?start=nope", headers=h)).status_code == 400
-    csv_ = await client.get("/product/ivr/calls/export?outcome=voicemail", headers=h)
+    csv_ = await client.get("/product/ivr/calls/export?outcome=voicemail&format=csv", headers=h)
     assert csv_.status_code == 200 and "attachment" in csv_.headers["content-disposition"]
-    assert "Keys pressed" in csv_.text and "+919800000001" in csv_.text and "https://rec.test/a.mp3" in csv_.text and "Main menu" in csv_.text
+    assert "What the caller did" in csv_.text and "+919800000001" in csv_.text and "https://rec.test/a.mp3" in csv_.text and "Main menu" in csv_.text
+    assert "Left a voicemail" in csv_.text  # a readable result, not the internal word
 
     # billed once, in 30-second blocks, and only after the call has been quiet for a while
     client.wallet.balance = 100.0
@@ -682,3 +683,379 @@ async def test_a_menu_can_be_exported_and_imported_from_a_json_file(client):
         assert r.status_code in (400, 422), (bad, r.text)
     assert (await client.post("/product/ivr/import", json={"flow": {"start": "a", "nodes": {"a": {"type": "transfer", "number": "123"}}}}, headers=h)).json()["detail"]["code"] == "bad_menu"
     assert (await client.get(f"/product/ivr/{pid}/export", headers=bearer((await signup(client, "n@x.com"))[1]))).status_code == 404
+
+
+# ---------------- the hard stop: the call is ended at the limit even if the caller says nothing ----------------
+import sys  # noqa: E402
+import types  # noqa: E402
+from urllib.parse import parse_qs, urlparse  # noqa: E402
+
+from api.db import db_client  # noqa: E402
+from api.tasks import ivr_tasks  # noqa: E402
+
+
+class _Phone:
+    def __init__(self, fail_redirect=False, fail_all=False):
+        self.moved: list[tuple[str, str]] = []
+        self.hung: list[str] = []
+        self.fail_redirect, self.fail_all = fail_redirect, fail_all
+
+    async def redirect_call(self, uuid, url):
+        if self.fail_redirect or self.fail_all:
+            raise RuntimeError("provider said no")
+        self.moved.append((uuid, url))
+
+    async def hangup_call(self, uuid):
+        if self.fail_all:
+            raise RuntimeError("call is gone")
+        self.hung.append(uuid)
+
+
+async def _answered_call(client, limit, uuid="hs-1", email="a@x.com"):
+    _, tok = await signup(client, email)
+    h = bearer(tok)
+    pid = (await client.post("/product/ivr", json={"name": "Limited"}, headers=h)).json()["id"]
+    if limit:
+        await client.patch(f"/product/ivr/{pid}", json={"settings": {"max_seconds": limit}}, headers=h)
+    _, ws_id, org_id, num_row_id, cfg_id = await _number(client)
+    await client.post(f"/product/ivr/{pid}/status?status=live", headers=h)
+
+    async def answer():
+        async with client.session_factory() as s:
+            ivr = (await s.execute(select(product_models.ProductIvrModel))).scalar_one()
+            return await ivr_mod.begin(s, ivr, org_id=org_id, number_id=num_row_id, config_id=cfg_id, call_uuid=uuid, from_number="+91", to_number="+14155550100", base="https://api.test")
+
+    return pid, h, answer
+
+
+@pytest.fixture(autouse=True)
+def queued(monkeypatch):
+    """Answering a menu call queues its hard stop: tests use a pretend queue so they never wait on a real one."""
+    queued: list[tuple] = []
+
+    async def enqueue_job(name, *args, defer_by=None):
+        queued.append((name, args, defer_by))
+
+    monkeypatch.setitem(sys.modules, "api.tasks.arq", types.SimpleNamespace(enqueue_job=enqueue_job))
+    return queued
+
+
+@pytest.mark.asyncio
+async def test_the_hard_stop_is_queued_once_when_the_call_is_answered(client, queued):
+    pid, h, answer = await _answered_call(client, 30)
+    await answer()
+    await answer()  # the provider asking again for the same call must not start a second timer
+    assert queued == [("ivr_time_limit", ("hs-1", pid, "https://api.test"), 30)]
+
+
+@pytest.mark.asyncio
+async def test_no_limit_means_no_timer(client, queued):
+    _, _, answer = await _answered_call(client, None, uuid="hs-2")
+    await answer()
+    assert queued == []
+
+
+@pytest.mark.asyncio
+async def test_the_hard_stop_plays_the_goodbye_then_ends_the_call(client, monkeypatch):
+    pid, h, answer = await _answered_call(client, 30)
+    body = await answer()
+    path = ET.fromstring(body.split("?>", 1)[1]).find("GetInput").get("action").replace("https://api.test/api/v1", "")
+    monkeypatch.setattr(db_client, "async_session", client.session_factory)
+    phone = _Phone()
+
+    async def provider(config_id, org_id):
+        return phone
+
+    import api.services.telephony.factory as factory
+
+    monkeypatch.setattr(factory, "get_telephony_provider_by_id", provider)
+    await ivr_tasks.ivr_time_limit({}, "hs-1", pid, "https://api.test")
+    assert phone.moved == []  # the call is only seconds old: nothing happens
+    async with client.session_factory() as s:
+        c = (await s.execute(select(product_models.ProductIvrCallModel))).scalar_one()
+        c.started_at = datetime.now(UTC) - timedelta(seconds=31)
+        await s.commit()
+    await ivr_tasks.ivr_time_limit({}, "hs-1", pid, "https://api.test")
+    (uuid, url), = phone.moved
+    q = parse_qs(urlparse(url).query)
+    assert uuid == "hs-1" and url.startswith(f"https://api.test/api/v1/ivr/plivo/{pid}/step?") and ivr_mod.sig_ok(pid, q["k"][0], q["node"][0], int(q["tries"][0]), q["sig"][0])
+    late = await client.post(url.replace("https://api.test/api/v1", ""), data={"CallUUID": "hs-1"})  # the provider fetches that address
+    assert "time limit" in late.text and ET.fromstring(late.text.split("?>", 1)[-1]).find("Hangup") is not None
+    assert (await client.get(f"/product/ivr/{pid}/calls", headers=h)).json()[0]["outcome"] == "time_limit"
+    assert path  # the first step carried the normal limit too
+
+
+@pytest.mark.asyncio
+async def test_the_hard_stop_leaves_alone_calls_it_should_not_touch_and_survives_a_provider_failure(client, monkeypatch):
+    pid, h, answer = await _answered_call(client, 30)
+    await answer()
+    monkeypatch.setattr(db_client, "async_session", client.session_factory)
+    phone = _Phone()
+    box = {"p": phone}
+
+    async def provider(config_id, org_id):
+        return box["p"]
+
+    import api.services.telephony.factory as factory
+
+    monkeypatch.setattr(factory, "get_telephony_provider_by_id", provider)
+
+    async def age(outcome=None, limit=None):
+        async with client.session_factory() as s:
+            c = (await s.execute(select(product_models.ProductIvrCallModel))).scalar_one()
+            c.started_at = datetime.now(UTC) - timedelta(seconds=40)
+            if outcome:
+                c.outcome = outcome
+            if limit:
+                ivr = (await s.execute(select(product_models.ProductIvrModel))).scalar_one()
+                ivr.settings = {**(ivr.settings or {}), "max_seconds": limit}
+            await s.commit()
+
+    await age(outcome="agent")  # handed to an AI agent: its own maximum length applies
+    await ivr_tasks.ivr_time_limit({}, "hs-1", pid, "https://api.test")
+    await age(outcome="hangup")  # already ended
+    await ivr_tasks.ivr_time_limit({}, "hs-1", pid, "https://api.test")
+    await age(outcome="menu", limit=600)  # the limit was made longer meanwhile
+    await ivr_tasks.ivr_time_limit({}, "hs-1", pid, "https://api.test")
+    await ivr_tasks.ivr_time_limit({}, "no-such-call", pid, "https://api.test")
+    assert phone.moved == [] and phone.hung == []
+    await age(limit=30)
+    box["p"] = _Phone(fail_redirect=True)  # the goodbye cannot be played: the call is ended anyway
+    await ivr_tasks.ivr_time_limit({}, "hs-1", pid, "https://api.test")
+    assert box["p"].hung == ["hs-1"]
+    box["p"] = _Phone(fail_all=True)  # a call that already ended must not crash the worker
+    await ivr_tasks.ivr_time_limit({}, "hs-1", pid, "https://api.test")
+
+
+@pytest.mark.asyncio
+async def test_creating_and_starting_a_campaign_answers_on_the_platforms_database_sessions(client):
+    """Production sessions forget loaded values after a commit. Creating a campaign read them back to build the reply, so the campaign was saved
+    (and its calls went out) while the screen said 'Something went wrong on our side'. The other tests use a forgiving session."""
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from api.product import deps
+
+    _, tok = await signup(client, "strictcamp@x.com")
+    h = bearer(tok)
+    live = {**h, "X-Environment": "live"}
+    pid = (await client.post("/product/ivr", json={"name": "Reminder"}, headers=h)).json()["id"]
+    await client.post(f"/product/ivr/{pid}/status?status=live", headers=h)
+    num_id, *_ = await _number(client)
+    strict = async_sessionmaker(client.session_factory.kw["bind"], expire_on_commit=True)
+
+    async def _strict_session():
+        async with strict() as s:
+            yield s
+
+    app = client._transport.app  # type: ignore[attr-defined]
+    app.dependency_overrides[deps.get_session] = _strict_session
+    body = {"name": "Dues", "ivr_id": pid, "csv_text": CAMP_CSV, "timezone": "Asia/Kolkata", "number_id": num_id, "max_retries": 1, "retry_delay_minutes": 10,
+            "slots": [{"day_of_week": 1, "start_time": "10:00", "end_time": "17:00"}], "consent_confirmed": True, "dnc_checked": True}
+    made = await client.post("/product/ivr-campaigns", json=body, headers=live)
+    assert made.status_code == 201 and made.json()["total"] == 2
+    cid = made.json()["id"]
+    for action, status in (("start", "running"), ("pause", "paused"), ("resume", "running")):
+        r = await client.post(f"/product/ivr-campaigns/{cid}/{action}", headers=live)
+        assert r.status_code == 200 and r.json()["status"] == status
+
+
+# ---------------- hard cut, voicemail kept, real call end, answer wait ----------------
+def _xml_root(body):
+    return ET.fromstring(body.split("?>", 1)[1])
+
+
+def test_the_new_settings_are_checked_and_the_wait_reaches_the_phone_network():
+    s = ivr_mod.clean_settings({"hard_cut_seconds": 45, "input_wait": 15, "no_retry": True}, dict(ivr_mod.DEFAULT_SETTINGS))
+    assert (s["hard_cut_seconds"], s["input_wait"], s["no_retry"]) == (45, 15, True)
+    assert ivr_mod.DEFAULT_SETTINGS["input_wait"] == 10 and ivr_mod.DEFAULT_SETTINGS["hard_cut_seconds"] is None and ivr_mod.DEFAULT_SETTINGS["no_retry"] is False
+    for bad in ({"hard_cut_seconds": 2}, {"hard_cut_seconds": "x"}, {"input_wait": 1}, {"input_wait": 61}, {"input_wait": True}):
+        with pytest.raises(eng.FlowError):
+            ivr_mod.clean_settings(bad, dict(ivr_mod.DEFAULT_SETTINGS))
+    assert ivr_mod.clean_settings({"hard_cut_seconds": None}, s)["hard_cut_seconds"] is None
+    st = eng.step(FLOW, "menu") if "menu" in FLOW["nodes"] else eng.step(FLOW, FLOW["start"])
+    gather = next((st for st in [eng.step(FLOW, k) for k in FLOW["nodes"]] if st.then.get("kind") == "gather"), None)
+    assert gather is not None
+    for wait, want in ((None, "10"), (25, "25")):
+        body = ivr_mod.xml(gather, {**ivr_mod.DEFAULT_SETTINGS, **({"input_wait": wait} if wait else {})}, "https://api.test", "pid")
+        assert _xml_root(body).find("GetInput").get("executionTimeout") == want
+    rec = ivr_mod.xml(eng.Step(then={"kind": "record", "node": "vm", "seconds": 60, "prompt": "Leave a message"}), ivr_mod.DEFAULT_SETTINGS, "https://api.test", "pid")
+    r = _xml_root(rec).find("Record")
+    assert "/step?k=recorded" in r.get("callbackUrl") or "k=recorded" in r.get("callbackUrl")  # a message cut mid-way still reaches us
+
+
+@pytest.mark.asyncio
+async def test_do_not_retry_ends_the_menu_after_one_silence(client):
+    pid, h, answer = await _answered_call(client, None)
+    await client.patch(f"/product/ivr/{pid}", json={"settings": {"no_retry": True}}, headers=h)
+    body = await answer()
+    root = _xml_root(body)
+    again = root.find("Redirect").text  # what Plivo asks for when nobody answers
+    path = again.replace("https://api.test/api/v1", "")
+    r = await client.post(path, data={"CallUUID": "hs-1"})
+    assert r.status_code == 200 and _xml_root(r.text).find("GetInput") is None  # no second try
+    root2 = _xml_root(r.text)
+    assert root2.find("Hangup") is not None or root2.find("Redirect") is not None or root2.find("Dial") is not None or root2.find("Record") is not None
+
+
+@pytest.mark.asyncio
+async def test_a_hard_cut_drops_the_line_with_no_goodbye_and_keeps_the_voicemail(client, monkeypatch):
+    pid, h, answer = await _answered_call(client, None)
+    await client.patch(f"/product/ivr/{pid}", json={"settings": {"hard_cut_seconds": 30}}, headers=h)
+    await answer()
+    monkeypatch.setattr(db_client, "async_session", client.session_factory)
+    phone = _Phone()
+
+    async def provider(config_id, org_id):
+        return phone
+
+    import api.services.telephony.factory as factory
+
+    monkeypatch.setattr(factory, "get_telephony_provider_by_id", provider)
+    async with client.session_factory() as s:
+        c = (await s.execute(select(product_models.ProductIvrCallModel))).scalar_one()
+        c.started_at = datetime.now(UTC) - timedelta(seconds=31)
+        c.outcome = "voicemail"  # the caller is leaving a message when the line is cut
+        await s.commit()
+    await ivr_tasks.ivr_time_limit({}, "hs-1", pid, "https://api.test", True)
+    assert phone.hung == ["hs-1"] and phone.moved == []  # dropped at once: no goodbye is played
+    await ivr_tasks.ivr_time_limit({}, "hs-1", pid, "https://api.test", True)
+    assert phone.hung == ["hs-1"]  # only once
+    # the phone network then reports the part of the message that was recorded: it is kept and playable
+    path = ivr_mod.make_url("https://api.test", pid)("recorded", "vm", 0).replace("https://api.test/api/v1", "")
+    r = await client.post(path, data={"CallUUID": "hs-1", "RecordUrl": "https://rec.test/partial.mp3"})
+    assert r.status_code == 200
+    detail = (await client.get("/product/ivr/calls", headers=h)).json()[0]
+    assert detail["outcome"] == "voicemail" and detail["voicemail_url"] == "https://rec.test/partial.mp3"
+    call = (await client.get(f"/product/ivr/calls/{detail['id']}", headers=h)).json()
+    assert any(s["event"] == "hard_cut" for s in call["steps"])
+    import httpx
+
+    class Reply:
+        headers = {"content-type": "audio/mpeg"}
+        content = b"ID3audio"
+
+        def raise_for_status(self):
+            pass
+
+    class Http:
+        def __init__(self, *a, **k): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): return False
+        async def get(self, url): assert url == "https://rec.test/partial.mp3"; return Reply()
+
+    monkeypatch.setattr(httpx, "AsyncClient", Http)
+    played = await client.get(f"/product/ivr/calls/{detail['id']}/voicemail", headers=h)
+    assert played.status_code == 200 and played.headers["content-type"].startswith("audio/") and played.content == b"ID3audio"
+
+
+@pytest.mark.asyncio
+async def test_a_hard_cut_that_is_due_when_the_phone_asks_for_the_next_step_hangs_up_silently(client):
+    pid, h, answer = await _answered_call(client, None)
+    await client.patch(f"/product/ivr/{pid}", json={"settings": {"hard_cut_seconds": 30, "max_seconds": 600}}, headers=h)
+    body = await answer()
+    async with client.session_factory() as s:
+        c = (await s.execute(select(product_models.ProductIvrCallModel))).scalar_one()
+        c.started_at = datetime.now(UTC) - timedelta(seconds=40)
+        await s.commit()
+    gi = _xml_root(body).find("GetInput")
+    r = await client.post(gi.get("action").replace("https://api.test/api/v1", ""), data={"CallUUID": "hs-1", "Digits": "1"})
+    root = _xml_root(r.text)
+    assert root.find("Hangup") is not None and root.find("Speak") is None and root.find("Play") is None
+    assert (await client.get("/product/ivr/calls", headers=h)).json()[0]["outcome"] == "hard_cut"
+
+
+class _Line:
+    """A pretend phone provider: which calls are on the line, and its own record of how long a finished call lasted."""
+
+    def __init__(self, live, seconds):
+        self.live, self.seconds, self.asked = live, seconds, 0
+
+    async def live_call_ids(self):
+        self.asked += 1
+        return list(self.live)
+
+    async def call_record(self, uuid):
+        return {"seconds": self.seconds, "ended_at": None} if self.seconds is not None else None
+
+    async def recording_for(self, uuid):
+        return "https://rec.test/found.mp3"
+
+
+@pytest.mark.asyncio
+async def test_a_call_leaves_live_calls_the_moment_the_phone_provider_says_it_ended_and_is_billed_for_its_real_length(client, monkeypatch):
+    pid, h, answer = await _answered_call(client, None)
+    await answer()
+    line = _Line(live=["hs-1"], seconds=None)
+
+    async def provider_for(config_id, org_id):
+        return line
+
+    monkeypatch.setattr(ivr_mod, "provider_for", provider_for)
+    ivr_mod._live_cache.clear()
+    assert [c["id"] for c in (await client.get("/product/ivr/live", headers=h)).json()] != []  # still on the line
+    line.live = []
+    ivr_mod._live_cache.clear()
+    assert (await client.get("/product/ivr/live", headers=h)).json() == []  # cut: gone at once, not after 90 seconds
+    # not ready yet: nothing is billed
+    client.wallet.balance = 100.0
+    async with client.session_factory() as s:
+        c = (await s.execute(select(product_models.ProductIvrCallModel))).scalar_one()
+        c.started_at = datetime.now(UTC) - timedelta(minutes=2)
+        c.last_at = datetime.now(UTC) - timedelta(seconds=10)  # quiet for 10 s: far inside the old 90 s wait
+        await s.commit()
+        assert await ivr_mod.charge_calls(s, client.wallet) == 0
+        line.seconds = 28  # what the phone log shows for the call
+        ivr_mod._live_cache.clear()
+        assert await ivr_mod.charge_calls(s, client.wallet) == 1
+        c = (await s.execute(select(product_models.ProductIvrCallModel))).scalar_one()
+        assert c.ended_at is not None and c.seconds == 28 and c.billed and ivr_mod.duration_seconds(c) == 28
+    # when the provider can't be asked the old rule still applies
+    async def broken(config_id, org_id):
+        raise RuntimeError("down")
+
+    monkeypatch.setattr(ivr_mod, "provider_for", broken)
+    ivr_mod._live_cache.clear()
+    assert await ivr_mod.live_ids(1, 1) is None
+
+
+@pytest.mark.asyncio
+async def test_a_voicemail_that_never_arrived_is_fetched_from_the_phone_provider(client, monkeypatch):
+    pid, h, answer = await _answered_call(client, None)
+    await answer()
+    line = _Line(live=[], seconds=20)
+
+    async def provider_for(config_id, org_id):
+        return line
+
+    monkeypatch.setattr(ivr_mod, "provider_for", provider_for)
+    ivr_mod._live_cache.clear()
+    async with client.session_factory() as s:
+        c = (await s.execute(select(product_models.ProductIvrCallModel))).scalar_one()
+        c.outcome, c.last_at = "voicemail", datetime.now(UTC) - timedelta(seconds=10)
+        await s.commit()
+        assert await ivr_mod.reconcile(s, [c]) == 1
+        assert c.voicemail_url == "https://rec.test/found.mp3" and c.seconds == 20
+
+
+@pytest.mark.asyncio
+async def test_the_export_is_a_tidy_spreadsheet_that_counts_silences_once(client):
+    from io import BytesIO
+
+    from openpyxl import load_workbook
+
+    pid, h, answer = await _answered_call(client, None)
+    await answer()
+    async with client.session_factory() as s:
+        c = (await s.execute(select(product_models.ProductIvrCallModel))).scalar_one()
+        c.trail = [*c.trail, *({"at": "2026-12-14T10:00:00+00:00", "node": c.trail[0]["node"], "event": "no_input"} for _ in range(3))]
+        c.outcome, c.voicemail_url, c.seconds = "menu", "https://rec.test/x.mp3", 75
+        await s.commit()
+    r = await client.get("/product/ivr/calls/export", headers=h)
+    assert r.headers["content-type"].startswith("application/vnd.openxmlformats")
+    wb = load_workbook(BytesIO(r.content))
+    ws = wb["Calls"]
+    head = [c.value for c in ws[1]]
+    row = dict(zip(head, [c.value for c in ws[2]]))
+    assert row["What the caller did"] == "No response x3" and row["What happened"] == "Hung up in the menu" and row["Length (min:sec)"] == "1:15" and row["Seconds"] == 75
+    assert row["Voicemail"] == "Listen" and ws.cell(row=2, column=head.index("Voicemail") + 1).hyperlink.target == "https://rec.test/x.mp3"
+    assert "(no answer)" not in str([c.value for c in ws[2]]) and wb["Summary"]["B2"].value == 1

@@ -145,6 +145,7 @@ async def create(body: CreateBody, ctx: Ctx = Depends(require(Perm.AGENTS_WRITE)
                                               detail={"contacts": len(valid), "invalid": len(r["invalid"]), "duplicates": r["duplicates"], "skipped_do_not_call": len(r["valid"]) - len(valid), "consent_confirmed": True,
                                                       "dnc_attested": True, "timezone": body.timezone, "slots": slots, "menu": ivr.public_id}))
     await ctx.session.commit()
+    await ctx.session.refresh(row)  # the platform's sessions forget loaded values after a commit
     return await _out(ctx, row)
 
 
@@ -154,6 +155,7 @@ async def _set(ctx: Ctx, campaign_id: str, status: str, allowed: tuple[str, ...]
         raise product_error(400, "bad_state", "That can't be done to this campaign right now.")
     row.status = status
     await ctx.session.commit()
+    await ctx.session.refresh(row)  # the platform's sessions forget loaded values after a commit
     return await _out(ctx, row)
 
 

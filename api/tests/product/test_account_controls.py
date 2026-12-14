@@ -108,7 +108,7 @@ async def test_calls_carry_no_prices_for_a_sub_account(client):
     assert len(rows) == 1 and rows[0]["cost"] is None and rows[0]["billed"] is None
     detail = (await client.get(f"/product/ivr/calls/{rows[0]['id']}", headers=_as(h, sub))).json()
     assert detail["cost"] is None and detail["minutes"] is None
-    csv_ = (await client.get("/product/ivr/calls/export", headers=_as(h, sub))).text
+    csv_ = (await client.get("/product/ivr/calls/export?format=csv", headers=_as(h, sub))).text
     assert "Cost" not in csv_ and "Billed" not in csv_ and "+919800000001" in csv_
     assert (await client.get("/product/ivr/options", headers=_as(h, sub))).json()["pricing"] == []
     assert (await client.get("/product/ivr/options", headers=_as(h, pub))).json()["pricing"] != []

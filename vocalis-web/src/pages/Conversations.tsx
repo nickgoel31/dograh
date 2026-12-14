@@ -17,6 +17,7 @@ import { RecordingPlayer } from '@/components/RecordingPlayer'
 import { useData } from '@/store/data'
 import { download, fmtDur, money, cn } from '@/lib/utils'
 import type { Call } from '@/mock/types'
+import { DateTimePicker } from '@/components/DateTimePicker'
 
 const outcomes = ['booked', 'resolved', 'qualified', 'transferred', 'voicemail', 'failed', 'no-answer']
 
@@ -98,7 +99,7 @@ function CallbackButton({ agentId, phone, name }: { agentId: string; phone: stri
       <Button onClick={() => setOpen(true)}>Call back</Button>
       <Dialog open={open} onOpenChange={setOpen} title="Call this person back" description={`${name !== phone ? name + ' · ' : ''}${phone}. The agent rings them at the time you pick.`}>
         <div className="space-y-3">
-          <label className="block text-[13px] font-medium">When<Input type="datetime-local" className="mt-1.5" value={when} onChange={(e) => setWhen(e.target.value)} /></label>
+          <label className="block text-[13px] font-medium">When<DateTimePicker value={when} onChange={(v) => setWhen(v)} className="mt-1.5" /></label>
           <label className="block text-[13px] font-medium">Time zone<Select className="mt-1.5" value={tz} onChange={(e) => setTz(e.target.value)}>{['Asia/Kolkata', 'Asia/Dubai', 'Asia/Singapore', 'Europe/London', 'America/New_York', 'UTC'].map((z) => <option key={z}>{z}</option>)}</Select></label>
           <p className="text-xs text-soft">The agent calls between that time and an hour later, only inside your allowed calling hours. If nobody answers it tries again a couple of times.</p>
           <div className="flex justify-end"><Button variant="primary" disabled={!when || busy} onClick={go}>{busy ? 'Scheduling…' : 'Schedule call-back'}</Button></div>

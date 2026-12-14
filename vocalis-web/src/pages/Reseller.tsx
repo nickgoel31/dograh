@@ -5,7 +5,7 @@ import { Badge, Button, Card, Field, Input } from '@/components/ui'
 import { EmptyState, PageHeader, StatCard, TableSkeleton } from '@/components/shared'
 import { useMe } from '@/lib/useMe'
 import { ApiError } from '@/lib/api/http'
-import { resellerApi, type Reseller, type ResellerForm } from '@/lib/api/reseller'
+import { resellerApi, type PayAccount, type PayProvider, type Reseller, type ResellerForm } from '@/lib/api/reseller'
 import { money } from '@/lib/utils'
 import { BRAND } from '@/config/brand'
 import { CompanyOnboarding, SitePreview } from '@/components/CompanyOnboarding'
@@ -113,12 +113,63 @@ function Customers() {
   )
 }
 
+function PaymentAccount({ p, saved, onChange }: { p: PayProvider; saved?: PayAccount; onChange: () => void }) {
+  const [open, setOpen] = React.useState(false)
+  const [vals, setVals] = React.useState<Record<string, string>>({})
+  const [sandbox, setSandbox] = React.useState(saved?.sandbox ?? false)
+  const [busy, setBusy] = React.useState(false)
+  const run = async (fn: () => Promise<unknown>, ok: string) => { setBusy(true); try { await fn(); toast.success(ok); onChange(); setOpen(false); setVals({}) } catch (e) { say(e) } finally { setBusy(false) } }
+  return (
+    <Card className="p-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2"><b>{p.label}</b>{saved?.active ? <Badge tone="green">Customers pay here</Badge> : saved ? <Badge tone="gray">Connected, not in use</Badge> : null}{saved?.sandbox && <Badge tone="orange">Test mode</Badge>}</div>
+        <div className="flex flex-wrap gap-2">
+          {saved && !saved.active && <Button size="sm" onClick={() => run(() => resellerApi.usePayment(p.provider), 'Customers will now pay through ' + p.label)} disabled={busy}>Use this</Button>}
+          {saved?.active && <Button size="sm" variant="secondary" onClick={() => run(() => resellerApi.pausePayment(p.provider), 'Paused')} disabled={busy}>Pause</Button>}
+          <Button size="sm" variant="secondary" onClick={() => setOpen((v) => !v)}>{saved ? 'Edit keys' : 'Connect'}</Button>
+          {saved && <Button size="sm" variant="ghost" onClick={() => { if (window.confirm('Remove ' + p.label + '? Customers will no longer be able to pay through it.')) void run(() => resellerApi.removePayment(p.provider), 'Removed') }} disabled={busy}>Remove</Button>}
+        </div>
+      </div>
+      {open && (
+        <div className="mt-4 space-y-3">
+          <p className="text-xs text-soft">Find these in your {p.label} dashboard (<a className="underline" href={p.link} target="_blank" rel="noreferrer">open it</a>). They are stored encrypted and never shown again.</p>
+          {p.fields.map((fl) => (
+            <Field key={fl.key} label={fl.label} hint={saved?.keys[fl.key] ? 'Saved: ' + saved.keys[fl.key] + (fl.secret ? '. Leave blank to keep it.' : '') : undefined}>
+              <Input type={fl.secret ? 'password' : 'text'} autoComplete="off" value={vals[fl.key] ?? (fl.secret ? '' : saved?.keys[fl.key] ?? '')} onChange={(e) => setVals((v) => ({ ...v, [fl.key]: e.target.value }))} />
+            </Field>
+          ))}
+          {['cashfree', 'payu', 'paytm'].includes(p.provider) && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={sandbox} onChange={(e) => setSandbox(e.target.checked)} /> These are test keys (no real money)</label>}
+          <Button onClick={() => run(() => resellerApi.savePayment(p.provider, vals, sandbox), 'Saved. Click "Use this" so customers pay here.')} disabled={busy}>{busy ? 'Checking…' : 'Save keys'}</Button>
+        </div>
+      )}
+    </Card>
+  )
+}
+
+function Payments() {
+  const qc = useQueryClient()
+  const q = useQuery({ queryKey: ['reseller', 'payments'], queryFn: resellerApi.payments, retry: false })
+  if (q.isLoading) return <TableSkeleton rows={4} />
+  if (q.error || !q.data) return <EmptyState emoji="⚠️" title="Couldn't load payment settings" text={q.error instanceof Error ? q.error.message : 'Please try again.'} />
+  const live = q.data.saved.find((s) => s.active)
+  return (
+    <div className="max-w-2xl space-y-4">
+      <Card className="p-4 text-sm">
+        <p><b>Your customers pay you directly.</b> Connect your own payment account. When a customer adds money, it goes straight to your bank account through your gateway. We add the balance to their wallet only after the gateway confirms the payment.</p>
+        <p className="mt-2 text-soft">{live ? <>Customers pay through <b>{live.label}</b>.</> : 'Nothing is switched on yet, so your customers cannot add money. Connect one account below and click "Use this".'}</p>
+      </Card>
+      {q.data.providers.map((p) => <PaymentAccount key={p.provider} p={p} saved={q.data.saved.find((s) => s.provider === p.provider)} onChange={() => qc.invalidateQueries({ queryKey: ['reseller', 'payments'] })} />)}
+      <p className="text-xs text-soft">You handle GST and invoices for what you sell to your customers. Keep your wholesale balance topped up with us so their calls never stop.</p>
+    </div>
+  )
+}
+
 export function ResellerPage() {
   const me = useMe().data
   const qc = useQueryClient()
   const mine = me?.reseller
   const q = useQuery({ queryKey: ['reseller'], queryFn: resellerApi.get, enabled: !!mine, retry: false })
-  const [tab, setTab] = React.useState<'setup' | 'customers'>('setup')
+  const [tab, setTab] = React.useState<'setup' | 'customers' | 'payments'>('setup')
   const done = () => { qc.invalidateQueries({ queryKey: ['reseller'] }); qc.invalidateQueries({ queryKey: ['me'] }) }
   if (me?.current_workspace?.sub_account || (me?.branding?.reseller && !mine)) return <EmptyState emoji="🔒" title="Not available here" text="This is only for main accounts." />
   if (mine && q.isLoading) return <TableSkeleton rows={6} />
@@ -131,8 +182,8 @@ export function ResellerPage() {
       <PageHeader title={mine ? 'Your AI company' : 'Build your own AI voice company'} subtitle={mine ? `Your customers see your name, logo and colours, not ${BRAND}.` : `Set up your name, logo, colours, web address and prices in a few minutes. Your customers sign up on your site and you earn on every minute they use.`}
         actions={r && <Badge tone={state === 'active' ? 'green' : state === 'suspended' ? 'red' : 'orange'}>{state === 'active' ? 'Live' : state === 'suspended' ? 'Switched off' : 'Waiting for approval'}</Badge>} />
       {state === 'pending' && <Card className="mb-5 border-amber-300/60 bg-amber-50/60 p-4 text-sm dark:bg-amber-950/20">Your company is created but not live yet. We check your business details first, then switch it on and tell you your wholesale price. Phone numbers also need KYC (company or GST, ID and address proof) before they can be used.</Card>}
-      {r && <div className="mb-5 flex gap-1 rounded-xl bg-muted p-1 text-sm sm:w-fit">{(['setup', 'customers'] as const).map((t) => <button key={t} onClick={() => setTab(t)} className={`rounded-lg px-4 py-1.5 font-medium transition ${tab === t ? 'bg-surface shadow-sm' : 'text-soft'}`}>{t === 'setup' ? 'Brand and prices' : `Customers${r.customers ? ` (${r.customers})` : ''}`}</button>)}</div>}
-      {r && tab === 'customers' ? <Customers /> : <Setup key={r?.slug ?? 'new'} r={r} onDone={done} />}
+      {r && <div className="mb-5 flex gap-1 rounded-xl bg-muted p-1 text-sm sm:w-fit">{(['setup', 'customers', 'payments'] as const).map((t) => <button key={t} onClick={() => setTab(t)} className={`rounded-lg px-4 py-1.5 font-medium transition ${tab === t ? 'bg-surface shadow-sm' : 'text-soft'}`}>{t === 'setup' ? 'Brand and prices' : t === 'payments' ? 'Payments' : `Customers${r.customers ? ` (${r.customers})` : ''}`}</button>)}</div>}
+      {r && tab === 'customers' ? <Customers /> : r && tab === 'payments' ? <Payments /> : <Setup key={r?.slug ?? 'new'} r={r} onDone={done} />}
     </div>
   )
 }

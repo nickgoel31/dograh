@@ -9,6 +9,7 @@ from sqlalchemy import select
 
 from api.db.product_models import ProductAgentModel, ProductInvoiceModel, ProductPaymentModel, ProductWorkspaceModel
 from api.product import billing as bl
+from api.product import reseller_pay
 from api.product import config, emailer, pricing, rates
 from api.product.deps import Ctx, get_ctx, get_session, pricing_visible, require, wallet_visible
 from api.product.notifications import notify
@@ -73,6 +74,8 @@ class TopupOut(BaseModel):
     key: str
     amount: float
     currency: str
+    redirect_url: str | None = None  # a reseller's customers pay on the reseller's own gateway page: go here ...
+    form: dict | None = None  # ... or post this form there
 
 
 class ConfirmBody(BaseModel):
@@ -198,7 +201,7 @@ async def summary(ctx: Ctx = Depends(require(Perm.BILLING_MANAGE)), wallet: Wall
         balance=float(w.get("balance", 0)), minutes_available=float(w.get("minutes_available", 0)),
         month_usage_value=value, month_minutes=round(sum(e["minutes"] for e in entries), 2), spend_limit=s.spend_limit,
         limit_state=bl.limit_state(s.spend_limit, value), low_balance=bool(w.get("low_balance")),
-        settings=_settings_out(s), payments_enabled=get_payments() is not None,
+        settings=_settings_out(s), payments_enabled=(await reseller_pay.has_gateway(ctx.session, ctx.workspace)) if ctx.workspace.reseller_workspace_id else get_payments() is not None,
         slabs=[{"up_to": a, "rate": b} for a, b in pricing.slabs()], next_rate_at=(nxt[2] if nxt else None), next_rate=(nxt[1] if nxt else None), next_rate_balance=(nxt[0] if nxt else None), contact_sales_above=pricing.contact_sales_above(), voice_discounts=await _voice_discounts(ctx),
     )
 
@@ -256,13 +259,21 @@ def _provider() -> PaymentProvider:
 
 
 @router.post("/topups", response_model=TopupOut, dependencies=[Depends(wallet_visible)])
-async def start_topup(body: TopupBody, ctx: Ctx = Depends(require(Perm.BILLING_MANAGE))):
+async def start_topup(body: TopupBody, request: Request, ctx: Ctx = Depends(require(Perm.BILLING_MANAGE))):
     if ctx.workspace.billing_mode == "shared":
         raise product_error(400, "shared_wallet", "This account uses its parent account's wallet. Ask your account owner to add money.")
     if ctx.environment == "test":
         raise product_error(400, "test_is_free", "Test mode is free, so there's nothing to pay for. Switch to Live to add money.")
     if not MIN_TOPUP <= body.amount <= MAX_TOPUP:
         raise product_error(400, "bad_amount", f"Choose an amount between {MIN_TOPUP:g} and {MAX_TOPUP:g}.")
+    if ctx.workspace.reseller_workspace_id:  # a reseller's customer pays the reseller, on the reseller's own payment account
+        host = request.headers.get("x-forwarded-host") or request.headers.get("host") or ""
+        proto = request.headers.get("x-forwarded-proto") or "https"
+        try:
+            out = await reseller_pay.begin(ctx.session, ctx.workspace, {"email": ctx.user.email, "name": getattr(ctx.user, "name", None), "id": str(ctx.user.id)}, body.amount, f"{proto}://{host}")
+        except PaymentError as e:
+            raise product_error(502, "payment_start_failed", str(e))
+        return TopupOut(order_id=out["order_id"], key="", amount=body.amount, currency=config.CURRENCY, redirect_url=out["redirect_url"], form=out["form"])
     prov = _provider()
     try:
         order = await prov.create_order(body.amount, config.CURRENCY, f"ws{ctx.workspace.id}-{int(datetime.now(UTC).timestamp())}")
@@ -303,6 +314,12 @@ async def confirm_topup(body: ConfirmBody, ctx: Ctx = Depends(require(Perm.BILLI
 
 class CancelBody(BaseModel):
     order_id: str
+
+
+@router.post("/topups/sync", dependencies=[Depends(wallet_visible)])
+async def sync_topups(ctx: Ctx = Depends(require(Perm.BILLING_MANAGE)), wallet: WalletGateway = Depends(get_wallet)):
+    """Add money for payments made on the reseller's gateway that the customer never came back from (closed the tab)."""
+    return {"added": await reseller_pay.sync_recent(ctx.session, wallet, ctx.workspace) if ctx.workspace.reseller_workspace_id else 0}
 
 
 @router.post("/topups/cancel", dependencies=[Depends(wallet_visible)])

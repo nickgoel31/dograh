@@ -8,6 +8,7 @@ import { http } from '@/lib/api/http'
 import { ivrApi, ivrCampaigns, type IvrEstimate } from '@/lib/api/ivr'
 import { money } from '@/lib/utils'
 import { useUI } from '@/store/ui'
+import { DateTimePicker, TimePicker } from '@/components/DateTimePicker'
 
 const say = (e: unknown) => toast.error(e instanceof Error ? e.message : 'Something went wrong. Please try again.')
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
@@ -91,9 +92,9 @@ function NewCampaign({ open, onClose, onCreated }: { open: boolean; onClose: () 
           {check.invalid.slice(0, 3).map((r) => <div key={r.row} className="text-xs text-soft">Row {r.row}: {r.reason}</div>)}</div>}
         <div><div className="mb-2 text-[13px] font-medium">When to call (contacts’ local time, between 09:00 and 21:00)</div>
           <div className="flex flex-wrap gap-2">{DAYS.map((d, i) => <button key={d} type="button" aria-pressed={days[i]} onClick={() => setDays(days.map((x, j) => (j === i ? !x : x)))} className={`rounded-md border px-2.5 py-1 text-sm ${days[i] ? 'border-accent bg-accent-soft text-accent' : 'text-soft'}`}>{d}</button>)}</div>
-          <div className="mt-2 grid grid-cols-3 gap-2"><Input type="time" value={start} onChange={(e) => setStart(e.target.value)} aria-label="From" /><Input type="time" value={end} onChange={(e) => setEnd(e.target.value)} aria-label="Until" />
+          <div className="mt-2 grid grid-cols-3 gap-2"><TimePicker value={start} onChange={(v) => setStart(v)} aria-label="From" /><TimePicker value={end} onChange={(v) => setEnd(v)} aria-label="Until" />
             <Select value={tz} onChange={(e) => setTz(e.target.value)}>{['Asia/Kolkata', 'UTC', 'Europe/London', 'America/New_York', 'Asia/Dubai', 'Asia/Singapore'].map((z) => <option key={z}>{z}</option>)}</Select></div></div>
-        <Field label="Start"><Input type="datetime-local" value={startAt} onChange={(e) => setStartAt(e.target.value)} /><p className="mt-1 text-xs text-soft">{startAt ? `Starts by itself at this time (${tz}), inside your calling hours.` : 'Leave empty to press Start yourself.'}</p></Field>
+        <Field label="Start"><DateTimePicker value={startAt} onChange={(v) => setStartAt(v)} /><p className="mt-1 text-xs text-soft">{startAt ? `Starts by itself at this time (${tz}), inside your calling hours.` : 'Leave empty to press Start yourself.'}</p></Field>
         <div className="grid grid-cols-2 gap-2 rounded-lg border p-3">
           <Field label="If nobody answers, try again"><Select value={tries} onChange={(e) => setTries(Number(e.target.value))}>{[0, 1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{n === 0 ? 'Do not retry' : n === 1 ? '1 more time' : `${n} more times`}</option>)}</Select></Field>
           <Field label="Wait between tries"><Select value={wait} disabled={tries === 0} onChange={(e) => setWait(Number(e.target.value))}>{[[5, '5 minutes'], [15, '15 minutes'], [30, '30 minutes'], [60, '1 hour'], [120, '2 hours'], [240, '4 hours']].map(([m, l]) => <option key={m} value={m}>{l}</option>)}</Select></Field>

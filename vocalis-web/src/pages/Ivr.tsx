@@ -4,9 +4,10 @@ import { toast } from 'sonner'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Badge, Button, Card, Dialog, Field, Input, Select, Switch, Textarea } from '@/components/ui'
 import { EmptyState, PageHeader, StatCard, TableSkeleton } from '@/components/shared'
-import { ArrowLeft, ArrowRight, Check, Download, Phone, Plus, Trash2 } from '@/components/icons'
+import { ArrowLeft, ArrowRight, Check, ChevronDown, Clock, Download, Mic, Phone, Play, Plus, Settings2, SquarePen, Trash2, Volume2, Wallet, Wand2, X } from '@/components/icons'
 import { http } from '@/lib/api/http'
 import { ivrApi, type Ivr, type IvrFlow, type IvrNode, type IvrSettings, type IvrStep } from '@/lib/api/ivr'
+import { DatePicker, TimePicker } from '@/components/DateTimePicker'
 import { cn, money } from '@/lib/utils'
 import { useUI } from '@/store/ui'
 import { useSees } from '@/lib/useMe'
@@ -15,7 +16,7 @@ import { IvrFlowEditor, StepEditor, removeStep, TYPE, type Change } from '@/comp
 
 const say = (e: unknown) => toast.error(e instanceof Error ? e.message : 'Something went wrong. Please try again.')
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
-const OUTCOME: Record<string, string> = { time_limit: 'Cut at the time limit', menu: 'Hung up in the menu', transferred: 'Transferred', agent: 'AI agent', voicemail: 'Voicemail', hangup: 'Finished' }
+const OUTCOME: Record<string, string> = { time_limit: 'Cut at the time limit', hard_cut: 'Hard cut (line dropped)', menu: 'Hung up in the menu', transferred: 'Transferred', agent: 'AI agent', voicemail: 'Voicemail', hangup: 'Finished' }
 const mins = (s: number) => (s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`)
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '')
 const rate = (n: number) => '₹' + n.toFixed(2)
@@ -207,17 +208,17 @@ function Tester({ ivr, flow, dirty }: { ivr: Ivr; flow: IvrFlow; dirty: boolean 
   )
 }
 
-/** "Cut the call after ..." : a number with a seconds or minutes choice. Stored in seconds; empty means no limit. */
-export function CallLimit({ seconds, onChange, max = 14400, min = 10, alwaysOn }: { seconds: number | null; onChange: (s: number | null) => void; max?: number; min?: number; alwaysOn?: boolean }) {
+/** "Cut the call after ...": a number with a seconds or minutes choice. Stored in seconds; empty means off. Used for the polite time limit and the hard cut. */
+export function CallLimit({ seconds, onChange, max = 14400, min = 10, alwaysOn, title = 'Cut the call automatically after a set time', help, offHelp, startAt = 300 }: { seconds: number | null; onChange: (s: number | null) => void; max?: number; min?: number; alwaysOn?: boolean; title?: string; help?: string; offHelp?: string; startAt?: number }) {
   const [unit, setUnit] = React.useState<'s' | 'm'>(seconds && seconds % 60 === 0 ? 'm' : 's')
   const on = seconds != null || !!alwaysOn
   const shown = seconds == null ? '' : unit === 'm' ? String(seconds / 60) : String(seconds)
   const set = (raw: string, u = unit) => { const n = Math.round(Number(raw) * (u === 'm' ? 60 : 1)); onChange(raw === '' || !Number.isFinite(n) ? null : Math.min(max, Math.max(min, n))) }
   return (
     <div>
-      <div className="mb-2 flex items-center justify-between"><span className="text-[13px] font-medium">Cut the call automatically after a set time</span>{!alwaysOn && <Switch checked={on} onChange={(v) => onChange(v ? 300 : null)} label="Cut calls after a set time" />}</div>
-      {on && <div className="flex gap-2"><Input type="number" min={1} value={shown} onChange={(e) => set(e.target.value)} aria-label="Time" /><Select value={unit} onChange={(e) => { const u = e.target.value as 's' | 'm'; setUnit(u); set(u === 'm' ? String(Math.max(1, Math.round((seconds ?? 300) / 60))) : String(seconds ?? 300), u) }} className="w-32"><option value="s">seconds</option><option value="m">minutes</option></Select></div>}
-      <p className="mt-1 text-xs text-soft">{on ? 'Callers hear a short goodbye, then the call ends. Transfers and voicemail never run past it.' : 'No limit: calls last until the caller hangs up.'}</p>
+      <div className="mb-2 flex items-center justify-between gap-3"><span className="text-[13px] font-medium">{title}</span>{!alwaysOn && <Switch checked={on} onChange={(v) => onChange(v ? startAt : null)} label={title} />}</div>
+      {on && <div className="flex gap-2"><Input type="number" min={1} value={shown} onChange={(e) => set(e.target.value)} aria-label="Time" /><Select value={unit} onChange={(e) => { const u = e.target.value as 's' | 'm'; setUnit(u); set(u === 'm' ? String(Math.max(1, Math.round((seconds ?? startAt) / 60))) : String(seconds ?? startAt), u) }} aria-label="Unit"><option value="s">seconds</option><option value="m">minutes</option></Select></div>}
+      <p className="mt-1 text-xs text-soft">{on ? (help ?? 'Callers hear a short goodbye, then the call ends. Transfers and voicemail never run past it.') : (offHelp ?? 'No limit: calls last until the caller hangs up.')}</p>
     </div>
   )
 }
@@ -262,6 +263,20 @@ function AbTest({ ivrId, value, onChange }: { ivrId: string; value: IvrSettings[
   )
 }
 
+function Section({ icon: Icon, title, hint, children, open = true }: { icon: React.ComponentType<{ size?: number | string; className?: string }>; title: string; hint?: string; children: React.ReactNode; open?: boolean }) {
+  const [o, setO] = React.useState(open)
+  return (
+    <section className="overflow-hidden rounded-2xl border bg-surface shadow-sm">
+      <button type="button" onClick={() => setO(!o)} aria-expanded={o} className="flex w-full items-center gap-3 px-4 py-3 text-left transition hover:bg-muted/40">
+        <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-accent-soft text-accent"><Icon size={16} /></span>
+        <span className="min-w-0 flex-1"><span className="block text-[14px] font-semibold">{title}</span>{hint && <span className="block truncate text-xs text-soft">{hint}</span>}</span>
+        <ChevronDown size={16} className={cn('shrink-0 text-soft transition-transform', o && 'rotate-180')} />
+      </button>
+      {o && <div className="space-y-4 border-t px-4 py-4">{children}</div>}
+    </section>
+  )
+}
+
 function SettingsPanel({ s, onChange, locked, ivrId }: { s: IvrSettings; onChange: (p: Partial<IvrSettings>) => void; locked?: boolean; ivrId?: string }) {
   const opts = useQuery({ queryKey: ['ivr-options'], queryFn: ivrApi.options, staleTime: 600000 })
   const h = s.hours ?? { enabled: false, tz: 'Asia/Kolkata', windows: [{ days: [0, 1, 2, 3, 4], start: '09:00', end: '18:00' }], closed_message: '' }
@@ -269,8 +284,8 @@ function SettingsPanel({ s, onChange, locked, ivrId }: { s: IvrSettings; onChang
   const setH = (p: Partial<typeof h>, wp?: Partial<typeof w>) => onChange({ hours: { ...h, ...p, windows: [{ ...w, ...(wp ?? {}) }] } })
   const price = (p: number) => opts.data?.pricing.find((x) => x.pulse === p)?.per_minute
   return (
-    <Card className="space-y-4 p-4">
-      <div className="text-[14px] font-semibold">Voice, hours and billing</div>
+    <div className="space-y-3">
+      <Section icon={Volume2} title="Voice and language" hint={`${s.voice.replace('Polly.', '')} · ${opts.data?.languages[s.language] ?? s.language} · ${s.speed ?? 100}% speed`}>
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Voice"><div className="space-y-1.5"><Select className="w-full" value={s.voice} onChange={(e) => onChange({ voice: e.target.value })}>{(opts.data?.voices ?? [{ id: s.voice, label: s.voice, languages: [] }]).filter((v) => !v.languages.length || v.languages.includes(s.language) || v.id === s.voice).map((v) => <option key={v.id} value={v.id}>{v.label}</option>)}</Select>
           <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" aria-label="Hear this voice" onClick={async () => { stopAll(); const ok = await playUrl(`${import.meta.env.BASE_URL}ivr-voices/${s.voice}_${((n) => (n.includes(s.language) ? s.language : n[0] ?? s.language))(opts.data?.voices.find((v) => v.id === s.voice)?.native ?? [s.language])}.mp3`, true); if (!ok) toast.error('No sample for this voice yet.') }}>▶ Hear this voice</Button></div></Field>
@@ -278,6 +293,23 @@ function SettingsPanel({ s, onChange, locked, ivrId }: { s: IvrSettings; onChang
         <Field label={`Speaking speed: ${s.speed ?? 100}%`}><input type="range" min={70} max={130} step={5} value={s.speed ?? 100} onChange={(e) => onChange({ speed: Number(e.target.value) })} className="w-full" /><div className="mt-1 flex justify-between text-[11px] text-soft"><span>Slower</span><button type="button" className="underline" onClick={() => onChange({ speed: 100 })}>Normal</button><span>Faster</span></div></Field>
         <Field label={`Volume: ${(s.volume ?? 0) > 0 ? '+' : ''}${s.volume ?? 0}`}><input type="range" min={-6} max={6} step={1} value={s.volume ?? 0} onChange={(e) => onChange({ volume: Number(e.target.value) })} className="w-full" /><div className="mt-1 flex justify-between text-[11px] text-soft"><span>Quieter</span><button type="button" className="underline" onClick={() => onChange({ volume: 0 })}>Normal</button><span>Louder</span></div><p className="mt-1 text-[11px] text-soft">Test it in the simulator, then on a real call.</p></Field>
       </div>
+      </Section>
+      <Section icon={Clock} title="Call length and waiting" hint={[s.max_seconds ? `Goodbye at ${mins(s.max_seconds)}` : 'No time limit', s.hard_cut_seconds ? `hard cut at ${mins(s.hard_cut_seconds)}` : null, `wait ${s.input_wait ?? 10} s`].filter(Boolean).join(' · ')}>
+      <CallLimit seconds={s.max_seconds ?? null} onChange={(v) => onChange({ max_seconds: v })} />
+      <CallLimit seconds={s.hard_cut_seconds ?? null} min={5} startAt={60} onChange={(v) => onChange({ hard_cut_seconds: v })} title="Hard cut: drop the line at a set time"
+        help="At this time the line is dropped at once, with no goodbye, even if the caller is silent or talking. A voicemail being recorded is kept up to that moment. Use it as a safety stop (the time limit above is the polite version)." offHelp="Off. Turn it on to drop calls with no goodbye after a set time." />
+      <div className="space-y-3 rounded-xl border p-3">
+        <Field label="How long to wait for an answer">
+          <Select value={s.input_wait ?? 10} onChange={(e) => onChange({ input_wait: Number(e.target.value) })}>
+            {[...new Set([3, 5, 8, 10, 15, 20, 30, 45, 60, s.input_wait ?? 10])].sort((x, y) => x - y).map((n) => <option key={n} value={n}>{n} seconds{n === 10 ? ' (default)' : ''}</option>)}
+          </Select>
+          <p className="mt-1 text-xs text-soft">After the prompt finishes, the menu waits this long for a key press or a spoken answer.</p>
+        </Field>
+        <div className="flex items-center justify-between gap-3"><div><div className="text-[13px] font-medium">Don’t ask again if there is no answer</div><p className="text-xs text-soft">{s.no_retry ? 'If the caller says or presses nothing, the menu moves on at once instead of repeating itself.' : 'If the caller says or presses nothing, the menu repeats the question (as often as the step allows).'}</p></div>
+          <Switch checked={!!s.no_retry} onChange={(v) => onChange({ no_retry: v })} label="Don’t retry when there is no answer" /></div>
+      </div>
+      </Section>
+      <Section icon={Wallet} title="Billing" hint={s.pulse === 30 ? 'Per 30 seconds' : 'Per minute'} open={false}>
       <Field label={locked ? 'How you are billed (set by Swarvo for your account)' : 'How you are billed'}>
         <div className="grid gap-2 sm:grid-cols-2">
           {([60, 30] as const).map((p) => (
@@ -287,18 +319,22 @@ function SettingsPanel({ s, onChange, locked, ivrId }: { s: IvrSettings; onChang
             </button>))}
         </div>
       </Field>
-      <CallLimit seconds={s.max_seconds ?? null} onChange={(v) => onChange({ max_seconds: v })} />
-      {ivrId && <AbTest ivrId={ivrId} value={s.ab ?? null} onChange={(v) => onChange({ ab: v })} />}
-      <OutboundNumber value={s.outbound_number ?? ''} onChange={(v) => onChange({ outbound_number: v || null })} />
+      </Section>
+      <Section icon={Clock} title="Business hours" hint={h.enabled ? `${w.start}–${w.end} · ${h.tz}` : 'Always open'} open={false}>
       <div>
         <div className="mb-2 flex items-center justify-between"><span className="text-[13px] font-medium">Business hours <span className="font-normal text-soft">(used by “Open or closed?” steps)</span></span><Switch checked={h.enabled} onChange={(v) => setH({ enabled: v })} label="Use business hours" /></div>
         {h.enabled && <div className="space-y-3">
           <div className="flex flex-wrap gap-2">{DAYS.map((d, i) => <button key={d} type="button" aria-pressed={w.days.includes(i)} onClick={() => setH({}, { days: w.days.includes(i) ? w.days.filter((x) => x !== i) : [...w.days, i].sort() })} className={cn('rounded-md border px-2.5 py-1 text-sm', w.days.includes(i) ? 'border-accent bg-accent-soft text-accent' : 'text-soft')}>{d}</button>)}</div>
-          <div className="grid grid-cols-3 gap-3"><Field label="Opens"><Input type="time" value={w.start} onChange={(e) => setH({}, { start: e.target.value })} /></Field><Field label="Closes"><Input type="time" value={w.end} onChange={(e) => setH({}, { end: e.target.value })} /></Field>
+          <div className="grid grid-cols-3 gap-3"><Field label="Opens"><TimePicker value={w.start} onChange={(v) => setH({}, { start: v })} /></Field><Field label="Closes"><TimePicker value={w.end} onChange={(v) => setH({}, { end: v })} /></Field>
             <Field label="Time zone"><Select value={h.tz} onChange={(e) => setH({ tz: e.target.value })}>{['Asia/Kolkata', 'UTC', 'Europe/London', 'America/New_York', 'America/Los_Angeles', 'Asia/Dubai', 'Asia/Singapore', 'Australia/Sydney'].map((z) => <option key={z}>{z}</option>)}</Select></Field></div>
         </div>}
       </div>
-    </Card>
+      </Section>
+      <Section icon={Wand2} title="Testing and outgoing calls" hint="A/B test, number to call from" open={false}>
+      {ivrId && <AbTest ivrId={ivrId} value={s.ab ?? null} onChange={(v) => onChange({ ab: v })} />}
+      <OutboundNumber value={s.outbound_number ?? ''} onChange={(v) => onChange({ outbound_number: v || null })} />
+      </Section>
+    </div>
   )
 }
 
@@ -334,7 +370,7 @@ export function IvrBuilderPage() {
   }
   const del = async () => { if (!window.confirm('Delete this menu? Numbers that use it will stop answering.')) return; try { await ivrApi.remove(id); qc.invalidateQueries({ queryKey: ['ivrs'] }); nav('/ivr') } catch (e) { say(e) } }
   const issues = dirty ? [] : ivr.problems
-  const TABS = [['step', 'Step'], ['try', 'Try it'], ['settings', 'Settings']] as const
+  const TABS = [['step', 'Step', SquarePen], ['try', 'Try it', Play], ['settings', 'Settings', Settings2]] as const
   return (
     <div className="flex flex-col lg:h-[calc(100dvh-5.5rem)] lg:min-h-[560px]">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b bg-surface px-4 py-2.5">
@@ -355,13 +391,23 @@ export function IvrBuilderPage() {
       <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
         <IvrFlowEditor flow={flow} agents={agents} selected={cur} onSelect={pick} onChange={change} />
         {panel && (
-          <aside className="w-full shrink-0 space-y-3 border-t bg-surface p-3 lg:w-[360px] lg:overflow-y-auto lg:border-l lg:border-t-0">
-            <div className="grid grid-cols-3 gap-1 rounded-xl bg-muted/60 p-1" role="tablist">
-              {TABS.map(([k, label]) => <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)} className={cn('rounded-lg px-3 py-1.5 text-[13px] font-medium transition', tab === k ? 'bg-surface shadow-sm' : 'text-soft hover:text-ink')}>{label}</button>)}
+          <aside className="flex w-full shrink-0 flex-col border-t bg-muted/30 lg:w-[390px] lg:overflow-hidden lg:border-l lg:border-t-0">
+            <div className="space-y-3 border-b bg-surface px-3 pb-3 pt-3">
+              <div className="flex items-start justify-between gap-2 px-1">
+                <div className="min-w-0"><div className="text-[11px] font-medium uppercase tracking-wider text-soft">{tab === 'step' ? 'Editing this step' : tab === 'try' ? 'Test your menu' : 'Menu settings'}</div>
+                  <div className="truncate text-[16px] font-semibold">{tab === 'step' ? (flow.nodes[cur]?.label || TYPE[flow.nodes[cur]?.type]?.name || cur) : tab === 'try' ? 'Hear it like a caller' : name || 'Settings'}</div></div>
+                <button type="button" onClick={() => setPanel(false)} aria-label="Hide panel" className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-soft transition hover:bg-muted hover:text-ink"><X size={16} /></button>
+              </div>
+              <div className="grid grid-cols-3 gap-1 rounded-2xl bg-muted/70 p-1" role="tablist">
+                {TABS.map(([k, label, Icon]) => <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)}
+                  className={cn('flex items-center justify-center gap-1.5 rounded-xl px-2 py-2 text-[13px] font-medium transition', tab === k ? 'bg-surface text-ink shadow-sm' : 'text-soft hover:text-ink')}><Icon size={15} className={tab === k ? 'text-accent' : ''} />{label}</button>)}
+              </div>
             </div>
-            {tab === 'step' && <Card className="p-4"><StepEditor id={cur} flow={flow} agents={agents} onChange={change} onRemove={(k) => { if (removeStep(change, k)) setSelected(flow.start) }} /></Card>}
-            {tab === 'try' && <Tester ivr={ivr} flow={flow} dirty={dirty} />}
-            {tab === 'settings' && <><SettingsPanel ivrId={ivr.id} locked={ivr.pulse_locked} s={settings} onChange={(p) => { setSettings({ ...settings, ...p }); setDirty(true) }} /><Button variant="ghost" className="w-full text-bad" onClick={del}>Delete this menu</Button></>}
+            <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
+              {tab === 'step' && <Card className="p-4"><StepEditor id={cur} flow={flow} agents={agents} onChange={change} onRemove={(k) => { if (removeStep(change, k)) setSelected(flow.start) }} /></Card>}
+              {tab === 'try' && <Tester ivr={ivr} flow={flow} dirty={dirty} />}
+              {tab === 'settings' && <><SettingsPanel ivrId={ivr.id} locked={ivr.pulse_locked} s={settings} onChange={(p) => { setSettings({ ...settings, ...p }); setDirty(true) }} /><Button variant="ghost" className="w-full text-bad" onClick={del}><Trash2 size={14} />Delete this menu</Button></>}
+            </div>
           </aside>)}
       </div>
     </div>
@@ -369,22 +415,22 @@ export function IvrBuilderPage() {
 }
 
 /* ---------------- calls ---------------- */
-const EVENT: Record<string, string> = { start: 'Call reached this step', input: 'Caller answered', no_input: 'Caller said nothing', next: 'Moved on', voicemail: 'Left a voicemail', time_limit: 'Cut at the time limit', dial_ended: 'Transfer ended' }
+const EVENT: Record<string, string> = { start: 'Call reached this step', input: 'Caller answered', no_input: 'Caller said nothing', next: 'Moved on', voicemail: 'Left a voicemail', time_limit: 'Cut at the time limit', hard_cut: 'Line cut (hard cut)', dial_ended: 'Transfer ended' }
 const fullTime = (iso: string | null) => (iso ? new Date(iso).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' }) : '')
 
 /** Calls in your menus right now: refreshed every few seconds. */
 export function IvrLivePage() {
-  const q = useQuery({ queryKey: ['ivr-live'], queryFn: ivrApi.live, refetchInterval: 4000 })
+  const q = useQuery({ queryKey: ['ivr-live'], queryFn: ivrApi.live, refetchInterval: 2500, staleTime: 0, gcTime: 0 })
   const [openId, setOpenId] = React.useState<number | null>(null)
   return (
     <>
-      <PageHeader title="Live calls" subtitle="Callers in your IVR menus right now: where they are and what they pressed. Updates every few seconds." />
+      <PageHeader title="Live calls" subtitle="Callers in your IVR menus right now: where they are and what they pressed. Updates every couple of seconds; a call disappears as soon as the line is cut." />
       {q.isPending ? <TableSkeleton rows={3} /> : !q.data?.length ? <EmptyState emoji="🟢" title="No one on a call right now" text="When someone calls a number connected to a menu, they show up here live." /> : (
         <Card className="divide-y">
           {q.data.map((c) => (
             <button key={c.id} onClick={() => setOpenId(c.id)} className="flex w-full flex-wrap items-center justify-between gap-3 p-4 text-left text-sm transition hover:bg-muted/50">
               <div className="min-w-0"><div className="font-medium"><span className="mr-2 inline-block h-2 w-2 animate-pulse rounded-full bg-green-500" />{c.from || 'Unknown caller'} <span className="text-soft">→ {c.ivr}</span></div>
-                <div className="text-xs text-soft">{c.where}{c.step ? ` · ${c.step}` : ''}{c.pressed.length ? ` · Pressed ${c.pressed.join(', ')}` : ''}</div></div>
+                <div className="text-xs text-soft">{c.where}{c.step ? ` · ${c.step}` : ''}{c.pressed.length ? ` · ${c.pressed.join(' → ')}` : ''}</div></div>
               <span className="num text-soft">{mins(c.seconds)}</span>
             </button>))}
         </Card>)}
@@ -402,37 +448,55 @@ export function IvrCallsPage() {
   const q = useQuery({ queryKey: ['ivr-calls', f], queryFn: () => ivrApi.callList(f) })
   const filtered = Object.values(f).some(Boolean)
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.value })
-  async function exportCsv() {
+  async function exportFile(format: 'xlsx' | 'csv') {
     setExporting(true)
     try {
-      const blob = await ivrApi.exportCalls(f)
+      const blob = await ivrApi.exportCalls(f, format)
       const a = document.createElement('a')
-      a.href = URL.createObjectURL(blob); a.download = 'ivr-calls.csv'; document.body.appendChild(a); a.click(); a.remove()
+      a.href = URL.createObjectURL(blob); a.download = `ivr-calls.${format}`; document.body.appendChild(a); a.click(); a.remove()
       setTimeout(() => URL.revokeObjectURL(a.href), 2000)
     } catch (e) { say(e) } finally { setExporting(false) }
   }
   return (
     <>
       <PageHeader title="IVR calls" subtitle="Every call into your menus: the path the caller took, what they pressed, voicemails and what it cost. Click a call for the full story."
-        actions={<Button onClick={exportCsv} disabled={exporting || !q.data?.length}><Download size={14} />{exporting ? 'Preparing…' : 'Export to spreadsheet'}</Button>} />
+        actions={<div className="flex items-center gap-2"><Button onClick={() => exportFile('xlsx')} disabled={exporting || !q.data?.length}><Download size={14} />{exporting ? 'Preparing…' : 'Download Excel'}</Button><Button variant="ghost" size="sm" onClick={() => exportFile('csv')} disabled={exporting || !q.data?.length}>CSV</Button></div>} />
       <div className="mb-4 grid grid-cols-2 gap-2 md:grid-cols-5">
         <Input placeholder="Search a number" value={f.search} onChange={set('search')} aria-label="Search a number" />
         <Select value={f.ivr} onChange={set('ivr')} aria-label="Menu"><option value="">All menus</option>{menus.data?.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</Select>
         <Select value={f.outcome} onChange={set('outcome')} aria-label="Outcome"><option value="">Any outcome</option>{Object.entries(OUTCOME).map(([k, v]) => <option key={k} value={k}>{v}</option>)}<option value="test">Test calls (Call me)</option></Select>
-        <Input type="date" value={f.start} onChange={set('start')} aria-label="From date" />
-        <Input type="date" value={f.end} onChange={set('end')} aria-label="To date" />
+        <DatePicker value={f.start} onChange={(v) => setF({ ...f, start: v })} aria-label="From date" />
+        <DatePicker value={f.end} onChange={(v) => setF({ ...f, end: v })} aria-label="To date" />
       </div>
       {q.isPending ? <TableSkeleton rows={4} /> : !q.data?.length ? <EmptyState emoji="📞" title={filtered ? 'No calls match' : 'No calls yet'} text={filtered ? 'Try clearing a filter.' : 'When a number connected to a menu gets a call, it shows up here.'} /> : (
         <Card className="divide-y">
           {q.data.map((c) => (
             <button key={c.id} onClick={() => setOpenId(c.id)} className="flex w-full flex-wrap items-center justify-between gap-3 p-4 text-left text-sm transition hover:bg-muted/50">
               <div className="min-w-0"><div className="font-medium">{c.from || 'Unknown caller'} <span className="text-soft">→ {c.ivr}</span>{c.test && <Badge className="ml-2">Test</Badge>}{c.campaign && <Badge className="ml-2">Campaign</Badge>}</div>
-                <div className="text-xs text-soft">{when(c.started)} · {mins(c.seconds)} · {OUTCOME[c.outcome] ?? c.outcome}{c.pressed.length ? ` · Pressed ${c.pressed.join(', ')}` : ''}{c.voicemail_url ? ' · 🎙️ Voicemail' : ''}</div></div>
+                <div className="text-xs text-soft">{when(c.started)} · {mins(c.seconds)} · {OUTCOME[c.outcome] ?? c.outcome}{c.pressed.length ? ` · ${c.pressed.join(' → ')}` : ''}{c.voicemail_url || c.outcome === 'voicemail' ? ' · 🎙️ Voicemail' : ''}</div></div>
               <span className="num text-soft">{sees.pricing ? (c.billed ? money(c.cost ?? 0) : 'Not billed yet') : ''}</span>
             </button>))}
         </Card>)}
       <CallDetail id={openId} onClose={() => setOpenId(null)} />
     </>
+  )
+}
+
+/** The voicemail of a call, played through Swarvo so it works in any browser (the phone provider's own link can be blocked). */
+function Voicemail({ id }: { id: number }) {
+  const q = useQuery({ queryKey: ['ivr-vm', id], queryFn: () => http<Blob>(`/ivr/calls/${id}/voicemail`, { blob: true, timeoutMs: 60000 }), retry: false, staleTime: 3600000 })
+  const url = React.useMemo(() => (q.data ? URL.createObjectURL(q.data) : null), [q.data])
+  React.useEffect(() => () => { if (url) URL.revokeObjectURL(url) }, [url])
+  return (
+    <div className="rounded-2xl border bg-muted/30 p-3">
+      <div className="mb-2 flex items-center gap-2 text-xs font-medium text-soft"><Mic size={14} />Voicemail</div>
+      {q.isPending ? <div className="text-sm text-soft">Loading the recording…</div> : q.isError || !url ? (
+        <div className="flex items-center justify-between gap-3 text-sm"><span className="text-soft">{q.error instanceof Error ? q.error.message : 'The recording is not available yet.'}</span><Button size="sm" variant="secondary" onClick={() => void q.refetch()}>Try again</Button></div>
+      ) : (<>
+        <audio controls preload="metadata" src={url} className="w-full" />
+        <a href={url} download={`voicemail-call-${id}.mp3`} className="mt-1.5 inline-flex items-center gap-1 text-xs text-accent hover:underline"><Download size={12} />Download the recording</a>
+      </>)}
+    </div>
   )
 }
 
@@ -451,7 +515,7 @@ function CallDetail({ id, onClose }: { id: number | null; onClose: () => void })
             <div><div className="text-xs text-soft">Length</div><div>{mins(c.seconds)}</div></div>
             {sees.pricing && <div><div className="text-xs text-soft">Cost</div><div className="num">{c.billed ? money(c.cost ?? 0) : 'Not billed yet'}</div></div>}
           </div>
-          {c.voicemail_url && <div><div className="mb-1.5 text-xs font-medium text-soft">Voicemail</div><audio controls preload="none" src={c.voicemail_url} className="w-full" /><a href={c.voicemail_url} target="_blank" rel="noreferrer" className="mt-1 inline-block text-xs text-primary underline">Open or download the recording</a></div>}
+          {(c.voicemail_url || c.outcome === 'voicemail') && <Voicemail id={c.id} />}
           {c?.transcript && <div><div className="mb-1.5 flex items-center justify-between text-xs font-medium text-soft"><span>What was said</span><button className="text-accent hover:underline" onClick={() => { void navigator.clipboard.writeText(c.transcript ?? ''); toast.success('Copied') }}>Copy</button></div><pre className="max-h-56 overflow-auto whitespace-pre-wrap rounded-xl border bg-muted/40 p-3 text-[12.5px] leading-relaxed">{c.transcript}</pre></div>}
           {answers.length > 0 && <div><div className="mb-1.5 text-xs font-medium text-soft">Answers the caller gave</div><div className="rounded-xl border p-3">{answers.map(([k, v]) => <div key={k} className="flex justify-between gap-3"><span className="text-soft">{k}</span><span className="num">{v}</span></div>)}</div></div>}
           <div><div className="mb-2 text-xs font-medium text-soft">What happened, step by step</div>

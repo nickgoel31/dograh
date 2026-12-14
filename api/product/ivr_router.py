@@ -158,13 +158,23 @@ def _labels(flow: dict | None) -> dict[str, str]:
 
 
 def _keys(c: ProductIvrCallModel) -> list[str]:
-    """What the caller pressed or said, in order, for the call list and the export."""
-    out = []
+    """What the caller did, in order, for the call list and the export. Every silence in a row counts once ("No response x3")."""
+    out: list[str] = []
+    silent = 0
+
+    def flush():
+        nonlocal silent
+        if silent:
+            out.append("No response" + (f" x{silent}" if silent > 1 else ""))
+            silent = 0
+
     for t in c.trail or []:
-        if t.get("event") == "input" and (t.get("digits") or t.get("speech")):
-            out.append(t.get("digits") or f"“{t['speech']}”")
-        elif t.get("event") == "no_input":
-            out.append("(no answer)")
+        if t.get("event") == "no_input":
+            silent += 1
+        elif t.get("event") == "input" and (t.get("digits") or t.get("speech")):
+            flush()
+            out.append(f"Pressed {t['digits']}" if t.get("digits") else f"Said \u201c{t['speech']}\u201d")
+    flush()
     return out
 
 
@@ -182,24 +192,147 @@ async def all_calls(ivr: str | None = None, outcome: str | None = None, search: 
     return [_row(c, m, ctx.sees_pricing) for c, m in rows]
 
 
-@router.get("/calls/export")
-async def export_calls(ivr: str | None = None, outcome: str | None = None, search: str | None = None, start: str | None = None, end: str | None = None,
-                       ctx: Ctx = Depends(get_ctx)):
-    """Every matching call as a spreadsheet (CSV): caller, menu, path, keys pressed, collected answers, voicemail link, length and cost."""
-    import csv
-    import io
+OUTCOME_LABEL = {"menu": "Hung up in the menu", "transferred": "Transferred to a person", "agent": "Passed to the AI agent", "voicemail": "Left a voicemail",
+                 "hangup": "Finished (the menu ended the call)", "time_limit": "Cut at the time limit", "hard_cut": "Hard cut (line dropped)"}
 
-    rows = (await ctx.session.execute(_call_query(ctx, ivr, outcome, search, start, end).limit(5000))).all()
-    buf = io.StringIO()
-    w = csv.writer(buf)
-    w.writerow(["Call ID", "Started (UTC)", "Menu", "From", "To", "Length (seconds)", "Outcome", "Steps", "Keys pressed", "Answers collected", "Voicemail link", *(["Billed", "Cost (INR)"] if ctx.sees_pricing else [])])
+
+def _length(seconds: int) -> str:
+    return f"{seconds // 60}:{seconds % 60:02d}"
+
+
+def _export_rows(rows, sees_pricing: bool, csv_safe: bool = False):
+    from zoneinfo import ZoneInfo
+
+    ist = ZoneInfo("Asia/Kolkata")
+    out = []
     for c, m in rows:
         lab = _labels(m.flow)
-        steps = " > ".join(lab.get(t["node"], t["node"]) for t in (c.trail or []))
-        answers = "; ".join(f"{k}={v}" for k, v in (c.vars or {}).items() if k not in ("caller", "_test", "_campaign"))
-        w.writerow([c.id, c.started_at.isoformat(timespec="seconds") if c.started_at else "", m.name, _cell(c.from_number), _cell(c.to_number), ivr_mod.duration_seconds(c), c.outcome,
-                    steps, ", ".join(_keys(c)), answers, c.voicemail_url or "", *(["yes" if c.billed else "no", f"{c.amount:.2f}"] if ctx.sees_pricing else [])])
-    return Response("﻿" + buf.getvalue(), media_type="text/csv; charset=utf-8", headers={"Content-Disposition": 'attachment; filename="ivr-calls.csv"'})
+        at = c.started_at if c.started_at is None or c.started_at.tzinfo else c.started_at.replace(tzinfo=UTC)
+        at = at.astimezone(ist) if at else None
+        secs = ivr_mod.duration_seconds(c)
+        kind = "Test call" if (c.vars or {}).get("_test") == "yes" else "Campaign" if (c.vars or {}).get("_campaign") else "Incoming"
+        nodes_seen: list[str] = []
+        for t in c.trail or []:
+            name = lab.get(t["node"], t["node"])
+            if not nodes_seen or nodes_seen[-1] != name:
+                nodes_seen.append(name)
+        steps = " > ".join(nodes_seen)
+        answers = "; ".join(f"{k}: {v}" for k, v in (c.vars or {}).items() if k not in ("caller", "_test", "_campaign"))
+        row = [at.strftime("%d-%m-%Y") if at else "", at.strftime("%I:%M:%S %p") if at else "", kind, m.name, (_cell if csv_safe else _xl)(c.from_number), (_cell if csv_safe else _xl)(c.to_number), secs, _length(secs),
+               OUTCOME_LABEL.get(c.outcome, c.outcome), " , ".join(_keys(c)) or "Nothing pressed", steps, answers, c.voicemail_url or ""]
+        if sees_pricing:
+            row += ["Yes" if c.billed else "Not yet", round(c.amount or 0, 2) if c.billed else ""]
+        out.append(row)
+    return out
+
+
+@router.get("/calls/export")
+async def export_calls(ivr: str | None = None, outcome: str | None = None, search: str | None = None, start: str | None = None, end: str | None = None,
+                       format: str = Query(default="xlsx", pattern="^(xlsx|csv)$"), ctx: Ctx = Depends(get_ctx)):
+    """Every matching call as a tidy spreadsheet (Excel, or CSV): date, time (India), caller, length, what happened and what the caller did, voicemail link, cost."""
+    rows = (await ctx.session.execute(_call_query(ctx, ivr, outcome, search, start, end).limit(5000))).all()
+    head = ["Date", "Time (IST)", "Type", "Menu", "Caller", "Number called", "Seconds", "Length (min:sec)", "What happened", "What the caller did", "Path through the menu", "Answers given", "Voicemail"]
+    if ctx.sees_pricing:
+        head += ["Billed", "Cost (INR)"]
+    body = _export_rows(rows, ctx.sees_pricing, csv_safe=format == "csv")
+    if format == "csv":
+        import csv
+        import io
+
+        buf = io.StringIO()
+        w = csv.writer(buf)
+        w.writerow(head)
+        w.writerows(body)
+        return Response("\ufeff" + buf.getvalue(), media_type="text/csv; charset=utf-8", headers={"Content-Disposition": 'attachment; filename="ivr-calls.csv"'})
+    import io
+
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Font, PatternFill
+    from openpyxl.utils import get_column_letter
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Calls"
+    ws.append(head)
+    for r in body:
+        ws.append(r)
+    fill, white = PatternFill("solid", fgColor="1F2A44"), Font(bold=True, color="FFFFFF")
+    for cell in ws[1]:
+        cell.fill, cell.font, cell.alignment = fill, white, Alignment(vertical="center", horizontal="left", wrap_text=True)
+    ws.row_dimensions[1].height = 26
+    widths = [12, 13, 11, 20, 16, 16, 9, 12, 28, 30, 44, 30, 14, 9, 11]
+    for i, _ in enumerate(head):
+        ws.column_dimensions[get_column_letter(i + 1)].width = widths[i]
+    banded = PatternFill("solid", fgColor="F3F5FA")
+    for n, row in enumerate(ws.iter_rows(min_row=2), start=2):
+        for cell in row:
+            cell.alignment = Alignment(vertical="top", wrap_text=True)
+            if n % 2 == 0:
+                cell.fill = banded
+        link = row[12]
+        if link.value:
+            link.hyperlink, link.value = str(link.value), "Listen"
+            link.font = Font(color="0563C1", underline="single")
+    ws.freeze_panes = "A2"
+    ws.auto_filter.ref = ws.dimensions
+    s = wb.create_sheet("Summary")
+    total = sum(r[6] for r in body)
+    result_counts: dict[str, int] = {}
+    for r in body:
+        result_counts[r[8]] = result_counts.get(r[8], 0) + 1
+    s.append(["IVR calls export"])
+    s["A1"].font = Font(bold=True, size=14)
+    s.append(["Calls in this file", len(body)])
+    s.append(["Total talk time (min:sec)", _length(total)])
+    s.append(["Voicemails left", sum(1 for r in body if r[12])])
+    if ctx.sees_pricing:
+        s.append(["Total billed (INR)", round(sum(r[14] or 0 for r in body if isinstance(r[14], (int, float))), 2)])
+    s.append([])
+    s.append(["What happened", "Calls"])
+    s.cell(row=s.max_row, column=1).font = s.cell(row=s.max_row, column=2).font = Font(bold=True)
+    for k, v in sorted(result_counts.items(), key=lambda kv: -kv[1]):
+        s.append([k, v])
+    s.column_dimensions["A"].width = 34
+    s.column_dimensions["B"].width = 16
+    buf = io.BytesIO()
+    wb.save(buf)
+    return Response(buf.getvalue(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", headers={"Content-Disposition": 'attachment; filename="ivr-calls.xlsx"'})
+
+
+@router.get("/calls/{call_id}/voicemail")
+async def call_voicemail(call_id: int, ctx: Ctx = Depends(get_ctx)):
+    """The voicemail of one call, streamed through us so it plays in the call details (the phone provider's own link can be blocked by the browser)."""
+    import httpx
+
+    c = await ctx.session.scalar(select(ProductIvrCallModel).where(ProductIvrCallModel.id == call_id, ProductIvrCallModel.workspace_id == ctx.workspace.id))
+    if c is None:
+        raise product_error(404, "call_not_found", "We couldn't find that call.")
+    url = c.voicemail_url
+    if not url and c.outcome == "voicemail":  # the link never reached us (the line was cut mid-message): ask the phone provider for it
+        try:
+            provider = await ivr_mod.provider_for(c.config_id, c.org_id)
+            url = (await provider.recording_for(c.call_uuid)) if provider is not None and hasattr(provider, "recording_for") else None
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"IVR voicemail lookup failed for call {call_id}: {e}")
+        if url:
+            c.voicemail_url = url[:500]
+            await ctx.session.commit()
+    if not url:
+        raise product_error(404, "no_voicemail", "This call has no voicemail yet. A message that was just left can take a minute to appear.")
+    try:
+        async with httpx.AsyncClient(timeout=20, follow_redirects=True) as http:
+            r = await http.get(url)
+        r.raise_for_status()
+    except httpx.HTTPError:
+        raise product_error(502, "voicemail_unavailable", "We couldn't fetch the recording from the phone provider. Try again in a minute.")
+    kind = r.headers.get("content-type", "").split(";")[0] or "audio/mpeg"
+    return Response(content=r.content, media_type=kind if kind.startswith("audio/") else "audio/mpeg", headers={"Cache-Control": "private, max-age=3600"})
+
+
+def _xl(v: str) -> str:
+    """A phone number in an Excel cell stays text; only a leading = would be read as a formula."""
+    v = v or ""
+    return "'" + v if v[:1] == "=" else v
 
 
 def _cell(v: str) -> str:
@@ -233,18 +366,29 @@ async def simulator_speech(body: SpeakIn, ctx: Ctx = Depends(get_ctx)):
 
 @router.get("/live")
 async def live_calls(ctx: Ctx = Depends(get_ctx)):
-    """Calls happening now: callers still in a menu (a step in the last 90 seconds), leaving a message, or passed to a person or the AI agent."""
+    """Calls on the line right now. The phone provider is asked which calls are still connected, so a call disappears as soon as it is cut;
+    only when it can't be asked do we fall back to "a step in the last 90 seconds"."""
     from sqlalchemy import and_, or_
 
     now = datetime.now(UTC)
     q = (select(ProductIvrCallModel, ProductIvrModel).join(ProductIvrModel, ProductIvrModel.id == ProductIvrCallModel.ivr_id)
-         .where(ProductIvrCallModel.workspace_id == ctx.workspace.id, ProductIvrCallModel.billed.is_(False),
-                or_(and_(ProductIvrCallModel.outcome == "menu", ProductIvrCallModel.last_at >= now - ivr_mod.LIVE_FOR),
-                    and_(ProductIvrCallModel.outcome == "voicemail", ProductIvrCallModel.last_at >= now - timedelta(minutes=4)),
-                    and_(ProductIvrCallModel.outcome.in_(("transferred", "agent")), ProductIvrCallModel.last_at >= now - timedelta(hours=3))))
+         .where(ProductIvrCallModel.workspace_id == ctx.workspace.id, ProductIvrCallModel.billed.is_(False), ProductIvrCallModel.ended_at.is_(None),
+                ProductIvrCallModel.started_at >= now - timedelta(hours=5))
          .order_by(ProductIvrCallModel.id.desc()).limit(200))
+    lines: dict[tuple, set[str] | None] = {}
     out = []
     for c, m in (await ctx.session.execute(q)).all():
+        key = (c.config_id, c.org_id)
+        if key not in lines:
+            lines[key] = await ivr_mod.live_ids(*key)
+        live = lines[key]
+        last_at = c.last_at if c.last_at is None or c.last_at.tzinfo else c.last_at.replace(tzinfo=UTC)
+        if live is not None:
+            if c.call_uuid not in live:
+                continue  # the phone provider says it is over
+        elif not ((c.outcome == "menu" and last_at >= now - ivr_mod.LIVE_FOR) or (c.outcome == "voicemail" and last_at >= now - timedelta(minutes=4))
+                  or (c.outcome in ("transferred", "agent") and last_at >= now - timedelta(hours=3))):
+            continue
         lab = _labels(m.flow)
         last = (c.trail or [])[-1]["node"] if c.trail else None
         started = c.started_at if c.started_at is None or c.started_at.tzinfo else c.started_at.replace(tzinfo=UTC)
