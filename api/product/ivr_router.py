@@ -28,6 +28,17 @@ router = APIRouter(prefix="/product/ivr", tags=["ivr"], dependencies=[Depends(pr
 public = APIRouter(prefix="/ivr", tags=["ivr-callbacks"], include_in_schema=False)
 
 
+def _outbound_starter() -> dict:
+    """A menu that rings people: say who is calling and why, then take their answer. No opening hours, a campaign has its own."""
+    return eng.clean({"start": "main", "nodes": {
+        "main": {"type": "menu", "label": "Why we are calling", "say": "Hello! I am calling from our team with a quick offer. If you are interested and would like a call back, press 1. If not, press 2.",
+                 "options": {"1": "yes", "2": "no"}, "retries": 1},
+        "yes": {"type": "say", "label": "Interested", "say": "Thank you! Our team will call you back shortly.", "next": "bye"},
+        "no": {"type": "say", "label": "Not interested", "say": "No problem. Thank you for your time.", "next": "bye"},
+        "bye": {"type": "hangup", "label": "Goodbye", "say": "Have a nice day."},
+    }})
+
+
 def _starter() -> dict:
     """A menu most businesses want on day one: open or closed, then sales / support / a person."""
     return eng.clean({"start": "hours", "nodes": {
@@ -58,6 +69,7 @@ class IvrOut(BaseModel):
 class CreateBody(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     starter: bool = True
+    kind: str = Field(default="inbound", pattern="^(inbound|outbound)$")  # people ring the menu, or the menu rings people
 
 
 class ChangeBody(BaseModel):
@@ -124,8 +136,9 @@ async def create(body: CreateBody, ctx: Ctx = Depends(require(Perm.AGENTS_WRITE)
     n = await ctx.session.scalar(select(func.count(ProductIvrModel.id)).where(ProductIvrModel.workspace_id == ctx.workspace.id)) or 0
     if n >= 25:
         raise product_error(400, "too_many", "You can have up to 25 menus. Delete one you no longer use.")
-    flow = _starter() if body.starter else eng.clean({"start": "hello", "nodes": {"hello": {"type": "say", "label": "Greeting", "say": "Hello, thank you for calling.", "next": "bye"}, "bye": {"type": "hangup", "label": "Goodbye", "say": "Goodbye."}}})
-    row = ProductIvrModel(public_id=new_public_id("ivr"), workspace_id=ctx.workspace.id, name=body.name.strip(), status="draft", flow=flow, settings={})
+    out = body.kind == "outbound"
+    flow = (_outbound_starter() if out else _starter()) if body.starter else eng.clean({"start": "hello", "nodes": {"hello": {"type": "say", "label": "Greeting", "say": "Hello! I am calling from our team." if out else "Hello, thank you for calling.", "next": "bye"}, "bye": {"type": "hangup", "label": "Goodbye", "say": "Goodbye."}}})
+    row = ProductIvrModel(public_id=new_public_id("ivr"), workspace_id=ctx.workspace.id, name=body.name.strip(), status="draft", flow=flow, settings={"kind": body.kind})
     ctx.session.add(row)
     await ctx.session.commit()
     return await _out(ctx, row)
@@ -653,7 +666,7 @@ async def test_call(ivr_id: str, body: TestCallBody, ctx: Ctx = Depends(require(
     cfg, num = await ivr_mod.caller_number(ctx.session, ctx.workspace, row)
     if cfg is None:
         raise product_error(400, "no_number", "To get a test call you need a phone number first. Get one in Phone Numbers, then try again.")
-    await rate_limit.enforce(f"ivrtest:{ctx.workspace.id}", 5, 3600, "You have asked for a lot of test calls. Please try again in an hour.")
+    await rate_limit.enforce(f"ivrtest:{ctx.workspace.id}", 15, 600, "That's a lot of test calls in a row. Please try again in a few minutes.")
     base, _ = await get_backend_endpoints()
     try:
         await ivr_mod.dial_out(cfg, num.address, number, ivr_mod.start_url(base, row.public_id, cfg.id, num.id))
@@ -721,6 +734,9 @@ async def plivo_start(pid: str, request: Request, cfg: int, num: int, ct: int = 
     ws = await session.get(ProductWorkspaceModel, ivr.workspace_id) if ivr else None
     if ivr is None or ws is None or not form.get("CallUUID"):
         return _xml(ivr_mod.say_and_hangup("Sorry, something went wrong. Goodbye."))
+    if str(form.get("Event") or "").lower() == "hangup" or str(form.get("CallStatus") or "").lower() in ("completed", "busy", "failed", "no-answer", "timeout", "cancel", "canceled"):
+        # With no hangup address of its own the phone network reports the end of the call here. It is not a new call, and not an answer.
+        return await _ended(session, str(form["CallUUID"]), form)
     base, _ = await get_backend_endpoints()
     extra: dict = {}
     if ct:
@@ -730,6 +746,17 @@ async def plivo_start(pid: str, request: Request, cfg: int, num: int, ct: int = 
     body = await ivr_mod.begin(session, ivr, org_id=ws.live_org_id, number_id=num, config_id=cfg, call_uuid=str(form["CallUUID"]),
                                from_number=str(form.get("To") or ""), to_number=str(form.get("From") or ""), base=base, test=not ct, extra_vars=extra)
     return _xml(body)
+
+
+async def _ended(session, call_uuid: str, form: dict) -> Response:
+    call = await session.scalar(select(ProductIvrCallModel).where(ProductIvrCallModel.call_uuid == call_uuid))
+    if call is not None and call.ended_at is None and call.outcome != "agent":
+        call.ended_at = datetime.now(UTC)
+        length = str(form.get("Duration") or "")
+        if length.isdigit() and int(length) > 0:
+            call.seconds = int(length)
+        await session.commit()
+    return _xml('<?xml version="1.0" encoding="UTF-8"?><Response/>')
 
 
 async def _hand_to_agent(session, ivr: ProductIvrModel, call: ProductIvrCallModel, node: str, form: dict, request: Request) -> Response:

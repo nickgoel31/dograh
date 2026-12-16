@@ -19,7 +19,7 @@ export const TYPE: Record<Kind, { name: string; hint: string }> = {
   transfer: { name: 'Call a person', hint: 'Ring another phone' },
   voicemail: { name: 'Take a message', hint: 'Record a voicemail' },
   agent: { name: 'AI voice agent', hint: 'Let an AI agent talk' },
-  hangup: { name: 'End the call', hint: 'Say goodbye and hang up' },
+  hangup: { name: 'End the call', hint: 'Hang up (leave the text empty to say nothing)' },
 }
 const ICON: Record<Kind, React.ComponentType<{ size?: number | string; className?: string }>> = { say: MessageCircle, menu: GitBranch, hours: Clock, collect: Pencil, transfer: PhoneForwarded, voicemail: Mic2, agent: Bot, hangup: PhoneOff }
 const ORDER: Kind[] = ['say', 'menu', 'hours', 'collect', 'transfer', 'voicemail', 'agent', 'hangup']

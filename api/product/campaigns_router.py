@@ -201,9 +201,9 @@ async def create(body: CreateBody, ctx: Ctx = Depends(require(Perm.AGENTS_WRITE)
         workspace_id=ctx.workspace.id, user_id=ctx.user.id, campaign_ref=made["ref"], action="created", at=datetime.now(UTC),
         detail={"contacts": len(r["valid"]), "invalid": len(r["invalid"]), "duplicates": r["duplicates"], "consent_confirmed": True,
                 "dnc_attested": True, "skipped_do_not_call": len(removed), "registry_checked": False, "timezone": body.timezone, "slots": slots, "country": body.country.upper()}))
+    out = await _out(ctx, {**made, "name": body.name.strip()}, {agent.live_workflow_id: agent})  # before saving: the platform's sessions forget loaded values after a commit
     await ctx.session.commit()
-    made.setdefault("name", body.name.strip())
-    return await _out(ctx, {**made, "name": body.name.strip()}, {agent.live_workflow_id: agent})
+    return out
 
 
 @router.get("", response_model=list[CampaignOut])
@@ -225,8 +225,9 @@ async def _action(ctx: Ctx, gw: CampaignGateway, campaign_id: str, action: str) 
         raise product_error(400, "agent_not_live", "This campaign's agent is paused. Resume it first.")
     res = await gw.act(ctx.org_id, ctx.user.id, ref, action)
     ctx.session.add(ProductCampaignAuditModel(workspace_id=ctx.workspace.id, user_id=ctx.user.id, campaign_ref=ref, action=action, at=datetime.now(UTC), detail={}))
+    out = await _out(ctx, {**c, **res}, agents)  # before saving: a commit expires the loaded agents
     await ctx.session.commit()
-    return await _out(ctx, {**c, **res}, agents)
+    return out
 
 
 class CallbackBody(BaseModel):
@@ -277,8 +278,9 @@ async def schedule_callback(body: CallbackBody, ctx: Ctx = Depends(require(Perm.
     made = {**made, **await gw.act(ctx.org_id, ctx.user.id, made["ref"], "start"), "name": f"Call-back {phone}"}
     ctx.session.add(ProductCampaignAuditModel(workspace_id=ctx.workspace.id, user_id=ctx.user.id, campaign_ref=made["ref"], action="callback", at=datetime.now(UTC),
                                               detail={"phone": phone, "at": at.isoformat(), "timezone": body.timezone, "consent": "asked_for_call_back"}))
+    out = await _out(ctx, made, {agent.live_workflow_id: agent})  # before saving: a commit expires the loaded agent
     await ctx.session.commit()
-    return await _out(ctx, made, {agent.live_workflow_id: agent})
+    return out
 
 
 @router.post("/{campaign_id}/start", response_model=CampaignOut)

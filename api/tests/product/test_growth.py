@@ -485,3 +485,39 @@ def test_the_greeting_is_spoken_by_the_voice_service_then_recorded_and_falls_bac
     assert sum(isinstance(f, TTSAudioRawFrame) for f in pushed) == 3 and len(list(tmp_path.glob("*.pcm"))) == 1
     status["code"] = 500  # the voice service refuses: the model is asked to say it instead
     assert asyncio.run(svc._speak_greeting_directly("Hi", send)) is False
+
+
+async def test_campaigns_answer_on_the_platforms_database_sessions(client):
+    """Production sessions forget loaded values after a commit. The routes read the agent back after saving to build the reply,
+    so the campaign was made while the screen said 'Something went wrong on our side'. The other tests use a forgiving session."""
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from api.product import deps
+
+    _, tok = await signup(client, "strict@x.com")
+    ha = bearer(tok)
+    live = {**ha, "X-Environment": "live"}
+    aid = await agent(client, ha)
+    await client.post(f"/product/agents/{aid}/publish", headers=ha)
+    ws = await ws_of(client)
+    async with client.session_factory() as s:
+        cfg = models.TelephonyConfigurationModel(organization_id=ws.live_org_id, name="c", provider="twilio", credentials={})
+        s.add(cfg)
+        await s.flush()
+        s.add(models.TelephonyPhoneNumberModel(organization_id=ws.live_org_id, telephony_configuration_id=cfg.id, address="+919800000001", address_normalized="919800000001",
+                                               address_type="PSTN", country_code="IN", is_active=True))
+        await s.commit()
+    strict = async_sessionmaker(client.session_factory.kw["bind"], expire_on_commit=True)
+
+    async def _strict_session():
+        async with strict() as s:
+            yield s
+
+    client._transport.app.dependency_overrides[deps.get_session] = _strict_session
+    body = {"name": "Reminders", "agent_id": aid, "csv_text": CSV, "slots": [{"day_of_week": 1, "start_time": "10:00", "end_time": "17:00"}],
+            "consent_confirmed": True, "dnc_checked": True}
+    made = await client.post("/product/campaigns", json=body, headers=live)
+    assert made.status_code == 201 and made.json()["agent_id"] == aid
+    for action, status in (("start", "running"), ("pause", "paused"), ("resume", "running")):
+        r = await client.post(f"/product/campaigns/{made.json()['id']}/{action}", headers=live)
+        assert r.status_code == 200 and r.json()["status"] == status

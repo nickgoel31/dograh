@@ -42,7 +42,7 @@ export const ivrApi = {
   get: (id: string) => http<Ivr>(`/ivr/${id}`),
   importJson: (b: Record<string, unknown>) => http<Ivr>('/ivr/import', { method: 'POST', json: b }),
   exportJson: (id: string) => http<Blob>(`/ivr/${id}/export`, { blob: true }),
-  create: (name: string, starter: boolean) => http<Ivr>('/ivr', { method: 'POST', json: { name, starter } }),
+  create: (name: string, starter: boolean, kind: 'inbound' | 'outbound') => http<Ivr>('/ivr', { method: 'POST', json: { name, starter, kind } }),
   change: (id: string, b: { name?: string; flow?: IvrFlow; settings?: Partial<IvrSettings> }) => http<Ivr>(`/ivr/${id}`, { method: 'PATCH', json: b }),
   ab: (id: string) => http<IvrAb>(`/ivr/${id}/ab`),
   status: (id: string, status: 'live' | 'paused' | 'draft') => http<Ivr>(`/ivr/${id}/status?status=${status}`, { method: 'POST' }),

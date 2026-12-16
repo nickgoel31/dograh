@@ -214,8 +214,12 @@ def audio_address(base: str, rid: str) -> str:
     return f"{base}/api/v1/ivr/audio/{rid}.wav"
 
 
+# Kajal exists only as a Polly neural voice, and menus set to it played as silence on calls. Aditi speaks the same two languages.
+PHONE_VOICE = {"Polly.Kajal": "Polly.Aditi"}
+
+
 def xml(step: eng.Step, settings: dict, base: str, pid: str, caller_id: str = "", left: int | None = None) -> str:
-    return '<?xml version="1.0" encoding="UTF-8"?>' + eng.to_xml(step, voice=settings["voice"], language=settings["language"], url=make_url(base, pid), caller_id=caller_id, left=left,
+    return '<?xml version="1.0" encoding="UTF-8"?>' + eng.to_xml(step, voice=PHONE_VOICE.get(settings["voice"], settings["voice"]), language=settings["language"], url=make_url(base, pid), caller_id=caller_id, left=left,
                                                                     speak_language=speak_language(settings["voice"], settings["language"]),
                                                                     audio_url=lambda rid: audio_address(base, rid), pro=eng.prosody(settings.get("speed", 100), settings.get("volume", 0)),
                                                                     wait=int(settings.get("input_wait") or 10))
@@ -223,7 +227,7 @@ def xml(step: eng.Step, settings: dict, base: str, pid: str, caller_id: str = ""
 
 def say_and_hangup(text: str, settings: dict | None = None) -> str:
     s = {**DEFAULT_SETTINGS, **(settings or {})}
-    return '<?xml version="1.0" encoding="UTF-8"?>' + eng.to_xml(eng.Step(say=[text], then={"kind": "hangup"}), voice=s["voice"], language=s["language"], url=lambda *_: "")
+    return '<?xml version="1.0" encoding="UTF-8"?>' + eng.to_xml(eng.Step(say=[text], then={"kind": "hangup"}), voice=PHONE_VOICE.get(s["voice"], s["voice"]), language=s["language"], url=lambda *_: "")
 
 
 # ---------------- a call's life ----------------
@@ -369,6 +373,8 @@ async def carry_on(session, ivr: ProductIvrModel, call: ProductIvrCallModel, kin
         _log(call, st, "input", digits=("*" * len(digits)) if n["type"] == "collect" else digits, speech=speech[:80])
     elif kind == "noinput":
         st = eng.answer(flow, node, tries=99 if s.get("no_retry") else tries, vars=vars_, **common)
+        if s.get("no_retry") and st.then.get("kind") == "hangup" and not n.get("on_fail") and not n.get("next"):
+            st.say = []  # "don't ask again" and nowhere else to go: cut the call now instead of reading an apology first
         _log(call, st, "no_input")
     elif kind == "dial":
         status = str(form.get("DialStatus") or form.get("DialBLegStatus") or "").lower()

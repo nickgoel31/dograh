@@ -10,7 +10,7 @@ import logging
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 
 from api.db.product_models import ProductIvrCampaignContactModel as Contact
 from api.db.product_models import ProductIvrCampaignModel as Campaign
@@ -30,7 +30,8 @@ def in_window(slots: list[dict], tz: str, now: datetime) -> bool:
 
 
 async def counters(session, campaign_id: int) -> dict:
-    rows = (await session.execute(select(Contact.status, func.count(Contact.id), func.sum(Contact.attempts > 0)).where(Contact.campaign_id == campaign_id).group_by(Contact.status))).all()
+    # Postgres cannot sum a true/false, so rung contacts are counted with a CASE
+    rows = (await session.execute(select(Contact.status, func.count(Contact.id), func.sum(case((Contact.attempts > 0, 1), else_=0))).where(Contact.campaign_id == campaign_id).group_by(Contact.status))).all()
     by = {s: int(n) for s, n, _ in rows}
     return {"total": sum(by.values()), "dialed": sum(int(d or 0) for _, _, d in rows), "answered": by.get("answered", 0), "no_answer": by.get("no_answer", 0),
             "failed": by.get("failed", 0), "waiting": by.get("pending", 0) + by.get("calling", 0)}

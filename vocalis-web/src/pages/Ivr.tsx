@@ -32,6 +32,7 @@ export function IvrOverviewPage() {
   const [open, setOpen] = React.useState(false)
   const [name, setName] = React.useState('')
   const [starter, setStarter] = React.useState(true)
+  const [kind, setKind] = React.useState<'inbound' | 'outbound'>('inbound')
   const [busy, setBusy] = React.useState(false)
   const fileRef = React.useRef<HTMLInputElement>(null)
   const importFile = async (f: File | null) => {
@@ -45,7 +46,7 @@ export function IvrOverviewPage() {
   }
   const create = async () => {
     setBusy(true)
-    try { const r = await ivrApi.create(name.trim() || 'Main menu', starter); qc.invalidateQueries({ queryKey: ['ivrs'] }); nav(`/ivr/${r.id}`) } catch (e) { say(e) } finally { setBusy(false) }
+    try { const r = await ivrApi.create(name.trim() || 'Main menu', starter, kind); qc.invalidateQueries({ queryKey: ['ivrs'] }); nav(`/ivr/${r.id}`) } catch (e) { say(e) } finally { setBusy(false) }
   }
   const o = stats.data?.outcomes ?? {}
   return (
@@ -74,7 +75,9 @@ export function IvrOverviewPage() {
       <Dialog open={open} onOpenChange={setOpen} title="New menu" description="You can change everything afterwards.">
         <div className="space-y-4">
           <Field label="Name"><Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Front desk" autoFocus /></Field>
-          <label className="flex items-start gap-3 text-sm"><Switch checked={starter} onChange={setStarter} label="Start with an example" /><span><b>Start with an example</b><br /><span className="text-soft">Open or closed, then press 1 for sales, 2 for support, 3 for voicemail.</span></span></label>
+          <div className="grid grid-cols-2 gap-2">{([['inbound', 'Inbound', 'People call your number'], ['outbound', 'Outbound', 'We call people: campaigns']] as const).map(([v, t, d]) => (
+            <button key={v} type="button" aria-pressed={kind === v} onClick={() => setKind(v)} className={`rounded-xl border p-3 text-left text-sm ${kind === v ? 'border-accent bg-accent-soft' : ''}`}><b>{t}</b><br /><span className="text-xs text-soft">{d}</span></button>))}</div>
+          <label className="flex items-start gap-3 text-sm"><Switch checked={starter} onChange={setStarter} label="Start with an example" /><span><b>Start with an example</b><br /><span className="text-soft">{kind === 'inbound' ? 'Open or closed, then press 1 for sales, 2 for support, 3 for voicemail.' : 'Say why you are calling, then press 1 if interested, 2 if not.'}</span></span></label>
           <Button variant="primary" className="w-full" disabled={busy} onClick={create}>{busy ? 'Creating…' : 'Create menu'}</Button>
         </div>
       </Dialog>

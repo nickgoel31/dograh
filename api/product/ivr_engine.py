@@ -202,7 +202,9 @@ def step(flow: dict, node_id: str, *, vars: dict | None = None, is_open=lambda _
             out.then = {"kind": "agent", "node": cur, "agent_id": n["agent_id"]}
             return out
         else:  # hangup
-            out.say.append(_line(n, vars, DEFAULT_GOODBYE))
+            line = _line(n, vars)
+            if line:  # left empty on purpose: hang up without saying anything
+                out.say.append(line)
             out.then = {"kind": "hangup"}
             return out
     out.then = {"kind": "hangup"}

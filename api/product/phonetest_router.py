@@ -70,6 +70,6 @@ async def call_me(agent_id: str, body: CallMeBody, ctx: Ctx = Depends(require(Pe
     full = await caps.exceeded(ctx.session, agent)
     if full:
         raise product_error(400, "agent_limit", "This agent has reached the daily or monthly limit you set.")
-    await rate_limit.enforce(f"callme:{ctx.workspace.id}", 5, 3600, "That's a lot of test calls for one hour. Try again a little later.")
+    await rate_limit.enforce(f"callme:{ctx.workspace.id}", 15, 600, "That's a lot of test calls in a row. Please try again in a few minutes.")
     status = await gw.start(org, ctx.user.id, agent.live_workflow_id, body.phone.strip())
     return {"status": status, "message": "Your phone should ring in a few seconds." if status == "calling" else "Your call is queued and will ring shortly."}

@@ -1059,3 +1059,124 @@ async def test_the_export_is_a_tidy_spreadsheet_that_counts_silences_once(client
     assert row["What the caller did"] == "No response x3" and row["What happened"] == "Hung up in the menu" and row["Length (min:sec)"] == "1:15" and row["Seconds"] == 75
     assert row["Voicemail"] == "Listen" and ws.cell(row=2, column=head.index("Voicemail") + 1).hyperlink.target == "https://rec.test/x.mp3"
     assert "(no answer)" not in str([c.value for c in ws[2]]) and wb["Summary"]["B2"].value == 1
+
+
+def test_an_empty_end_the_call_step_hangs_up_without_saying_anything():
+    flow = eng.clean({"start": "bye", "nodes": {"bye": {"type": "hangup", "say": ""}}})
+    st = eng.step(flow, "bye")
+    assert st.say == [] and st.then == {"kind": "hangup"}
+
+
+@pytest.mark.parametrize("no_retry,silent", [(True, True), (False, False)])
+async def test_dont_ask_again_cuts_the_call_without_reading_anything(no_retry, silent):
+    from types import SimpleNamespace
+
+    class _S:
+        async def commit(self):
+            pass
+
+    flow = eng.clean({"start": "m", "nodes": {"m": {"type": "menu", "say": "Press 1", "retries": 0, "options": {"1": "b"}}, "b": {"type": "hangup"}}})
+    ivr = SimpleNamespace(flow=flow, public_id="ivr_x", settings={"no_retry": no_retry})
+    call = SimpleNamespace(to_number="+1", trail=[], vars={}, outcome="menu", started_at=datetime.now(UTC), last_at=None)
+    st, body = await ivr_mod.carry_on(_S(), ivr, call, "noinput", "m", 0, {}, "https://api.test")
+    assert st.then["kind"] == "hangup" and ("<Speak" not in body) is silent
+
+
+@pytest.mark.asyncio
+async def test_the_end_of_an_outgoing_call_does_not_start_the_menu_again(client, monkeypatch):
+    """Plivo reports the hang-up to the answer address. That must end the call, and an unanswered call must not become a call at all."""
+    from sqlalchemy import select
+
+    from api.db import product_models as pm
+
+    _, tok = await signup(client, "hangup@x.com")
+    h = bearer(tok)
+    pid = (await client.post("/product/ivr", json={"name": "Ends"}, headers=h)).json()["id"]
+    async with client.session_factory() as s:
+        row = await s.scalar(select(pm.ProductIvrModel).where(pm.ProductIvrModel.public_id == pid))
+        row.status = "live"
+        await s.commit()
+    path = ivr_mod.start_url("", pid, 1, 1).removeprefix("/api/v1")
+    Call = pm.ProductIvrCallModel
+
+    r = await client.post(path, data={"CallUUID": "never", "Event": "Hangup", "CallStatus": "no-answer"})
+    assert r.status_code == 200 and "<Speak" not in r.text
+    async with client.session_factory() as s:
+        assert await s.scalar(select(Call).where(Call.call_uuid == "never")) is None
+        ivr = await s.scalar(select(pm.ProductIvrModel).where(pm.ProductIvrModel.public_id == pid))
+        s.add(Call(ivr_id=ivr.id, workspace_id=ivr.workspace_id, org_id=1, call_uuid="done", from_number="+919800000001", to_number="+911", trail=[], vars={}, outcome="hangup"))
+        await s.commit()
+
+    r = await client.post(path, data={"CallUUID": "done", "Event": "Hangup", "CallStatus": "completed", "Duration": "23"})
+    assert r.status_code == 200 and "<Speak" not in r.text
+    async with client.session_factory() as s:
+        c = await s.scalar(select(Call).where(Call.call_uuid == "done"))
+        assert c.ended_at is not None and c.seconds == 23 and c.outcome == "hangup" and c.trail == []
+
+
+def test_kajal_menus_are_spoken_by_aditi_on_the_phone():
+    body = ivr_mod.xml(eng.Step(say=["Hello"]), {**ivr_mod.DEFAULT_SETTINGS, "voice": "Polly.Kajal"}, "https://api.test", "ivr_x")
+    assert "Polly.Aditi" in body and "Kajal" not in body
+
+
+@pytest.mark.asyncio
+async def test_inbound_and_outbound_menus_start_differently(client):
+    _, tok = await signup(client, "kinds@x.com")
+    h = bearer(tok)
+    a = (await client.post("/product/ivr", json={"name": "In"}, headers=h)).json()
+    b = (await client.post("/product/ivr", json={"name": "Out", "kind": "outbound"}, headers=h)).json()
+    assert a["flow"]["start"] == "hours" and a["settings"]["kind"] == "inbound"
+    assert b["flow"]["start"] == "main" and b["settings"]["kind"] == "outbound" and b["problems"] == []
+    assert (await client.post("/product/ivr", json={"name": "Bad", "kind": "sideways"}, headers=h)).status_code == 422
+
+
+DEEP = {"start": "main", "nodes": {
+    "main": {"type": "menu", "label": "Main", "say": "Pick one", "retries": 1, "invalid": "Wrong key.", "on_fail": "fail", "options": {"1": "info", "2": "ask", "3": "vm", "4": "desk"}},
+    "info": {"type": "say", "label": "Info", "say": "Here is the info.", "next": "bye"},
+    "ask": {"type": "collect", "label": "Ask", "say": "Type your code", "digits": 4, "var": "code", "next": "echo"},
+    "echo": {"type": "say", "label": "Echo", "say": "You typed {{code}}", "next": "quiet"},
+    "quiet": {"type": "hangup", "label": "Quiet", "say": ""},
+    "vm": {"type": "voicemail", "label": "VM", "say": "Speak now", "seconds": 20, "next": "bye"},
+    "desk": {"type": "transfer", "label": "Desk", "number": "+919876543210", "fail_say": "Nobody is free.", "on_fail": "bye"},
+    "fail": {"type": "say", "label": "Fail", "say": "We could not reach you.", "next": "bye"},
+    "bye": {"type": "hangup", "label": "Bye", "say": "See you."},
+}}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name,steps,expect", [
+    ("press 1", [("input", {"Digits": "1"})], ["Here is the info.", "See you.", "<Hangup/>"]),
+    ("press 2 and type", [("input", {"Digits": "2"}), ("input", {"Digits": "4821"})], ["You typed 4 8 2 1", "<Hangup/>"]),
+    ("press 3 voicemail", [("input", {"Digits": "3"}), ("record", {"RecordUrl": "https://rec.test/a.mp3"})], ["message has been recorded", "See you.", "<Hangup/>"]),
+    ("press 4 transfer", [("input", {"Digits": "4"})], ["<Dial", "919876543210"]),
+    ("wrong key asks again", [("input", {"Digits": "7"})], ["<GetInput", "Pick one"]),
+    ("wrong twice", [("input", {"Digits": "7"}), ("input", {"Digits": "7"})], ["We could not reach you.", "<Hangup/>"]),
+    ("silent asks again", [("noinput", {})], ["<GetInput"]),
+    ("silent twice", [("noinput", {}), ("noinput", {})], ["We could not reach you.", "<Hangup/>"]),
+])
+async def test_deep_every_path_through_a_real_menu_over_the_phone_callbacks(client, name, steps, expect):
+    import re
+    from html import unescape
+    from urllib.parse import urlsplit
+
+    from sqlalchemy import select
+
+    from api.db import product_models as pm
+
+    _, tok = await signup(client, "deep@x.com")
+    h = bearer(tok)
+    pid = (await client.post("/product/ivr", json={"name": "Deep"}, headers=h)).json()["id"]
+    assert (await client.patch(f"/product/ivr/{pid}", json={"flow": DEEP}, headers=h)).status_code == 200
+    async with client.session_factory() as s:
+        row = await s.scalar(select(pm.ProductIvrModel).where(pm.ProductIvrModel.public_id == pid))
+        row.status = "live"
+        await s.commit()
+    r = await client.post(ivr_mod.start_url("", pid, 1, 1).removeprefix("/api/v1"), data={"CallUUID": "deep", "Event": "StartApp", "From": "911", "To": "919800000001"})
+    assert r.status_code == 200 and "Pick one" in r.text
+    for kind, form in steps:
+        urls = [unescape(u) for u in re.findall(r'action="([^"]+)"', r.text) + re.findall(r"<Redirect[^>]*>([^<]+)</Redirect>", r.text)]
+        url = urlsplit(next(u for u in urls if f"k={kind}&" in u or u.endswith(f"k={kind}")))
+        r = await client.post(f"{url.path.removeprefix('/api/v1')}?{url.query}", data={"CallUUID": "deep", **form})
+        assert r.status_code == 200, (name, kind)
+    for part in expect:
+        assert part in r.text, (name, part, r.text)
