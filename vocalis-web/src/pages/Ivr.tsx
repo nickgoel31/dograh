@@ -216,11 +216,15 @@ export function CallLimit({ seconds, onChange, max = 14400, min = 10, alwaysOn, 
   const [unit, setUnit] = React.useState<'s' | 'm'>(seconds && seconds % 60 === 0 ? 'm' : 's')
   const on = seconds != null || !!alwaysOn
   const shown = seconds == null ? '' : unit === 'm' ? String(seconds / 60) : String(seconds)
-  const set = (raw: string, u = unit) => { const n = Math.round(Number(raw) * (u === 'm' ? 60 : 1)); onChange(raw === '' || !Number.isFinite(n) ? null : Math.min(max, Math.max(min, n))) }
+  const [draft, setDraft] = React.useState<string | null>(null) // what is being typed: nothing is corrected until the field is left
+  const toSeconds = (raw: string, u = unit) => Math.round(Number(raw) * (u === 'm' ? 60 : 1))
+  const set = (raw: string, u = unit) => onChange(Math.min(max, Math.max(min, toSeconds(raw, u))))
+  const type = (raw: string) => { setDraft(raw); const n = toSeconds(raw); if (raw !== '' && n >= min && n <= max) onChange(n) }
+  const done = () => { if (draft && Number.isFinite(toSeconds(draft))) set(draft); setDraft(null) }
   return (
     <div>
       <div className="mb-2 flex items-center justify-between gap-3"><span className="text-[13px] font-medium">{title}</span>{!alwaysOn && <Switch checked={on} onChange={(v) => onChange(v ? startAt : null)} label={title} />}</div>
-      {on && <div className="flex gap-2"><Input type="number" min={1} value={shown} onChange={(e) => set(e.target.value)} aria-label="Time" /><Select value={unit} onChange={(e) => { const u = e.target.value as 's' | 'm'; setUnit(u); set(u === 'm' ? String(Math.max(1, Math.round((seconds ?? startAt) / 60))) : String(seconds ?? startAt), u) }} aria-label="Unit"><option value="s">seconds</option><option value="m">minutes</option></Select></div>}
+      {on && <div className="flex gap-2"><Input type="number" min={1} value={draft ?? shown} onChange={(e) => type(e.target.value)} onBlur={done} onKeyDown={(e) => { if (e.key === 'Enter') done() }} aria-label="Time" /><Select value={unit} onChange={(e) => { const u = e.target.value as 's' | 'm'; setUnit(u); setDraft(null); set(u === 'm' ? String(Math.max(1, Math.round((seconds ?? startAt) / 60))) : String(seconds ?? startAt), u) }} aria-label="Unit"><option value="s">seconds</option><option value="m">minutes</option></Select></div>}
       <p className="mt-1 text-xs text-soft">{on ? (help ?? 'Callers hear a short goodbye, then the call ends. Transfers and voicemail never run past it.') : (offHelp ?? 'No limit: calls last until the caller hangs up.')}</p>
     </div>
   )
