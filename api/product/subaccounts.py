@@ -26,6 +26,16 @@ from api.services.billing import wallet_service
 MODES = ("shared", "own")
 
 
+async def dialing_orgs(session, ws: ProductWorkspaceModel) -> list[int]:
+    """Whose phone numbers this workspace may place Live calls from: its own, then the main account's when this is a sub-account allowed to use them."""
+    orgs = [ws.live_org_id]
+    if ws.parent_workspace_id and ws.use_parent_numbers:
+        parent = await session.get(ProductWorkspaceModel, ws.parent_workspace_id)
+        if parent is not None:
+            orgs.append(parent.live_org_id)
+    return orgs
+
+
 def sees_wallet(ws: ProductWorkspaceModel) -> bool:
     """A main account always sees its wallet. A sub-account sees one only if the platform owner switched it on."""
     return ws.parent_workspace_id is None or bool(ws.show_wallet)

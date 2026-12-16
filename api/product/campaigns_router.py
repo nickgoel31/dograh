@@ -18,6 +18,7 @@ from api.db.product_models import ProductAgentModel, ProductCampaignAuditModel
 from api.product import agents as agent_svc
 from api.product import campaigns as camp
 from api.product import conversations as conv
+from api.product import subaccounts
 from api.product.deps import Ctx, get_ctx, require
 from api.product.errors import product_error
 from api.product.ids import decode_id, encode_id
@@ -178,7 +179,7 @@ async def create(body: CreateBody, ctx: Ctx = Depends(require(Perm.AGENTS_WRITE)
     if agent.live_workflow_id is None or agent.status != "live":
         raise product_error(400, "agent_not_live", "Put this agent live first, then start a campaign with it.")
     has_number = await ctx.session.scalar(select(func.count()).select_from(TelephonyPhoneNumberModel).where(
-        TelephonyPhoneNumberModel.organization_id == ctx.org_id, TelephonyPhoneNumberModel.is_active.is_(True)))
+        TelephonyPhoneNumberModel.organization_id.in_(await subaccounts.dialing_orgs(ctx.session, ctx.workspace)), TelephonyPhoneNumberModel.is_active.is_(True)))
     if not has_number:
         raise product_error(400, "no_number", "Campaigns call from your own phone numbers. Get a number on the Phone Numbers page first.")
     slots = [s.model_dump() for s in body.slots]

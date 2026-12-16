@@ -258,3 +258,45 @@ async def test_the_owner_can_add_and_run_sub_accounts_and_change_roles(client):
     assert (await client.put(f"/product/admin/workspaces/{pub}/members", json={"email": "boss@x.com", "role": "wizard"}, headers=admin)).json()["detail"]["code"] == "bad_role"
     assert (await client.put(f"/product/admin/workspaces/{pub}/members", json={"email": "nobody@x.com", "role": "viewer"}, headers=admin)).status_code == 404
     assert (await client.put(f"/product/admin/workspaces/{pub}/members", json={"email": "ops@x.com", "role": "owner"}, headers=h)).status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_a_sub_account_passes_every_number_check_with_the_main_accounts_number(client):
+    """Campaigns, "Call me" and IVR test calls each look for a number to call from before dialing."""
+    from api.utils import rate_limit
+
+    h, pub, pid, porg, sub, admin = await _world(client)
+    placed = []
+
+    async def dial(config, from_number, to_number, answer_url):
+        placed.append((config.organization_id, from_number, to_number))
+
+    async def no_limit(*a, **k):
+        return None
+
+    client.mp.setattr(ivr_mod, "dial_out", dial)
+    client.mp.setattr(rate_limit, "enforce", no_limit)
+    async with client.session_factory() as s:
+        cfg = models.TelephonyConfigurationModel(organization_id=porg, name="Main line", provider="plivo", credentials={}, is_default_outbound=True)
+        s.add(cfg)
+        await s.flush()
+        s.add(models.TelephonyPhoneNumberModel(organization_id=porg, telephony_configuration_id=cfg.id, address="+912269985461", address_normalized="+912269985461", address_type="pstn", extra_metadata={}))
+        await s.commit()
+        child = (await s.execute(select(PW).where(PW.public_id == sub))).scalar_one()
+        child_org = child.live_org_id
+        assert await subaccounts.dialing_orgs(s, child) == [child_org, porg]  # what the agent campaign and "Call me" checks count
+
+    made = await client.post("/product/ivr", json={"name": "Branch menu"}, headers=_as(h, sub))
+    assert made.status_code == 201, made.text
+    url = f"/product/ivr/{made.json()['id']}/test-call"
+    body = {"number": "+919876543210", "mine": True}
+    r = await client.post(url, json=body, headers=_as(h, sub))
+    assert r.status_code == 200, r.text
+    assert placed == [(porg, "+912269985461", "+919876543210")]
+
+    await client.put(f"/product/admin/workspaces/{sub}/access", json={"use_parent_numbers": False}, headers=admin)
+    async with client.session_factory() as s:
+        child = (await s.execute(select(PW).where(PW.public_id == sub))).scalar_one()
+        assert await subaccounts.dialing_orgs(s, child) == [child_org]
+    assert (await client.post(url, json=body, headers=_as(h, sub))).json()["detail"]["code"] == "no_number"
+    assert len(placed) == 1

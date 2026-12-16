@@ -55,7 +55,7 @@ function NewCampaign({ open, onClose, onCreated }: { open: boolean; onClose: () 
   const menus = useQuery({ queryKey: ['ivrs'], queryFn: ivrApi.list, enabled: open })
   const nums = useQuery({ queryKey: ['numbers', 'live'], queryFn: () => http<{ id: string; number: string; shared?: boolean; sandbox?: boolean }[]>('/numbers'), enabled: open })
   const live = (menus.data ?? []).filter((m) => m.status === 'live')
-  const own = (nums.data ?? []).filter((n) => !n.shared && !n.sandbox)
+  const own = (nums.data ?? []).filter((n) => !n.sandbox) // includes a main account's numbers lent to a sub-account
   const [name, setName] = React.useState(''); const [menu, setMenu] = React.useState(''); const [num, setNum] = React.useState('')
   const [csv, setCsv] = React.useState(''); const [check, setCheck] = React.useState<Check | null>(null)
   const [days, setDays] = React.useState([true, true, true, true, true, false, false]); const [start, setStart] = React.useState('10:00'); const [end, setEnd] = React.useState('18:00'); const [tz, setTz] = React.useState('Asia/Kolkata')

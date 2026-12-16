@@ -226,7 +226,7 @@ export function CallLimit({ seconds, onChange, max = 14400, min = 10, alwaysOn, 
 /** The number this menu rings people from (test calls and campaigns). Any number can also answer one menu, and be used for outgoing calls by every other menu, agent and campaign. */
 function OutboundNumber({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   const nums = useQuery({ queryKey: ['numbers', 'live'], queryFn: () => http<{ id: string; number: string; shared?: boolean; sandbox?: boolean }[]>('/numbers', { headers: { 'X-Environment': 'live' } }) })
-  const own = (nums.data ?? []).filter((n) => !n.shared && !n.sandbox)
+  const own = (nums.data ?? []).filter((n) => !n.sandbox) // includes a main account's numbers lent to a sub-account
   return (
     <Field label="Call people from (outgoing calls)">
       <Select value={value} onChange={(e) => onChange(e.target.value)}>

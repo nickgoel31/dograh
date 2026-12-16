@@ -247,11 +247,15 @@ async def caller_number(session, ws: ProductWorkspaceModel, ivr: ProductIvrModel
     from api.product.ids import encode_id
     from api.db.models import TelephonyConfigurationModel, TelephonyPhoneNumberModel
 
+    from api.product.subaccounts import dialing_orgs
+
+    orgs = await dialing_orgs(session, ws)
     rows = (await session.execute(
         select(TelephonyPhoneNumberModel, TelephonyConfigurationModel)
         .join(TelephonyConfigurationModel, TelephonyConfigurationModel.id == TelephonyPhoneNumberModel.telephony_configuration_id)
-        .where(TelephonyPhoneNumberModel.organization_id == ws.live_org_id, TelephonyPhoneNumberModel.is_active.is_(True), TelephonyConfigurationModel.provider == "plivo")
+        .where(TelephonyPhoneNumberModel.organization_id.in_(orgs), TelephonyPhoneNumberModel.is_active.is_(True), TelephonyConfigurationModel.provider == "plivo")
         .order_by(TelephonyPhoneNumberModel.id))).all()
+    rows = sorted(rows, key=lambda r: orgs.index(r[0].organization_id))  # the account's own numbers come before borrowed ones
     for want in (prefer, settings_of(ivr).get("outbound_number")):
         for row, cfg in rows:
             if want and encode_id("num", row.id) == want:

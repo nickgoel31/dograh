@@ -13,6 +13,7 @@ from sqlalchemy import func, select
 from api.db.models import TelephonyPhoneNumberModel
 from api.product import agents as agent_svc
 from api.product import billing
+from api.product import subaccounts
 from api.product.deps import Ctx, require
 from api.product.errors import product_error
 from api.product.roles import Perm
@@ -59,7 +60,7 @@ async def call_me(agent_id: str, body: CallMeBody, ctx: Ctx = Depends(require(Pe
         raise product_error(400, "not_live_yet", "Put this agent live first, then we can call your phone with it. Until then, use the Talk button to try it in your browser.")
     org = ctx.workspace.live_org_id
     has_number = await ctx.session.scalar(select(func.count()).select_from(TelephonyPhoneNumberModel).where(
-        TelephonyPhoneNumberModel.organization_id == org, TelephonyPhoneNumberModel.is_active.is_(True)))
+        TelephonyPhoneNumberModel.organization_id.in_(await subaccounts.dialing_orgs(ctx.session, ctx.workspace)), TelephonyPhoneNumberModel.is_active.is_(True)))
     if not has_number:
         raise product_error(400, "no_number", "Get a phone number first on the Phone Numbers page. The call comes from one of your numbers.")
     if await billing.limit_reached(ctx.session, org):
