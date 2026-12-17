@@ -135,6 +135,7 @@ class ProductUserProfileModel(Base):
     otp_tries = Column(Integer, nullable=False, default=0)
     otp_sends_today = Column(Integer, nullable=False, default=0)
     timezone = Column(String(64), nullable=True)  # e.g. Asia/Kolkata
+    home_product = Column(String(12), nullable=True)  # "api": the app opens on the Swarvo API for this person
 
 
 class ProductBillingSettingsModel(Base):
@@ -343,6 +344,25 @@ class ProductApiKeyModel(Base):
     created_at = Column(DateTime(timezone=True), default=_now)
 
     __table_args__ = (Index("ix_product_api_keys_ws", "workspace_id", "environment"),)
+
+
+class ProductTtsUsageModel(Base):
+    """One piece of speech made with Swarvo TTS 3, in the app or through the API. The text itself is not kept."""
+
+    __tablename__ = "product_tts_usage"
+
+    id = Column(Integer, primary_key=True)
+    workspace_id = Column(Integer, ForeignKey("product_workspaces.id", ondelete="CASCADE"), nullable=False)
+    key_id = Column(Integer, ForeignKey("product_api_keys.id", ondelete="SET NULL"), nullable=True)
+    source = Column(String(8), nullable=False)  # app | api
+    voice = Column(String(60), nullable=False)
+    chars = Column(Integer, nullable=False)
+    seconds = Column(Float, nullable=False)
+    cost = Column(Float, nullable=False, default=0)
+    promo = Column(String(80), nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=_now)
+
+    __table_args__ = (Index("ix_product_tts_usage_ws", "workspace_id", "created_at"),)
 
 
 class ProductOAuthClientModel(Base):

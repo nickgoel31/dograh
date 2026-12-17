@@ -75,6 +75,7 @@ async def _me(session: AsyncSession, user: UserModel, workspace_id: str | None, 
 
     brand = await branding_for(session, cur.workspace)
     own = await session.get(ProductResellerModel, cur.workspace.id)
+    home = await session.scalar(select(ProductUserProfileModel.home_product).where(ProductUserProfileModel.user_id == user.id))
     await session.commit()
     return MeOut(
         branding=brand,
@@ -94,6 +95,7 @@ async def _me(session: AsyncSession, user: UserModel, workspace_id: str | None, 
         brand=config.PRODUCT_NAME,
         is_admin=_is_admin(user),
         reseller=own.status if own is not None else None,
+        home_product=home,
         device=await pixels.is_device_account(session, user.id),
     )
 

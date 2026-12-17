@@ -8,7 +8,7 @@ import { resellerApi, type ResellerForm } from '@/lib/api/reseller'
 import { BRAND } from '@/config/brand'
 import { money } from '@/lib/utils'
 
-const BASE = 'swarvoai.com'
+const CNAME = 'app.swarvoai.com'
 const slugOf = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30)
 const PALETTES: [string, string, string][] = [['Ocean', '#2563eb', '#06b6d4'], ['Forest', '#0b5c4c', '#f59e0b'], ['Sunset', '#ea580c', '#db2777'], ['Violet', '#7c3aed', '#ec4899'], ['Midnight', '#1e293b', '#38bdf8'], ['Ruby', '#be123c', '#fb923c']]
 const STEPS = ['Name', 'Look', 'Address', 'Support', 'Price', 'Launch']
@@ -52,7 +52,9 @@ export function CompanyOnboarding({ onDone }: { onDone: () => void }) {
   const [dslug, setDslug] = React.useState('')
   React.useEffect(() => { const t = setTimeout(() => setDslug(f.slug), 350); return () => clearTimeout(t) }, [f.slug])
   const avail = useQuery({ queryKey: ['reseller-slug', dslug], queryFn: () => resellerApi.check(dslug), enabled: started && step === 2 && dslug.length >= 3, staleTime: 15_000 })
-  const addressOk = f.slug.length >= 3 && dslug === f.slug && avail.data?.ok === true
+  const host = (f.custom_domain ?? '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/+$/, '')
+  const hostOk = /^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,24}$/.test(host) && !host.endsWith('swarvoai.com')
+  const addressOk = hostOk && f.slug.length >= 3 && dslug === f.slug && avail.data?.ok === true
   const price = Number(rate)
   const go = (n: number) => { setDir(n > step ? 1 : -1); setStep(n) }
   const ready: boolean[] = [!!f.brand_name.trim(), true, addressOk, true, price > 0, true]
@@ -63,7 +65,7 @@ export function CompanyOnboarding({ onDone }: { onDone: () => void }) {
       setDone(true)
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Something went wrong. Please try again.') } finally { setBusy(false) }
   }
-  const domain = `${f.slug || 'yourcompany'}.${BASE}`
+  const domain = host || 'ai.yourcompany.com' 
 
   if (done) return (
     <motion.div initial={{ opacity: 0, scale: 0.96 }} animate={{ opacity: 1, scale: 1 }} className="mx-auto max-w-xl py-10 text-center">
@@ -83,7 +85,7 @@ export function CompanyOnboarding({ onDone }: { onDone: () => void }) {
         <h1 className="mt-6 text-[38px] font-extrabold leading-[1.05] tracking-[-0.04em] sm:text-[46px]">Build your own<br />AI voice company</h1>
         <p className="mx-auto mt-4 max-w-lg text-[16px] text-soft">Your name. Your logo. Your web address. Your prices. Your customers sign up on your site, and you earn on every minute they talk. About five minutes.</p>
         <div className="mx-auto mt-8 grid max-w-xl gap-3 text-left sm:grid-cols-3">
-          {[[Wand2, 'Your brand', 'Name, logo and colours everywhere'], [Globe, 'Your address', 'yourname.' + BASE + ' or your own domain'], [Coins, 'Your margin', 'You set the price. You keep the difference']].map(([I, t, d], i) => { const Icon = I as typeof Wand2; return (
+          {[[Wand2, 'Your brand', 'Name, logo and colours everywhere'], [Globe, 'Your address', 'Runs on your own domain'], [Coins, 'Your margin', 'You set the price. You keep the difference']].map(([I, t, d], i) => { const Icon = I as typeof Wand2; return (
             <motion.div key={String(t)} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.15 + i * 0.08 }} className="rounded-2xl border bg-bg/60 p-4"><Icon size={20} className="text-accent" /><div className="mt-2 font-semibold">{String(t)}</div><div className="mt-0.5 text-xs text-soft">{String(d)}</div></motion.div>) })}
         </div>
         <Button variant="primary" size="lg" className="mt-9 h-12 rounded-xl px-8 text-[15px]" onClick={() => setStarted(true)}>Let's build it <ArrowRight size={16} /></Button>
@@ -107,14 +109,15 @@ export function CompanyOnboarding({ onDone }: { onDone: () => void }) {
       <label className="mt-5 block text-sm font-medium">Logo link <span className="font-normal text-soft">(optional, starts with https://)</span></label>
       <Input className="mt-1.5" value={f.logo_url ?? ''} placeholder="https://yourcompany.com/logo.png" onChange={(e) => set('logo_url', e.target.value)} />
       <p className="mt-1.5 text-xs text-soft">No logo yet? We show your company's first letter in your colour.</p></div>,
-    <div key="a"><Big title="Pick your web address" text="Your customers sign up here. You can add your own domain later." />
-      <div className="flex items-center gap-2"><Input autoFocus className="h-14 text-[20px] font-semibold" value={f.slug} maxLength={30} placeholder="acme-voice" onChange={(e) => { setSlugTouched(true); set('slug', slugOf(e.target.value)) }} /><span className="shrink-0 text-lg text-soft">.{BASE}</span></div>
+    <div key="a"><Big title="Pick your web address" text="Your customers sign up here, on a domain you own. A subdomain of your website works well." />
+      <Input autoFocus className="h-14 text-[20px] font-semibold" value={f.custom_domain ?? ''} placeholder="ai.yourcompany.com" onChange={(e) => set('custom_domain', e.target.value)} />
+      {hostOk && <p className="mt-2 rounded-xl bg-muted p-3 text-xs text-soft">At your domain provider, add a <b>CNAME</b> record for <b>{host.split('.')[0]}</b> pointing to <b>{CNAME}</b>. We switch your site on once it points here.</p>}
+      {!!host && !hostOk && <p className="mt-2 text-sm text-bad">Enter a domain you own, like ai.yourcompany.com.</p>}
+      <label className="mt-6 block text-sm font-medium">A short id for your company</label>
+      <Input className="mt-1.5" value={f.slug} maxLength={30} placeholder="acme-voice" onChange={(e) => { setSlugTouched(true); set('slug', slugOf(e.target.value)) }} />
       <div className="mt-3 flex h-6 items-center gap-2 text-sm">
-        {f.slug.length < 3 ? <span className="text-soft">At least 3 letters or numbers.</span> : avail.isFetching || dslug !== f.slug ? <><Loader2 size={15} className="animate-spin text-soft" /><span className="text-soft">Checking…</span></> : avail.data?.ok ? <><CheckCircle2 size={16} className="text-ok" /><span className="font-medium text-ok">{avail.data.address} is yours to take</span></> : <span className="font-medium text-bad">{avail.data?.reason ?? 'Try another address.'}</span>}
-      </div>
-      <label className="mt-6 block text-sm font-medium">Your own domain <span className="font-normal text-soft">(optional)</span></label>
-      <Input className="mt-1.5" value={f.custom_domain ?? ''} placeholder="ai.yourcompany.com" onChange={(e) => set('custom_domain', e.target.value)} />
-      {!!f.custom_domain && <p className="mt-2 rounded-xl bg-muted p-3 text-xs text-soft">Later, at your domain provider add a <b>CNAME</b> record for <b>{f.custom_domain.split('.')[0]}</b> pointing to <b>{domain}</b>. We switch it on once it points here.</p>}</div>,
+        {f.slug.length < 3 ? <span className="text-soft">At least 3 letters or numbers.</span> : avail.isFetching || dslug !== f.slug ? <><Loader2 size={15} className="animate-spin text-soft" /><span className="text-soft">Checking…</span></> : avail.data?.ok ? <><CheckCircle2 size={16} className="text-ok" /><span className="font-medium text-ok">Available</span></> : <span className="font-medium text-bad">{avail.data?.reason ?? 'Try another one.'}</span>}
+      </div></div>,
     <div key="s"><Big title="How do customers reach you?" text="Shown on your site and in the emails they get." />
       <label className="block text-sm font-medium">Support email</label>
       <Input className="mt-1.5" type="email" value={f.support_email ?? ''} placeholder="help@yourcompany.com" onChange={(e) => set('support_email', e.target.value)} />

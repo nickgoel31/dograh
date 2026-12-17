@@ -13,7 +13,7 @@ from api.services.billing import wallet_service
 from api.tests.product.support import bearer, make_client, signup
 
 PW = product_models.ProductWorkspaceModel
-SITE = {"x-forwarded-host": "acme.swarvoai.com"}
+SITE = {"x-forwarded-host": "ai.acme.com"}
 
 
 @pytest_asyncio.fixture
@@ -62,14 +62,14 @@ async def _workspace(client, email):
 
 
 APPLY = {"slug": "acme", "brand_name": "Acme Voice", "primary_color": "#112233", "accent_color": "#ff8800", "support_email": "help@acme.com",
-         "support_phone": "+911234567890", "tagline": "Calls that sound like you", "default_rate": 6}
+         "support_phone": "+911234567890", "tagline": "Calls that sound like you", "default_rate": 6, "custom_domain": "ai.acme.com"}
 
 
 async def _live_reseller(client):
     h, pub, pid, org = await _workspace(client, "boss@acme.com")
     assert (await client.post("/product/reseller", json=APPLY, headers=_as(h, pub))).status_code == 201
     admin = await _admin(client)
-    out = await client.put(f"/product/admin/resellers/{pub}", json={"status": "active", "wholesale_rate": 4}, headers=admin)
+    out = await client.put(f"/product/admin/resellers/{pub}", json={"status": "active", "wholesale_rate": 4, "domain_ok": True}, headers=admin)
     assert out.status_code == 200, out.text
     return h, pub, pid, org, admin
 
@@ -78,16 +78,19 @@ async def _live_reseller(client):
 async def test_a_reseller_applies_and_stays_hidden_until_the_owner_switches_it_on(client):
     h, pub, _, _ = await _workspace(client, "boss@acme.com")
     out = (await client.post("/product/reseller", json=APPLY, headers=_as(h, pub))).json()
-    assert out["status"] == "pending" and out["address"] == "acme.swarvoai.com" and out["brand_name"] == "Acme Voice"
+    assert out["status"] == "pending" and out["address"] == "ai.acme.com" and out["brand_name"] == "Acme Voice"
     assert (await client.get("/product/me", headers=_as(h, pub))).json()["reseller"] == "pending"
-    assert (await client.get("/product/brand", params={"host": "acme.swarvoai.com"})).json()["reseller"] is False  # not live yet
+    assert (await client.get("/product/brand", params={"host": "ai.acme.com"})).json()["reseller"] is False  # not live yet
     admin = await _admin(client)
     no_price = await client.put(f"/product/admin/resellers/{pub}", json={"status": "active"}, headers=admin)
     assert no_price.status_code == 400 and no_price.json()["detail"]["code"] == "needs_wholesale"
     too_low = await client.put(f"/product/admin/resellers/{pub}", json={"status": "active", "wholesale_rate": 7}, headers=admin)
     assert too_low.json()["detail"]["code"] == "needs_price"  # its own price (6) is below what it would pay (7)
     assert (await client.put(f"/product/admin/resellers/{pub}", json={"status": "active", "wholesale_rate": 4}, headers=admin)).json()["status"] == "active"
-    brand = (await client.get("/product/brand", params={"host": "acme.swarvoai.com"})).json()
+    assert (await client.get("/product/brand", params={"host": "ai.acme.com"})).json()["reseller"] is False  # the domain isn't switched on yet
+    await client.put(f"/product/admin/resellers/{pub}", json={"status": "active", "domain_ok": True}, headers=admin)
+    assert (await client.get("/product/brand", params={"host": "acme.swarvoai.com"})).json()["reseller"] is False  # never on a subdomain of ours
+    brand = (await client.get("/product/brand", params={"host": "ai.acme.com"})).json()
     assert brand["reseller"] and brand["name"] == "Acme Voice" and brand["primary"] == "#112233" and brand["support_email"] == "help@acme.com"
     assert (await client.get("/product/brand", params={"host": "app.swarvoai.com"})).json()["name"] == config.PRODUCT_NAME
 
@@ -96,7 +99,7 @@ async def test_a_reseller_applies_and_stays_hidden_until_the_owner_switches_it_o
 async def test_setup_is_checked_and_sub_accounts_cannot_be_resellers(client):
     h, pub, _, _ = await _workspace(client, "boss@acme.com")
     for bad, code in (({"slug": "app"}, "bad_slug"), ({"slug": "Ac me!"}, "bad_slug"), ({"primary_color": "red"}, "bad_color"), ({"logo_url": "http://x/y.png"}, "bad_logo"),
-                      ({"custom_domain": "x.swarvoai.com"}, "bad_domain"), ({"support_email": "nope"}, "bad_email")):
+                      ({"custom_domain": "x.swarvoai.com"}, "bad_domain"), ({"support_email": "nope"}, "bad_email"), ({"custom_domain": ""}, "domain_required")):
         r = await client.post("/product/reseller", json={**APPLY, **bad}, headers=_as(h, pub))
         assert r.status_code == 400 and r.json()["detail"]["code"] == code, (bad, r.text)
     assert (await client.get("/product/reseller/check", params={"slug": "acme"}, headers=_as(h, pub))).json()["ok"] is True
@@ -107,7 +110,7 @@ async def test_setup_is_checked_and_sub_accounts_cannot_be_resellers(client):
     h2, pub2, _, _ = await _workspace(client, "other@x.com")
     assert (await client.post("/product/reseller", json=APPLY, headers=_as(h2, pub2))).json()["detail"]["code"] == "slug_taken"
     taken = (await client.get("/product/reseller/check", params={"slug": "acme"}, headers=_as(h2, pub2))).json()
-    assert taken["ok"] is False and taken["reason"] == "That address is already taken."
+    assert taken["ok"] is False and taken["reason"] == "That name is already taken."
 
 
 @pytest.mark.asyncio
@@ -149,18 +152,13 @@ async def test_the_reseller_prices_its_customers_but_never_below_what_it_pays(cl
 
 
 @pytest.mark.asyncio
-async def test_a_reseller_can_use_its_own_domain_once_the_owner_switches_it_on(client):
+async def test_a_reseller_can_change_its_domain_and_the_new_one_is_checked_again(client):
     h, pub, _, _, admin = await _live_reseller(client)
-    out = (await client.put("/product/reseller", json={"custom_domain": "https://ai.acme.com/"}, headers=_as(h, pub))).json()
-    assert out["custom_domain"] == "ai.acme.com" and out["domain_ok"] is False and out["address"] == "acme.swarvoai.com"
-    assert (await client.get("/product/brand", params={"host": "ai.acme.com"})).json()["reseller"] is False
-    await client.put(f"/product/admin/resellers/{pub}", json={"status": "active", "domain_ok": True}, headers=admin)
-    assert (await client.get("/product/brand", params={"host": "ai.acme.com"})).json()["name"] == "Acme Voice"
-    assert (await client.get("/product/reseller", headers=_as(h, pub))).json()["address"] == "ai.acme.com"
-    changed = (await client.put("/product/reseller", json={"custom_domain": "voice.acme.com"}, headers=_as(h, pub))).json()
-    assert changed["domain_ok"] is False  # a new domain has to be checked again
+    assert (await client.put("/product/reseller", json={"custom_domain": ""}, headers=_as(h, pub))).json()["detail"]["code"] == "domain_required"
+    changed = (await client.put("/product/reseller", json={"custom_domain": "https://voice.acme.com/"}, headers=_as(h, pub))).json()
+    assert changed["custom_domain"] == "voice.acme.com" and changed["domain_ok"] is False  # a new domain has to be checked again
     await client.put(f"/product/admin/resellers/{pub}", json={"status": "suspended"}, headers=admin)
-    assert (await client.get("/product/brand", params={"host": "acme.swarvoai.com"})).json()["reseller"] is False
+    assert (await client.get("/product/brand", params={"host": "voice.acme.com"})).json()["reseller"] is False
 
 
 @pytest.mark.asyncio

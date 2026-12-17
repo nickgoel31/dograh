@@ -3,7 +3,7 @@ import { Glyph } from '@/components/Glyph'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { Command } from 'cmdk'
 import { AnimatePresence, motion } from 'framer-motion'
-import {
+import { Volume2,
   AlertCircle, AlertTriangle, CheckCircle2, Coins, Globe, Info, Key, Loader2, Mail, BarChart3, BookOpen, Bell, Bot, ChevronDown, ChevronRight, Code2, CreditCard, FlaskConical, HelpCircle, Home, Megaphone, Menu as MenuIcon,
   GitBranch, MessageCircle, Mic2, Moon, Plus, Users, Wallet, PanelLeftClose, PanelLeftOpen, Phone, PhoneCall, Plug, Search, Settings, Sparkles, Sun, Check, ChevronsUpDown, Zap,
 } from '@/components/icons'
@@ -40,8 +40,7 @@ const build = [{ to: '/developers', label: 'Developers', icon: Code2 }, { to: '/
 const all = Object.fromEntries([...main, ...build].map((n) => [n.to, n])) as Record<string, (typeof main)[number]>
 const extra = [
   { to: '/chat', label: 'Overview', icon: MessageCircle }, { to: '/chat/agents', label: 'Agents', icon: Bot }, { to: '/chat/inbox', label: 'Inbox', icon: Mail }, { to: '/chat/channels', label: 'Channels', icon: Globe }, { to: '/chat/pricing', label: 'Pricing', icon: Coins }, { to: '/swarvo-api', label: 'Overview', icon: Code2 },
-  { to: 'https://docs.swarvoai.com', label: 'Documentation', icon: BookOpen }, { to: '/swarvo-api/playground', label: 'Playground', icon: Mic2 }, { to: '/swarvo-api/models', label: 'Models', icon: Sparkles }, { to: '/swarvo-api/pricing', label: 'Pricing', icon: Coins },
-  { to: '/developers', label: 'API keys & webhooks', icon: Key },
+  { to: '/swarvo-api/docs', label: 'Documentation', icon: BookOpen }, { to: '/swarvo-api/text-to-speech', label: 'Text to speech', icon: Mic2 }, { to: '/swarvo-api/voices', label: 'Voices', icon: Volume2 }, { to: '/swarvo-api/keys', label: 'API keys', icon: Key }, { to: '/swarvo-api/usage', label: 'Usage', icon: BarChart3 }, { to: '/swarvo-api/models', label: 'Models', icon: Sparkles }, { to: '/swarvo-api/pricing', label: 'Pricing', icon: Coins },
   { to: '/followups', label: 'WhatsApp follow-ups', icon: MessageCircle }, { to: '/sub-accounts', label: 'Sub-accounts', icon: Users }, { to: '/ivr', label: 'Menus', icon: GitBranch }, { to: '/ivr/calls', label: 'Calls', icon: PhoneCall }, { to: '/ivr/live', label: 'Live calls', icon: Zap }, { to: '/ivr/campaigns', label: 'Campaigns', icon: Megaphone }, { to: '/usage', label: 'Usage', icon: BarChart3 }, { to: '/ivr/pricing', label: 'Pricing', icon: Coins },
 ]
 for (const n of extra) if (!all[n.to] || n.to === '/developers') all[n.to] = n.to === '/developers' ? all[n.to] : n
@@ -65,8 +64,9 @@ const GROUPS: Record<'voice' | 'chat' | 'api' | 'ivr', Group[]> = {
   ],
   api: [
     { items: pick('/swarvo-api') },
-    { title: 'Build', items: [{ to: '/developers', label: 'API keys & webhooks', icon: Key }, ...pick('https://docs.swarvoai.com', '/swarvo-api/playground')] },
-    { title: 'Platform', items: pick('/swarvo-api/models', '/swarvo-api/pricing') },
+    { title: 'Create', items: pick('/swarvo-api/text-to-speech', '/swarvo-api/voices') },
+    { title: 'Build', items: [...pick('/swarvo-api/keys', '/swarvo-api/docs'), { to: '/developers', label: 'Webhooks & logs', icon: Code2 }] },
+    { title: 'Platform', items: pick('/swarvo-api/usage', '/swarvo-api/models', '/swarvo-api/pricing') },
     { title: 'Account', items: pick('/billing') },
   ],
 }

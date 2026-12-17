@@ -71,7 +71,7 @@ async def _mine(ctx: Ctx) -> ProductResellerModel:
 
 
 async def _view(ctx: Ctx, r: ProductResellerModel) -> dict:
-    return {"status": r.status, "slug": r.slug, "address": rs.address_of(r), "custom_domain": r.custom_domain, "domain_ok": bool(r.domain_ok), "base_domain": rs.base_domain(),
+    return {"status": r.status, "slug": r.slug, "address": rs.address_of(r), "custom_domain": r.custom_domain, "domain_ok": bool(r.domain_ok), "cname_target": rs.cname_target(),
             "brand_name": r.brand_name, "logo_url": r.logo_url, "primary_color": r.primary_color, "accent_color": r.accent_color, "support_email": r.support_email,
             "support_phone": r.support_phone, "tagline": r.tagline, "default_rate": r.default_rate, "powered_by": bool(r.powered_by),
             "wholesale_rate": await rs.wholesale_rate(ctx.session, r), "customers": await rs.customer_count(ctx.session, r)}
@@ -94,7 +94,7 @@ async def check_address(slug: str = Query(max_length=40), ctx: Ctx = Depends(req
     except Exception:  # noqa: BLE001 - the same message the sign-up would give
         return {"ok": False, "reason": "Use 3 to 30 letters, numbers or dashes. Some names are kept for us."}
     taken = await ctx.session.scalar(select(ProductResellerModel.workspace_id).where(ProductResellerModel.slug == clean))
-    return {"ok": taken is None, "address": f"{clean}.{rs.base_domain()}", "reason": None if taken is None else "That address is already taken."}
+    return {"ok": taken is None, "reason": None if taken is None else "That name is already taken."}
 
 
 @router.get("/reseller")

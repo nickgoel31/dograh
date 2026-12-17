@@ -57,6 +57,7 @@ class MeOut(BaseModel):
     brand: str
     is_admin: bool = False  # the platform owner: the app shows the Admin area
     reseller: str | None = None  # this account is itself a reseller account: its status (pending | active | suspended)
+    home_product: str | None = None  # "api": the app opens on the Swarvo API
     device: bool = False  # a Swarvo Pixel's own account: no phone numbers, campaigns or WhatsApp check
 
 

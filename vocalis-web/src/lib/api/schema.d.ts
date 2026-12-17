@@ -2138,6 +2138,7 @@ export interface components {
             branding?: components["schemas"]["BrandingOut"] | null;
             /** This account is itself a reseller account: its status */
             reseller?: string | null;
+            home_product?: string | null;
             user: components["schemas"]["UserOut"];
             /** Workspaces */
             workspaces: components["schemas"]["WorkspaceOut"][];

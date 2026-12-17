@@ -20,7 +20,8 @@ import { AccessGate } from '@/components/AccessGate'
 import UsagePage from '@/pages/Usage'
 import { IvrCampaignsPage } from '@/pages/IvrCampaigns'
 import { IvrBuilderPage, IvrCallsPage, IvrLivePage, IvrOverviewPage, IvrPricingPage } from '@/pages/Ivr'
-import { ApiDocsPage, ApiModelsPage, ApiOverviewPage, ApiPlaygroundPage, ApiPricingPage, ChatAgentsPage } from '@/pages/Platforms'
+import { ApiDocsPage, ApiModelsPage, ApiOverviewPage, ChatAgentsPage } from '@/pages/Platforms'
+import { ApiKeysPage, ApiPricingPage, ApiUsagePage, ApiVoicesPage, TextToSpeechPage } from '@/pages/SwarvoApi'
 import { CHAT_LIVE } from '@/config/features'
 import { ChatChannelsPage, ChatInboxPage, ChatOverviewPage } from '@/pages/Chat'
 import { ChatAgentEditorPage, ChatAgentsListPage, ChatPricingPage } from '@/pages/ChatAgents'
@@ -50,6 +51,9 @@ import PublicSite, { publicPageFor } from '@/pages/PublicPages'
 import LivePage from '@/pages/Live'
 import ConnectPage from '@/pages/Connect'
 import { ChatLock } from '@/components/ChatLock'
+import { MainProduct, rememberIntent } from '@/lib/mainProduct'
+
+rememberIntent()
 
 /** Real mode: show sign-in until a session exists; keep the active workspace valid. */
 function Gate({ children }: { children: React.ReactNode }) {
@@ -125,7 +129,7 @@ export default function App() {
     <BrowserRouter basename={BASE}>
       <Routes>
         <Route path="connect/authorize" element={<ConnectPage />} />
-        <Route element={<Shell />}>
+        <Route element={<MainProduct><Shell /></MainProduct>}>
           <Route index element={<Home />} />
           <Route path="login" element={<Navigate to={new URLSearchParams(window.location.search).get('product') === 'build-a-company' ? '/company' : '/'} replace />} />
           <Route path="welcome" element={USE_MOCKS ? <Onboarding /> : <Navigate to="/" replace />} />
@@ -165,7 +169,11 @@ export default function App() {
           <Route path="ivr/:id" element={<IvrBuilderPage />} />
           <Route path="swarvo-api" element={<ApiOverviewPage />} />
           <Route path="swarvo-api/docs" element={<ApiDocsPage />} />
-          <Route path="swarvo-api/playground" element={<ApiPlaygroundPage />} />
+          <Route path="swarvo-api/playground" element={<Navigate to="/swarvo-api/text-to-speech" replace />} />
+          <Route path="swarvo-api/text-to-speech" element={<TextToSpeechPage />} />
+          <Route path="swarvo-api/voices" element={<ApiVoicesPage />} />
+          <Route path="swarvo-api/keys" element={<ApiKeysPage />} />
+          <Route path="swarvo-api/usage" element={<ApiUsagePage />} />
           <Route path="swarvo-api/models" element={<ApiModelsPage />} />
           <Route path="swarvo-api/pricing" element={<AccessGate need="pricing"><ApiPricingPage /></AccessGate>} />
           <Route path="developers" element={USE_MOCKS ? <Developers /> : <DevelopersReal />} />

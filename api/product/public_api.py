@@ -6,10 +6,10 @@
 import time
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Depends, Header, Request
+from fastapi import APIRouter, Depends, Header, Request, Response
 from fastapi.exceptions import HTTPException
 from fastapi.routing import APIRoute
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -17,6 +17,7 @@ from api.db.models import WorkflowRunModel
 from api.db.product_models import ProductAgentModel, ProductApiKeyModel, ProductApiLogModel, ProductWorkspaceModel
 from api.product import conversations_router as cr
 from api.product import developers as dev
+from api.product import swarvo_api
 from api.product.deps import Ctx, get_session
 from api.product.errors import product_error
 from api.product.ids import decode_call_id
@@ -112,3 +113,43 @@ async def call(call_id: str, ctx: Ctx = Depends(key_ctx), sign: cr.AudioSigner =
     if decode_call_id(call_id) is None:
         raise product_error(404, "call_not_found", "We couldn't find that call.")
     return await cr.get_call(call_id, ctx, sign, llm)
+
+
+# ---- Swarvo TTS 3: its own keys (sk_tts_), which can spend from the wallet and can't read agents or calls ----
+
+class TtsBody(BaseModel):
+    text: str = Field(min_length=1, max_length=1000)
+    voice: str = Field(min_length=1, max_length=40)
+    lang: str = "hi"
+    mode: str = "chat"
+    speed: float = Field(default=1.0, ge=0.7, le=1.5)
+
+
+async def tts_key_ctx(request: Request, authorization: str | None = Header(default=None), session: AsyncSession = Depends(get_session)) -> Ctx:
+    raw = authorization[7:].strip() if authorization and authorization.lower().startswith("bearer ") else None
+    key = None
+    if raw and raw.startswith("sk_tts_"):
+        key = await session.scalar(select(ProductApiKeyModel).where(ProductApiKeyModel.key_hash == dev.hash_key(raw), ProductApiKeyModel.environment == "tts", ProductApiKeyModel.revoked_at.is_(None)))
+    if key is None:
+        raise product_error(401, "bad_api_key", "That API key isn't valid. Create one under Swarvo API, API keys.")
+    request.state.api_key, request.state.api_session = key, session
+    await rate_limit.enforce(f"papi:{key.id}", RATE_PER_MINUTE, 60, "Too many requests. Slow down and try again in a minute.")
+    key.last_used_at = datetime.now(UTC)
+    ws = await session.get(ProductWorkspaceModel, key.workspace_id)
+    from api.product.subaccounts import products_of
+
+    if "api" not in products_of(ws):
+        raise product_error(403, "product_not_enabled", "The Swarvo API isn't switched on for this account.")
+    await swarvo_api.access(session, ws)
+    return Ctx(session, None, ws, "viewer", "live")
+
+
+@router.post("/tts")
+async def tts(body: TtsBody, request: Request, ctx: Ctx = Depends(tts_key_ctx)):
+    audio, seconds, cost = await swarvo_api.speak(ctx.session, ctx.workspace, **body.model_dump(), source="api", key_id=request.state.api_key.id)
+    return Response(audio, media_type="audio/wav", headers={"X-Audio-Seconds": f"{seconds:g}", "X-Cost": f"{cost:g}"})
+
+
+@router.get("/tts/voices")
+async def tts_voices(ctx: Ctx = Depends(tts_key_ctx)):
+    return {"voices": sorted(swarvo_api.voice_names()), "languages": [{"code": c, "name": n} for c, n in swarvo_api.LANGS.items()]}

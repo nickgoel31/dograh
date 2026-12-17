@@ -13,22 +13,21 @@ import { CompanyOnboarding, SitePreview } from '@/components/CompanyOnboarding'
 const say = (e: unknown) => toast.error(e instanceof Error ? e.message : 'Something went wrong. Please try again.')
 const slugOf = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30)
 const num = (s: string) => (s.trim() === '' ? null : Number(s))
-const DOMAIN = 'swarvoai.com'
+const CNAME = 'app.swarvoai.com'
 
 const EMPTY: ResellerForm = { slug: '', brand_name: '', logo_url: '', primary_color: '#2563eb', accent_color: '#f59e0b', support_email: '', support_phone: '', tagline: '', default_rate: null, custom_domain: '' }
 
 function Setup({ r, onDone }: { r: Reseller | null; onDone: () => void }) {
   const [f, setF] = React.useState<ResellerForm>(r ? { slug: r.slug, brand_name: r.brand_name, logo_url: r.logo_url ?? '', primary_color: r.primary_color ?? '', accent_color: r.accent_color ?? '', support_email: r.support_email ?? '', support_phone: r.support_phone ?? '', tagline: r.tagline ?? '', default_rate: r.default_rate, custom_domain: r.custom_domain ?? '' } : EMPTY)
   const [rate, setRate] = React.useState(r?.default_rate != null ? String(r.default_rate) : '')
-  const [touched, setTouched] = React.useState(!!r)
   const [busy, setBusy] = React.useState(false)
   const set = <K extends keyof ResellerForm>(k: K, v: ResellerForm[K]) => setF((x) => ({ ...x, [k]: v }))
-  const base = r?.base_domain ?? DOMAIN
-  const address = r ? r.address : `${f.slug || 'yourcompany'}.${base}`
+  const address = f.custom_domain?.trim() || 'ai.yourcompany.com' 
   const floor = r?.wholesale_rate ?? 0
   const save = async () => {
     if (!f.brand_name.trim()) return toast.error('Give your company a name.')
-    if (!r && f.slug.length < 3) return toast.error('Pick a web address of at least 3 letters.')
+    if (!f.custom_domain?.trim()) return toast.error('Enter the domain your customers will use, like ai.yourcompany.com.')
+    if (!r && f.slug.length < 3) return toast.error('Give your company a name of at least 3 letters or numbers.')
     const body = { ...f, default_rate: num(rate), logo_url: f.logo_url?.trim() || null, support_email: f.support_email?.trim() || null, support_phone: f.support_phone?.trim() || null, tagline: f.tagline?.trim() || null, custom_domain: f.custom_domain?.trim() || null }
     setBusy(true)
     try {
@@ -41,7 +40,7 @@ function Setup({ r, onDone }: { r: Reseller | null; onDone: () => void }) {
       <div className="space-y-5">
         <Card className="space-y-4 p-5">
           <h3 className="font-semibold">1 · Your company</h3>
-          <Field label="Company name"><Input value={f.brand_name} onChange={(e) => { set('brand_name', e.target.value); if (!r && !touched) set('slug', slugOf(e.target.value)) }} placeholder="Acme Voice" maxLength={60} /></Field>
+          <Field label="Company name"><Input value={f.brand_name} onChange={(e) => { set('brand_name', e.target.value); if (!r) set('slug', slugOf(e.target.value)) }} placeholder="Acme Voice" maxLength={60} /></Field>
           <Field label="Tagline" hint="One line on your sign-up page."><Input value={f.tagline ?? ''} onChange={(e) => set('tagline', e.target.value)} placeholder="Calls that sound like you" maxLength={140} /></Field>
           <Field label="Logo link" hint="A link that starts with https:// to your logo image (PNG, SVG or WebP)."><Input value={f.logo_url ?? ''} onChange={(e) => set('logo_url', e.target.value)} placeholder="https://yourcompany.com/logo.png" /></Field>
           <div className="grid gap-4 sm:grid-cols-2">
@@ -51,13 +50,10 @@ function Setup({ r, onDone }: { r: Reseller | null; onDone: () => void }) {
         </Card>
         <Card className="space-y-4 p-5">
           <h3 className="font-semibold">2 · Web address</h3>
-          {r ? <p className="text-sm">Your customers sign up at <b>{r.address}</b>.</p> : (
-            <Field label="Your web address"><div className="flex items-center gap-2"><Input value={f.slug} onChange={(e) => { setTouched(true); set('slug', slugOf(e.target.value)) }} placeholder="acme-voice" maxLength={30} /><span className="shrink-0 text-sm text-soft">.{base}</span></div></Field>
-          )}
-          <Field label="Your own domain (optional)" hint={r?.custom_domain ? (r.domain_ok ? 'Switched on.' : 'Waiting for us to check it points here.') : undefined}>
+          <Field label="Your domain" hint={r?.custom_domain ? (r.domain_ok ? 'Switched on.' : 'Waiting for us to check it points here.') : undefined}>
             <Input value={f.custom_domain ?? ''} onChange={(e) => set('custom_domain', e.target.value)} placeholder="ai.yourcompany.com" />
           </Field>
-          {!!f.custom_domain && <p className="rounded-xl bg-muted p-3 text-xs text-soft">At your domain provider, add a <b>CNAME</b> record: name <b>{f.custom_domain.split('.')[0]}</b>, pointing to <b>{r ? r.slug : f.slug || 'yourcompany'}.{base}</b>. We switch your domain on once it points here, and the security certificate is automatic.</p>}
+          {!!f.custom_domain && <p className="rounded-xl bg-muted p-3 text-xs text-soft">At your domain provider, add a <b>CNAME</b> record: name <b>{f.custom_domain.split('.')[0]}</b>, pointing to <b>{r?.cname_target ?? CNAME}</b>. We switch your site on once it points here.</p>}
         </Card>
         <Card className="space-y-4 p-5">
           <h3 className="font-semibold">3 · Support details</h3>

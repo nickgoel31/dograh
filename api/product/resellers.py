@@ -26,6 +26,11 @@ _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 STATUSES = ("pending", "active", "suspended")
 
 
+def cname_target() -> str:
+    """Where a reseller points their own domain."""
+    return os.getenv("PRODUCT_RESELLER_CNAME", "app.swarvoai.com").strip().lower()
+
+
 def base_domain() -> str:
     return os.getenv("PRODUCT_RESELLER_BASE_DOMAIN", "swarvoai.com").strip().lower()
 
@@ -72,23 +77,17 @@ def host_of(host: str | None) -> str:
 
 
 async def find_by_host(session, host: str | None) -> ProductResellerModel | None:
-    """The active reseller whose site this web address is: <slug>.<base domain>, or its own domain once switched on."""
+    """The active reseller whose site this web address is. Resellers run on their own domain only (switched on by the platform owner),
+    never on a subdomain of ours."""
     host = host_of(host)
     if not host:
-        return None
-    base = base_domain()
-    if host.endswith("." + base):
-        label = host[: -len(base) - 1]
-        if "." not in label:
-            r = await session.scalar(select(ProductResellerModel).where(ProductResellerModel.slug == label))
-            return r if r is not None and r.status == "active" else None
         return None
     r = await session.scalar(select(ProductResellerModel).where(ProductResellerModel.custom_domain == host, ProductResellerModel.domain_ok.is_(True)))
     return r if r is not None and r.status == "active" else None
 
 
 def address_of(r: ProductResellerModel) -> str:
-    return r.custom_domain if r.custom_domain and r.domain_ok else f"{r.slug}.{base_domain()}"
+    return r.custom_domain or ""
 
 
 def public_brand(r: ProductResellerModel | None) -> dict:
@@ -141,6 +140,8 @@ async def create(session, ws: ProductWorkspaceModel, *, slug: str, brand_name: s
     if ws.parent_workspace_id is not None or ws.reseller_workspace_id is not None:
         raise product_error(400, "not_main_account", "Only a main account that isn't a customer of another reseller can become a reseller.")
     slug = clean_slug(slug)
+    if not clean_domain(fields.get("custom_domain")):
+        raise product_error(400, "domain_required", "Enter the domain your customers will use, like ai.yourcompany.com.")
     if await session.scalar(select(ProductResellerModel.workspace_id).where(ProductResellerModel.slug == slug)):
         raise product_error(400, "slug_taken", "That web address is already taken.")
     r = ProductResellerModel(workspace_id=ws.id, slug=slug, brand_name=brand_name.strip()[:60], status="pending", powered_by=True)
@@ -173,6 +174,8 @@ async def update(session, r: ProductResellerModel, *, brand_name=..., logo_url=.
         r.default_rate = default_rate
     if custom_domain is not ...:
         domain = clean_domain(custom_domain)
+        if not domain and r.custom_domain:
+            raise product_error(400, "domain_required", "Your site needs a domain of your own. You can change it, but not remove it.")
         if domain != r.custom_domain:
             if domain and await session.scalar(select(ProductResellerModel.workspace_id).where(ProductResellerModel.custom_domain == domain, ProductResellerModel.workspace_id != r.workspace_id)):
                 raise product_error(400, "domain_taken", "That domain is already used by another account.")

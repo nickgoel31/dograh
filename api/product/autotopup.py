@@ -36,7 +36,7 @@ async def send_links(session, wallet, mailer: emailer.Mailer, provider=None, now
             from api.product import reseller_pay, resellers
 
             r = await session.get(ProductResellerModel, ws.reseller_workspace_id)
-            if r is None or await reseller_pay.active_gateway(session, r.workspace_id) is None:
+            if r is None or not r.domain_ok or not r.custom_domain or await reseller_pay.active_gateway(session, r.workspace_id) is None:
                 continue
             base = f"https://{resellers.address_of(r)}"
             try:

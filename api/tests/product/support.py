@@ -55,6 +55,7 @@ TABLES = [
     product_models.ProductAbTestModel.__table__,
     product_models.ProductInsightModel.__table__,
     product_models.ProductApiKeyModel.__table__,
+    product_models.ProductTtsUsageModel.__table__,
     product_models.ProductOAuthClientModel.__table__,
     product_models.ProductOAuthTokenModel.__table__,
     product_models.ProductApiLogModel.__table__,
@@ -408,6 +409,9 @@ async def make_client(monkeypatch, seed_profiles=True):
     app.include_router(oauth_router.router)
     app.include_router(live_router.router)
     app.include_router(profile_router.router)
+    from api.product import swarvo_tts_router
+
+    app.include_router(swarvo_tts_router.router)
     app.include_router(kyc_router.ops_router)
     app.include_router(kyc_router.hooks_router)
     from api.product import chat_agents_router, fcm, mobile_google

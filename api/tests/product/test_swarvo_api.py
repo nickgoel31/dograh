@@ -1,0 +1,147 @@
+"""Swarvo API: the owner's price list and promotions, speech made in the app and through an API key, what it costs, and a person's main product."""
+
+import io
+import wave
+from datetime import timedelta
+
+import pytest
+import pytest_asyncio
+from sqlalchemy import select
+
+from api.db import product_models
+from api.db.models import UserModel
+from api.product import swarvo_api
+from api.tests.product.support import bearer, make_client, signup
+
+
+def wav(seconds: float) -> bytes:
+    b = io.BytesIO()
+    with wave.open(b, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(8000)
+        w.writeframes(b"\0\0" * int(8000 * seconds))
+    return b.getvalue()
+
+
+@pytest_asyncio.fixture
+async def client(monkeypatch):
+    money = {"balance": 100.0, "taken": []}
+
+    async def balance(org):
+        return money["balance"]
+
+    async def take(org, amount, description, key):
+        money["taken"].append(amount)
+
+    async def synth(session, *a):
+        return wav(30)
+
+    monkeypatch.setattr(swarvo_api, "balance_of", balance)
+    monkeypatch.setattr(swarvo_api, "take_money", take)
+    monkeypatch.setattr(swarvo_api, "synthesize", synth)
+    async with make_client(monkeypatch) as c:
+        monkeypatch.setenv("PRODUCT_VOICE_ENGINES", "inworld,swarvo")
+        async with c.session_factory() as s:
+            s.add(product_models.ProductPlatformSettingModel(key="swarvo_tts", value={"everyone": True, "workspaces": []}))
+            await s.commit()
+        c.money = money
+        c.mp = monkeypatch
+        yield c
+
+
+async def person(client, email="a@twjlabs.com"):
+    _, tok = await signup(client, email)
+    if email.startswith("boss@"):
+        client.mp.setenv("PRODUCT_ADMIN_EMAILS", email)
+        async with client.session_factory() as s:
+            u = (await s.execute(select(UserModel).where(UserModel.email == email))).scalar_one()
+            u.is_superuser = True
+            await s.commit()
+    return bearer(tok)
+
+
+SAY = {"text": "Namaste, kaise ho?", "voice": "Ahana", "lang": "hi"}
+STEPS = [{"from_minutes": 0, "rate": 4}, {"from_minutes": 1, "rate": 2}]
+
+
+async def set_prices(client, h, steps=STEPS, promos=()):
+    return await client.put("/product/admin/swarvo-api-pricing", json={"steps": steps, "promos": list(promos)}, headers=h)
+
+
+async def test_only_the_owner_edits_prices_and_bad_lists_are_refused(client):
+    h, boss = await person(client), await person(client, "boss@twjlabs.com")
+    assert (await set_prices(client, h)).status_code in (403, 404)
+    assert (await set_prices(client, boss, steps=[{"from_minutes": 5, "rate": 2}])).status_code == 400
+    assert (await set_prices(client, boss, promos=[{"name": "x", "rate": 1, "start": "2030-02-02", "end": "2030-01-01"}])).status_code == 400
+    assert (await set_prices(client, boss)).status_code == 200
+    assert (await client.get("/product/swarvo-api/pricing", headers=h)).json()["your_rate"] == 4
+
+
+async def test_speech_is_charged_by_length_and_the_price_drops_with_usage(client):
+    h, boss = await person(client), await person(client, "boss@twjlabs.com")
+    await set_prices(client, boss)
+    for _ in range(3):
+        r = await client.post("/product/swarvo-api/tts", json=SAY, headers=h)
+        assert r.status_code == 200 and r.headers["content-type"] == "audio/wav"
+    assert client.money["taken"] == [2.0, 2.0, 1.0]  # 30s at ₹4, 30s at ₹4, then a minute is used so ₹2
+    u = (await client.get("/product/swarvo-api/usage", headers=h)).json()
+    assert u["totals"] == {"minutes": 1.5, "cost": 5.0, "requests": 3, "characters": 3 * len(SAY["text"])}
+
+
+async def test_a_low_wallet_is_refused_before_anything_is_made(client):
+    h = await person(client)
+    client.money["balance"] = 0
+    r = await client.post("/product/swarvo-api/tts", json=SAY, headers=h)
+    assert r.status_code == 402 and client.money["taken"] == []
+
+
+@pytest.mark.parametrize("promo,rate", [
+    ({}, 1),
+    ({"end": "today"}, 1),
+    ({"end": "yesterday"}, 4),
+    ({"start": "tomorrow"}, 4),
+    ({"active": False}, 4),
+    ({"after_minutes": 10}, 4),
+    ({"up_to_minutes": 10}, 1),
+    ({"rate": 9}, 4),  # a promotion never makes it dearer
+])
+async def test_promotions(client, promo, rate):
+    day = {"yesterday": -1, "today": 0, "tomorrow": 1}
+    p = {"name": "Winter", "rate": 1, **{k: (str(swarvo_api.today() + timedelta(days=day[v])) if v in day else v) for k, v in promo.items()}}
+    h, boss = await person(client), await person(client, "boss@twjlabs.com")
+    assert (await set_prices(client, boss, promos=[p])).status_code == 200
+    assert (await client.get("/product/swarvo-api/pricing", headers=h)).json()["your_rate"] == rate
+
+
+async def test_a_usage_promotion_ends_once_the_minutes_are_used(client):
+    h, boss = await person(client), await person(client, "boss@twjlabs.com")
+    await set_prices(client, boss, steps=[{"from_minutes": 0, "rate": 4}], promos=[{"name": "First minute", "rate": 1, "up_to_minutes": 1}])
+    for _ in range(3):
+        assert (await client.post("/product/swarvo-api/tts", json=SAY, headers=h)).status_code == 200
+    assert client.money["taken"] == [0.5, 0.5, 2.0]
+
+
+async def test_api_keys_make_speech_and_nothing_else(client):
+    h = await person(client)
+    made = await client.post("/product/swarvo-api/keys", json={"name": "server"}, headers=h)
+    assert made.status_code == 201
+    raw = made.json()["key"]
+    assert raw.startswith("sk_tts_")
+    kh = {"Authorization": f"Bearer {raw}"}
+    r = await client.post("/public/tts", json=SAY, headers=kh)
+    assert r.status_code == 200 and r.content[:4] == b"RIFF" and r.headers["x-audio-seconds"] == "30"
+    assert (await client.get("/public/calls", headers=kh)).status_code == 401  # it can't read the account
+    read = (await client.post("/product/developers/keys", json={"name": "reader"}, headers=h)).json()["key"]
+    assert (await client.post("/public/tts", json=SAY, headers={"Authorization": f"Bearer {read}"})).status_code == 401  # and a read key can't spend
+    listed = (await client.get("/product/swarvo-api/keys", headers=h)).json()
+    assert [k["name"] for k in listed] == ["server"] and listed[0]["key"] is None
+    assert (await client.delete(f"/product/swarvo-api/keys/{made.json()['id']}", headers=h)).status_code == 204
+    assert (await client.post("/public/tts", json=SAY, headers=kh)).status_code == 401
+
+
+async def test_the_main_product_is_remembered(client):
+    h = await person(client)
+    assert (await client.get("/product/me", headers=h)).json()["home_product"] is None
+    assert (await client.put("/product/swarvo-api/home", json={"home": True}, headers=h)).status_code == 200
+    assert (await client.get("/product/me", headers=h)).json()["home_product"] == "api"

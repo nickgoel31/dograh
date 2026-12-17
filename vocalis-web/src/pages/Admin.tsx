@@ -8,6 +8,7 @@ import { useMe } from '@/lib/useMe'
 import { pixelsApi, type MadePixel } from '@/lib/api/pixels'
 import { AccountControls, TeamRoles, type AccountInfo } from '@/components/AdminAccountControls'
 import { ResellerAdmin } from '@/components/ResellerAdmin'
+import { SwarvoApiPricingAdmin } from '@/components/SwarvoApiPricingAdmin'
 
 /** The owner's view of every customer. Only the platform owner account sees this; the server checks it again on every request. */
 interface Overview { users: number; workspaces: number; new_workspaces_7d: number; agents: number; live_agents: number; calls_24h: number; calls_7d: number; bonus_given: number; bonus_limit: number; phone_verified: number; currency: string }
@@ -246,6 +247,7 @@ export default function AdminPage() {
       <EmailCustomers />
       <PixelAdmin />
       <SupportAdmin />
+      <SwarvoApiPricingAdmin />
       <ResellerAdmin />
 
       <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">

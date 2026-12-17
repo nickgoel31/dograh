@@ -1,7 +1,7 @@
 import { http } from './http'
 
 export type Reseller = {
-  status: 'pending' | 'active' | 'suspended'; slug: string; address: string; custom_domain: string | null; domain_ok: boolean; base_domain: string
+  status: 'pending' | 'active' | 'suspended'; slug: string; address: string; custom_domain: string | null; domain_ok: boolean; cname_target: string
   brand_name: string; logo_url: string | null; primary_color: string | null; accent_color: string | null; support_email: string | null; support_phone: string | null
   tagline: string | null; default_rate: number | null; powered_by: boolean; wholesale_rate: number; customers: number
 }

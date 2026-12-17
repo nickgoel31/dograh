@@ -42,6 +42,7 @@ function GoogleButton({ clientId, onToken }: { clientId: string; onToken: (crede
 export default function AuthPage() {
   const building = new URLSearchParams(window.location.search).get('product') === 'build-a-company'
   const qc = useQueryClient()
+  const forApi = /swarvo|tts|^api$/i.test(new URLSearchParams(window.location.search).get('redirect') ?? '')
   const [signup, setSignup] = React.useState(building)
   const [busy, setBusy] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
@@ -133,7 +134,7 @@ export default function AuthPage() {
               ))}
             </div>
             <h1 className="mt-6 text-[32px] font-extrabold leading-tight tracking-[-0.03em]">{signup ? 'Create your account' : 'Welcome back'}</h1>
-            <p className="mt-2 text-[15px] text-soft">{signup ? 'Start free. Your first agent takes a few minutes.' : 'Sign in to manage your voice agents.'}</p>
+            <p className="mt-2 text-[15px] text-soft">{forApi ? (signup ? 'Create your account to use Swarvo TTS 3.' : 'Sign in to use Swarvo TTS 3.') : signup ? 'Start free. Your first agent takes a few minutes.' : 'Sign in to manage your voice agents.'}</p>
 
             {hasGoogle && (<>
               <div className="mt-8"><GoogleButton clientId={cfg.data!.google_client_id!} onToken={google} /></div>

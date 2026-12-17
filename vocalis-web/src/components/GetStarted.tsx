@@ -87,7 +87,7 @@ export function GetStarted() {
     const s = loadSetup(userId)
     let oldSeen = false
     try { oldSeen = localStorage.getItem(OLD_SEEN(userId)) === '1' } catch { oldSeen = true }
-    if (AUTO_OPEN && !s?.autoShown && !s?.finished && !oldSeen && agents.length === 0) {
+    if (AUTO_OPEN && useUI.getState().platform !== 'api' && me?.home_product !== 'api' && !s?.autoShown && !s?.finished && !oldSeen && agents.length === 0) {
       saveSetup(userId, { ...(s ?? { step: 0, form: EMPTY }), autoShown: true })
       setOpen(true)
     }

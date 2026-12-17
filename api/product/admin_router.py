@@ -205,6 +205,31 @@ async def billing_cycle(public_id: str, body: CycleIn, base=Depends(require_admi
     return {"voice_pulse": s.voice_pulse if s.voice_pulse in (30, 60) else 60, "ivr_pulse": s.ivr_pulse if s.ivr_pulse in (30, 60) else None}
 
 
+@router.get("/swarvo-api-pricing")
+async def swarvo_prices(base=Depends(require_admin)):
+    from api.product import swarvo_api
+
+    session, _ = base
+    return (await swarvo_api.get_prices(session)).model_dump(mode="json")
+
+
+@router.put("/swarvo-api-pricing")
+async def swarvo_prices_save(body: dict, base=Depends(require_admin)):
+    from pydantic import ValidationError
+
+    from api.product import swarvo_api
+
+    session, admin = base
+    try:
+        prices = swarvo_api.PriceList.model_validate(body)
+    except ValidationError as e:
+        first = e.errors()[0]
+        raise product_error(400, "bad_prices", str(first.get("msg", "Check the prices.")).removeprefix("Value error, "))
+    out = (await swarvo_api.put_prices(session, prices)).model_dump(mode="json")
+    await session.commit()
+    return out
+
+
 class SwarvoIn(BaseModel):
     everyone: bool | None = None
     enabled: bool | None = None  # for one workspace

@@ -16,7 +16,7 @@ from api.product import config, reseller_pay, reseller_pay_router, reseller_rout
 from api.services.billing import wallet_service
 from api.tests.product.support import make_client
 
-SITE = {"x-forwarded-host": "acme.swarvoai.com"}
+SITE = {"x-forwarded-host": "ai.acme.com"}
 PW = product_models.ProductWorkspaceModel
 
 
