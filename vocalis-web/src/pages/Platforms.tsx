@@ -10,7 +10,7 @@ import { http } from '@/lib/api/http'
 import { API_URL } from '@/lib/api/env'
 import { cn } from '@/lib/utils'
 
-const base = () => (API_URL.startsWith('http') ? API_URL : `${window.location.origin}${API_URL}`)
+const base = () => (API_URL.startsWith('http') ? API_URL : `${window.location.origin}${API_URL}`).replace(/\/product\/?$/, '')
 
 /* ---------- Chat agents: coming soon ---------- */
 export function ChatAgentsPage() {
@@ -69,50 +69,6 @@ export function ApiOverviewPage() {
           <span>Base address <code className="rounded bg-muted px-1.5 py-0.5 text-ink">{base()}</code></span>
           <span>Limit <b className="text-ink">120 requests a minute</b> per key</span>
         </div>
-      </Card>
-    </>
-  )
-}
-
-/* ---------- Swarvo API: documentation ---------- */
-const ENDPOINTS: { m: string; p: string; d: string; res: string; q?: string; body?: string }[] = [
-  { m: 'POST', p: '/public/tts', d: 'Turn text into speech with Swarvo TTS 3. Needs a key from Swarvo API, API keys (sk_tts_…). Up to 1,000 characters a request.', body: '{"text":"Namaste!","voice":"Ahana","lang":"hi","mode":"chat","speed":1}', res: 'A WAV file. Headers: X-Audio-Seconds (length), X-Cost (rupees charged)' },
-  { m: 'GET', p: '/public/tts/voices', d: 'The voice names and languages you can use. Needs an sk_tts_ key.', res: '{ "voices": ["Ahana", "Ritvik"], "languages": [ { "code": "hi", "name": "Hindi" } ] }' },
-  { m: 'GET', p: '/public/me', d: 'Which workspace and mode this key belongs to.', res: '{ "workspace": "ws_...", "environment": "live" }' },
-  { m: 'GET', p: '/public/agents', d: 'The agents this key can see (live agents for a live key, test copies for a test key).', res: '[ { "id": "ag_...", "name": "Front desk", "status": "live" } ]' },
-  { m: 'GET', p: '/public/calls', d: 'Calls, newest first.', q: 'page, limit (max 100), agent', res: '{ "calls": [ { "id": "cl_...", "caller": "Asha", "duration": 84, "outcome": "booked" } ], "total": 1, "page": 1, "limit": 25 }' },
-  { m: 'GET', p: '/public/calls/{id}', d: 'One call with its transcript, summary and recording link.', res: '{ "id": "cl_...", "turns": [ ... ], "summary": "...", "audio_url": "..." }' },
-]
-export function ApiDocsPage() {
-  const [open, setOpen] = React.useState(ENDPOINTS[0].p)
-  return (
-    <>
-      <PageHeader title="Documentation" subtitle="Every endpoint, with an example." />
-      <Card className="mb-4 p-5">
-        <h3 className="text-[15px] font-semibold">Authentication</h3>
-        <p className="mt-1 text-[13px] text-soft">Send your API key as a bearer token on every request. Speech uses a key from Swarvo API, API keys (sk_tts_…). Reading agents and calls uses a read-only key from Developers (sk_live_… or sk_test_…).</p>
-        <div className="mt-3"><CodeBlock code={`Authorization: Bearer sk_live_xxxxxxxx`} /></div>
-        <p className="mt-3 text-[13px] text-soft">Errors come back as <code className="rounded bg-muted px-1.5 py-0.5 text-ink">{'{ "detail": { "code": "...", "message": "..." } }'}</code>. A bad key gives <b className="text-ink">401</b> and going over the limit gives <b className="text-ink">429</b>.</p>
-      </Card>
-      <div className="space-y-2">
-        {ENDPOINTS.map((e) => (
-          <Card key={e.p} className="overflow-hidden">
-            <button className="flex w-full items-center gap-3 px-5 py-4 text-left" onClick={() => setOpen(open === e.p ? '' : e.p)}>
-              <span className="rounded-md bg-ok/10 px-2 py-0.5 text-[11px] font-bold text-ok">{e.m}</span>
-              <code className="text-[13.5px] font-medium">{e.p}</code><span className="ml-2 hidden truncate text-[13px] text-soft sm:block">{e.d}</span>
-            </button>
-            {open === e.p && (
-              <div className="space-y-3 border-t px-5 py-4">
-                <p className="text-[13px] text-soft">{e.d}</p>
-                {e.q && <p className="text-[13px]"><span className="text-soft">Query: </span><code className="rounded bg-muted px-1.5 py-0.5">{e.q}</code></p>}
-                <div><div className="mb-1.5 text-xs font-medium text-soft">Request</div><CodeBlock code={`curl ${base()}${e.p.replace('{id}', 'cl_123')} \\\n  -H "Authorization: Bearer ${e.p.startsWith('/public/tts') ? 'sk_tts' : 'sk_live'}_xxxxxxxx"${e.body ? ` \\\n  -H "Content-Type: application/json" \\\n  -d '${e.body}' \\\n  --output speech.wav` : ''}`} /></div>
-                <div><div className="mb-1.5 text-xs font-medium text-soft">Response</div><CodeBlock code={e.res} /></div>
-              </div>)}
-          </Card>))}
-      </div>
-      <Card className="mt-4 p-5">
-        <h3 className="flex items-center gap-2 text-[15px] font-semibold"><Terminal size={15} />Webhooks</h3>
-        <p className="mt-1 text-[13px] text-soft">Get a signed message on your own server when a call ends or something needs attention. Set them up on the <Link to="/developers" className="font-medium text-accent underline underline-offset-2">API keys and webhooks</Link> page. Each message carries a signature header so you can check it came from us.</p>
       </Card>
     </>
   )

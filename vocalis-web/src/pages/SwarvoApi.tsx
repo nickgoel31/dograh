@@ -13,7 +13,7 @@ import { cn } from '@/lib/utils'
 
 const inr = (n: number, d = 2) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: d }).format(n)
 const nf = (n: number) => n.toLocaleString('en-IN')
-const base = () => (API_URL.startsWith('http') ? API_URL : `${window.location.origin}${API_URL}`)
+const base = () => (API_URL.startsWith('http') ? API_URL : `${window.location.origin}${API_URL}`).replace(/\/product\/?$/, '')
 const say = (e: unknown) => toast.error(e instanceof Error ? e.message : 'Something went wrong. Please try again.')
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : 'Never')
 

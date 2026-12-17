@@ -20,7 +20,7 @@ import { BRAND } from '@/config/brand'
 import { cn } from '@/lib/utils'
 
 const say = (e: unknown) => toast.error(e instanceof Error ? e.message : 'Something went wrong. Please try again.')
-const apiBase = () => (API_URL.startsWith('http') ? API_URL : `${window.location.origin}${API_URL}`)
+const apiBase = () => (API_URL.startsWith('http') ? API_URL : `${window.location.origin}${API_URL}`).replace(/\/product\/?$/, '')
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : '—')
 const can = (perms: string[] | undefined, p: string) => !!perms?.includes(p)
 
