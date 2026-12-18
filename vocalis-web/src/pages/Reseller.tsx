@@ -5,7 +5,7 @@ import { Badge, Button, Card, Field, Input } from '@/components/ui'
 import { EmptyState, PageHeader, StatCard, TableSkeleton } from '@/components/shared'
 import { useMe } from '@/lib/useMe'
 import { ApiError } from '@/lib/api/http'
-import { resellerApi, type PayAccount, type PayProvider, type Reseller, type ResellerForm } from '@/lib/api/reseller'
+import { resellerApi, type PayAccount, type PayProvider, type Reseller, type ResellerForm, type Slab } from '@/lib/api/reseller'
 import { money } from '@/lib/utils'
 import { BRAND } from '@/config/brand'
 import { CompanyOnboarding, SitePreview } from '@/components/CompanyOnboarding'
@@ -17,9 +17,37 @@ const CNAME = 'app.swarvoai.com'
 
 const EMPTY: ResellerForm = { slug: '', brand_name: '', logo_url: '', primary_color: '#2563eb', accent_color: '#f59e0b', support_email: '', support_phone: '', tagline: '', default_rate: null, custom_domain: '' }
 
+type Row = { from: string; rate: string }
+const toRows = (slabs: Slab[] | undefined, firstRate: string): Row[] => (slabs && slabs.length ? slabs.map((x) => ({ from: String(x.from), rate: String(x.rate) })) : [{ from: '0', rate: firstRate }])
+const toSlabs = (rows: Row[]): Slab[] => rows.filter((x) => x.rate.trim() !== '').map((x, i) => ({ from: i === 0 ? 0 : Number(x.from || 0), rate: Number(x.rate) }))
+
+/** Price steps: the more money a customer holds in their wallet, the cheaper each minute. */
+function SlabEditor({ title, hint, floor, rows, setRows }: { title: string; hint: string; floor: number; rows: Row[]; setRows: (r: Row[]) => void }) {
+  const upd = (i: number, k: keyof Row, v: string) => setRows(rows.map((x, j) => (j === i ? { ...x, [k]: v } : x)))
+  return (
+    <div className="space-y-3 rounded-xl border p-4">
+      <div><div className="font-medium">{title}</div><p className="mt-0.5 text-xs text-soft">{hint}</p></div>
+      <div className="grid grid-cols-[1fr_1fr_auto] items-end gap-2 text-xs font-medium text-soft"><span>From a wallet balance of (₹)</span><span>Price per minute (₹)</span><span className="w-9" /></div>
+      {rows.map((x, i) => (
+        <div key={i} className="grid grid-cols-[1fr_1fr_auto] items-center gap-2">
+          <Input type="number" min={0} value={i === 0 ? '0' : x.from} disabled={i === 0} onChange={(e) => upd(i, 'from', e.target.value)} placeholder="5000" />
+          <Input type="number" min={0} step="0.1" value={x.rate} onChange={(e) => upd(i, 'rate', e.target.value)} placeholder={String(Math.max(floor, 1))} />
+          <Button variant="ghost" size="sm" className="w-9" disabled={rows.length < 2 || i === 0} onClick={() => setRows(rows.filter((_, j) => j !== i))} aria-label="Remove this step">✕</Button>
+        </div>
+      ))}
+      <div className="flex items-center justify-between">
+        <Button variant="secondary" size="sm" disabled={rows.length >= 8} onClick={() => setRows([...rows, { from: '', rate: '' }])}>Add a step</Button>
+        {floor > 0 && <span className="text-xs text-soft">Lowest price allowed: ₹{floor} per minute</span>}
+      </div>
+    </div>
+  )
+}
+
 function Setup({ r, onDone }: { r: Reseller | null; onDone: () => void }) {
   const [f, setF] = React.useState<ResellerForm>(r ? { slug: r.slug, brand_name: r.brand_name, logo_url: r.logo_url ?? '', primary_color: r.primary_color ?? '', accent_color: r.accent_color ?? '', support_email: r.support_email ?? '', support_phone: r.support_phone ?? '', tagline: r.tagline ?? '', default_rate: r.default_rate, custom_domain: r.custom_domain ?? '' } : EMPTY)
   const [rate, setRate] = React.useState(r?.default_rate != null ? String(r.default_rate) : '')
+  const [voiceRows, setVoiceRows] = React.useState<Row[]>(() => toRows(r?.voice_slabs, r?.default_rate != null ? String(r.default_rate) : ''))
+  const [ivrRows, setIvrRows] = React.useState<Row[]>(() => toRows(r?.ivr_slabs, ''))
   const [busy, setBusy] = React.useState(false)
   const set = <K extends keyof ResellerForm>(k: K, v: ResellerForm[K]) => setF((x) => ({ ...x, [k]: v }))
   const address = f.custom_domain?.trim() || 'ai.yourcompany.com' 
@@ -28,7 +56,7 @@ function Setup({ r, onDone }: { r: Reseller | null; onDone: () => void }) {
     if (!f.brand_name.trim()) return toast.error('Give your company a name.')
     if (!f.custom_domain?.trim()) return toast.error('Enter the domain your customers will use, like ai.yourcompany.com.')
     if (!r && f.slug.length < 3) return toast.error('Give your company a name of at least 3 letters or numbers.')
-    const body = { ...f, default_rate: num(rate), logo_url: f.logo_url?.trim() || null, support_email: f.support_email?.trim() || null, support_phone: f.support_phone?.trim() || null, tagline: f.tagline?.trim() || null, custom_domain: f.custom_domain?.trim() || null }
+    const body = { ...f, default_rate: r ? (toSlabs(voiceRows)[0]?.rate ?? num(rate)) : num(rate), ...(r ? { voice_slabs: toSlabs(voiceRows), ivr_slabs: toSlabs(ivrRows) } : {}), logo_url: f.logo_url?.trim() || null, support_email: f.support_email?.trim() || null, support_phone: f.support_phone?.trim() || null, tagline: f.tagline?.trim() || null, custom_domain: f.custom_domain?.trim() || null }
     setBusy(true)
     try {
       if (r) { const { slug: _s, ...rest } = body; await resellerApi.change(rest); toast.success('Saved') } else { await resellerApi.apply(body); toast.success('Your company is created. We will switch it on after a quick check.') }
@@ -63,11 +91,20 @@ function Setup({ r, onDone }: { r: Reseller | null; onDone: () => void }) {
           </div>
         </Card>
         <Card className="space-y-4 p-5">
-          <h3 className="font-semibold">4 · Your price</h3>
-          <Field label="Price per minute for your customers (₹)" hint={floor ? `You pay ${BRAND} ₹${floor} per minute, so charge at least that. The rest is yours.` : `${BRAND} sets your wholesale price per minute when it switches you on. You keep the difference.`}>
-            <Input type="number" min={0} step="0.1" value={rate} onChange={(e) => setRate(e.target.value)} placeholder="6" />
-          </Field>
-          {num(rate) != null && floor > 0 && <p className="text-sm">You earn <b>{money(Math.max(0, (num(rate) ?? 0) - floor))}</b> on every minute your customers use.</p>}
+          <h3 className="font-semibold">4 · Your prices</h3>
+          {r ? (
+            <>
+              <p className="text-sm text-soft">Set what your customers pay per minute. Add steps to make minutes cheaper for customers who keep more in their wallet. You keep the difference between your price and what you pay {BRAND}.</p>
+              <SlabEditor title="AI voice agents" hint={floor ? `You pay ${BRAND} ₹${floor} per minute.` : `${BRAND} sets your wholesale price when it switches you on.`} floor={floor} rows={voiceRows} setRows={setVoiceRows} />
+              <SlabEditor title="IVR menus" hint={`You pay ${BRAND} ₹${r.ivr_wholesale_rate} per IVR minute. Leave the price empty to charge customers that standard price (you earn nothing on IVR).`} floor={r.ivr_wholesale_rate} rows={ivrRows} setRows={setIvrRows} />
+            </>
+          ) : (
+            <>
+              <Field label="Price per minute for your customers (₹)" hint={`${BRAND} sets your wholesale price per minute when it switches you on. You keep the difference. After that you can add price steps for AI voice and IVR.`}>
+                <Input type="number" min={0} step="0.1" value={rate} onChange={(e) => setRate(e.target.value)} placeholder="6" />
+              </Field>
+            </>
+          )}
         </Card>
         <div className="flex justify-end"><Button variant="primary" size="lg" onClick={save} disabled={busy}>{busy ? 'Saving…' : r ? 'Save changes' : 'Create my company'}</Button></div>
       </div>

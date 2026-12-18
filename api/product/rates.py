@@ -23,11 +23,33 @@ async def rate_override(session, ws: ProductWorkspaceModel) -> float | None:
     return float(s.voice_rate) if s is not None and s.voice_rate is not None and s.voice_rate >= 0 else None
 
 
+async def company_slabs(session, ws: ProductWorkspaceModel, kind: str):
+    """(price steps, the paying workspace) when this workspace is a customer of a company that set price steps for AI voice ('voice') or IVR ('ivr'), else (None, payer)."""
+    from api.db.product_models import ProductResellerModel
+
+    payer = ws
+    if ws.billing_mode == "shared" and ws.parent_workspace_id:
+        payer = await session.get(ProductWorkspaceModel, ws.parent_workspace_id) or ws
+    if payer.reseller_workspace_id is None:
+        return None, payer
+    r = await session.get(ProductResellerModel, payer.reseller_workspace_id)
+    steps = (r.voice_slabs if kind == "voice" else r.ivr_slabs) if r is not None else None
+    return (steps or None), payer
+
+
 async def workspace_rate(session, ws: ProductWorkspaceModel) -> float:
     """Today's price: the owner's hand-set price if there is one, else the cheapest slab the wallet has ever filled. A slab, once reached, is kept as the balance goes down."""
     fixed = await rate_override(session, ws)
     if fixed is not None:
         return fixed
+    steps, payer = await company_slabs(session, ws, "voice")
+    if steps:
+        from api.product.resellers import slab_rate
+
+        payer_org = await session.get(OrganizationModel, payer.live_org_id)
+        now = slab_rate(steps, float(payer_org.balance or 0.0) if payer_org is not None else 0.0)
+        ps = await session.get(ProductBillingSettingsModel, payer.id)
+        return min(now, ps.locked_rate) if ps is not None and ps.locked_rate else now
     org = await session.get(OrganizationModel, ws.live_org_id)
     now = pricing.rate_for_balance(float(org.balance or 0.0) if org is not None else 0.0)
     s = await session.get(ProductBillingSettingsModel, ws.id)
@@ -58,6 +80,14 @@ async def sync_org_rate(session, ws: ProductWorkspaceModel) -> float:
     if await rate_override(session, ws) is not None:
         if org is not None:
             org.billing_rate = rate  # a price the owner set by hand: used as it is, also for brought-over organizations
+        return rate
+    steps, _ = await company_slabs(session, ws, "voice")
+    if steps:
+        s = await session.get(ProductBillingSettingsModel, ws.id)
+        if s is not None and (not s.locked_rate or rate < s.locked_rate):
+            s.locked_rate = rate  # the cheapest step reached stays until the company changes its prices
+        if org is not None:
+            org.billing_rate = rate
         return rate
     if org is not None and org.wallet_enabled and not ws.adopted:
         s = await session.get(ProductBillingSettingsModel, ws.id)

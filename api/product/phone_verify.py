@@ -60,9 +60,9 @@ def _since() -> datetime:
 
 
 def is_new(ws: ProductWorkspaceModel) -> bool:
-    """Only brand-new, self-serve workspaces are asked. Brought-over customers, sub-accounts and older workspaces are not."""
+    """Only brand-new, self-serve workspaces are asked. Brought-over customers, sub-accounts, a company's own customers and older workspaces are not."""
     created = _aware(ws.created_at)
-    return not ws.adopted and ws.parent_workspace_id is None and (created is None or created >= _since())
+    return not ws.adopted and ws.parent_workspace_id is None and ws.reseller_workspace_id is None and (created is None or created >= _since())
 
 
 def required(ws: ProductWorkspaceModel, s: ProductBillingSettingsModel) -> bool:

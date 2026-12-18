@@ -31,6 +31,13 @@ class ApplyIn(BaseModel):
     custom_domain: str | None = Field(default=None, max_length=120)
 
 
+class SlabIn(BaseModel):
+    from_: float = Field(alias="from", ge=0)
+    rate: float = Field(ge=0, le=10000)
+
+    model_config = {"populate_by_name": True}
+
+
 class ChangeIn(BaseModel):
     brand_name: str | None = Field(default=None, max_length=60)
     logo_url: str | None = Field(default=None, max_length=500)
@@ -41,6 +48,8 @@ class ChangeIn(BaseModel):
     tagline: str | None = Field(default=None, max_length=140)
     default_rate: float | None = Field(default=None, ge=0, le=10000)
     custom_domain: str | None = Field(default=None, max_length=120)
+    voice_slabs: list[SlabIn] | None = None
+    ivr_slabs: list[SlabIn] | None = None
 
 
 class RateIn(BaseModel):
@@ -70,10 +79,17 @@ async def _mine(ctx: Ctx) -> ProductResellerModel:
     return r
 
 
+def _ivr_floor() -> float:
+    from api.product import ivr as ivr_mod
+
+    return ivr_mod.rate_per_minute(60)
+
+
 async def _view(ctx: Ctx, r: ProductResellerModel) -> dict:
     return {"status": r.status, "slug": r.slug, "address": rs.address_of(r), "custom_domain": r.custom_domain, "domain_ok": bool(r.domain_ok), "cname_target": rs.cname_target(),
             "brand_name": r.brand_name, "logo_url": r.logo_url, "primary_color": r.primary_color, "accent_color": r.accent_color, "support_email": r.support_email,
             "support_phone": r.support_phone, "tagline": r.tagline, "default_rate": r.default_rate, "powered_by": bool(r.powered_by),
+            "voice_slabs": r.voice_slabs or [], "ivr_slabs": r.ivr_slabs or [], "ivr_wholesale_rate": _ivr_floor(),
             "wholesale_rate": await rs.wholesale_rate(ctx.session, r), "customers": await rs.customer_count(ctx.session, r)}
 
 
@@ -105,8 +121,9 @@ async def mine(ctx: Ctx = Depends(require(Perm.BILLING_MANAGE))):
 @router.put("/reseller")
 async def change(body: ChangeIn, ctx: Ctx = Depends(require(Perm.BILLING_MANAGE))):
     r = await _mine(ctx)
-    await rs.update(ctx.session, r, **body.model_dump(exclude_unset=True))
-    await audit.record(ctx.session, ctx.workspace.id, ctx.user.id, "reseller.updated", r.slug, {k: v for k, v in body.model_dump(exclude_unset=True).items() if k != "logo_url"})
+    changes = body.model_dump(exclude_unset=True, by_alias=True)
+    await rs.update(ctx.session, r, **changes)
+    await audit.record(ctx.session, ctx.workspace.id, ctx.user.id, "reseller.updated", r.slug, {k: v for k, v in changes.items() if k != "logo_url"})
     await ctx.session.commit()
     return await _view(ctx, r)
 

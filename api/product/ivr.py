@@ -16,6 +16,7 @@ from urllib.parse import urlencode
 from sqlalchemy import select
 
 from api.constants import OSS_JWT_SECRET
+from api.db.models import OrganizationModel
 from api.db.product_models import ProductAgentModel, ProductBillingSettingsModel, ProductIvrCallModel, ProductIvrModel, ProductWorkspaceModel
 from api.product import hours as hours_mod
 from api.product import ivr_engine as eng
@@ -73,6 +74,19 @@ async def rate_for(session, ws: ProductWorkspaceModel, pulse: int) -> float:
         own = owner.ivr_rate_30 if pulse == 30 else owner.ivr_rate
         if own is not None and own >= 0:
             return float(own)
+    from api.product import rates
+    from api.product.resellers import slab_rate
+
+    steps, payer = await rates.company_slabs(session, ws, "ivr")
+    if steps:  # a company's own IVR price steps, by wallet balance; the cheapest step reached is kept
+        payer_org = await session.get(OrganizationModel, payer.live_org_id)
+        now = slab_rate(steps, float(payer_org.balance or 0.0) if payer_org is not None else 0.0)
+        if owner is not None:
+            rate = min(now, owner.ivr_locked_rate) if owner.ivr_locked_rate else now
+            if not owner.ivr_locked_rate or rate < owner.ivr_locked_rate:
+                owner.ivr_locked_rate = rate
+            return rate
+        return now
     return rate_per_minute(pulse)
 
 
@@ -496,6 +510,13 @@ async def charge_calls(session, wallet, now: datetime | None = None, limit: int 
             log.warning("IVR call %s could not be charged: %s", c.id, e)
             continue
         c.minutes, c.amount, c.billed = minutes, amount, True
+        if ws.reseller_workspace_id is not None and minutes:  # a company's customer: the company pays us the standard IVR price for the minutes
+            try:
+                company = await session.get(ProductWorkspaceModel, ws.reseller_workspace_id)
+                if company is not None:
+                    await wallet.charge(company.live_org_id, minutes, rate_per_minute(pulse), f"IVR wholesale, call {c.id} ({pulse}s billing)", f"ivrw:{c.id}")
+            except Exception as e:  # noqa: BLE001 - the customer is already billed; a company that can't be debited must not hold the call back
+                log.warning("IVR wholesale for call %s could not be charged: %s", c.id, e)
         done += 1
     await session.commit()
     return done

@@ -1,13 +1,16 @@
 import { http } from './http'
 
+export type Slab = { from: number; rate: number }
 export type Reseller = {
   status: 'pending' | 'active' | 'suspended'; slug: string; address: string; custom_domain: string | null; domain_ok: boolean; cname_target: string
   brand_name: string; logo_url: string | null; primary_color: string | null; accent_color: string | null; support_email: string | null; support_phone: string | null
   tagline: string | null; default_rate: number | null; powered_by: boolean; wholesale_rate: number; customers: number
+  voice_slabs: Slab[]; ivr_slabs: Slab[]; ivr_wholesale_rate: number
 }
 export type ResellerForm = {
   slug: string; brand_name: string; logo_url: string | null; primary_color: string | null; accent_color: string | null; support_email: string | null
   support_phone: string | null; tagline: string | null; default_rate: number | null; custom_domain: string | null
+  voice_slabs?: Slab[]; ivr_slabs?: Slab[]
 }
 export type ResellerCustomer = { id: string; name: string; calls: number; minutes: number; revenue: number; cost: number; margin: number; rate: number | null; balance: number; joined: string | null }
 export type ResellerSheet = { period: string; wholesale_rate: number; customers: ResellerCustomer[]; totals: { calls: number; minutes: number; revenue: number; cost: number; margin: number } }

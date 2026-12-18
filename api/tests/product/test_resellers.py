@@ -127,6 +127,9 @@ async def test_customers_who_sign_up_on_the_site_belong_to_the_reseller_and_see_
         corg = await s.get(models.OrganizationModel, cust.live_org_id)
         assert corg.parent_org_id == org and corg.hide_model_details is True  # the wallet engine bills the reseller the wholesale price
         assert (await s.get(product_models.ProductBillingSettingsModel, cust.id)).voice_rate == 6
+        from api.product import phone_verify
+
+        assert phone_verify.is_new(cust) is False  # a company's customers are never asked for a WhatsApp number (and get no signup bonus)
     plain = (await client.post("/product/auth/signup", json={"email": "direct@shop.com", "password": "password123", "name": "Di"})).json()
     assert plain["branding"]["reseller"] is False and plain["branding"]["name"] is None  # signing up on the main site is unaffected
     sheet = (await client.get("/product/reseller/customers", headers=_as(h, pub))).json()
@@ -186,3 +189,61 @@ async def test_the_web_server_gets_certificates_only_for_switched_on_company_dom
     await client.put(f"/product/admin/resellers/{pub}", json={"status": "active", "wholesale_rate": 4, "domain_ok": True}, headers=admin)
     assert (await client.get("/product/public/domain-check?domain=AI.acme.com")).json() == {"ok": True}
     assert (await client.get("/product/public/domain-check?domain=evil.example.com")).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_a_company_sets_price_steps_for_voice_and_ivr_and_its_customers_pay_by_wallet_balance(client):
+    from api.product import ivr as ivr_mod
+    from api.product import rates
+
+    h, pub, pid, org, admin = await _live_reseller(client)  # wholesale 4 for voice, the standard 1 for IVR
+    mine = lambda body: client.put("/product/reseller", json=body, headers=_as(h, pub))  # noqa: E731
+    bad = [({"voice_slabs": [{"from": 100, "rate": 6}]}, "bad_slabs"), ({"voice_slabs": [{"from": 0, "rate": 6}, {"from": 0, "rate": 5}]}, "bad_slabs"),
+           ({"voice_slabs": [{"from": 0, "rate": 5}, {"from": 100, "rate": 6}]}, "bad_slabs"), ({"voice_slabs": [{"from": 0, "rate": 6}, {"from": 100, "rate": 3}]}, "rate_too_low"),
+           ({"ivr_slabs": [{"from": 0, "rate": 0.5}]}, "rate_too_low")]
+    for body, code in bad:
+        assert (await mine(body)).json()["detail"]["code"] == code, body
+    ok = (await mine({"voice_slabs": [{"from": 0, "rate": 7}, {"from": 5000, "rate": 6}], "ivr_slabs": [{"from": 0, "rate": 2}, {"from": 1000, "rate": 1.5}]})).json()
+    assert ok["voice_slabs"][1] == {"from": 5000.0, "rate": 6.0} and ok["ivr_slabs"][0]["rate"] == 2.0 and ok["default_rate"] == 7.0 and ok["ivr_wholesale_rate"] == 1.0
+
+    me = (await client.post("/product/auth/signup", json={"email": "cust@shop.com", "password": "password123", "name": "Cy"}, headers=SITE)).json()
+    async with client.session_factory() as s:
+        cust = (await s.execute(select(PW).where(PW.public_id == me["current_workspace"]["id"]))).scalar_one()
+        corg = await s.get(models.OrganizationModel, cust.live_org_id)
+        from api.product import billing as bl
+
+        assert (await bl.get_settings(s, cust)).voice_rate is None  # the price comes from the steps
+        corg.balance = 100.0
+        assert await rates.workspace_rate(s, cust) == 7.0 and await ivr_mod.rate_for(s, cust, 60) == 2.0
+        corg.balance = 6500.0  # reaches the second step
+        assert await rates.workspace_rate(s, cust) == 6.0 and await ivr_mod.rate_for(s, cust, 60) == 1.5
+        await rates.sync_org_rate(s, cust)  # remembers the step reached
+        corg.balance = 50.0  # the cheapest step reached is kept
+        assert await rates.workspace_rate(s, cust) == 6.0 and await ivr_mod.rate_for(s, cust, 60) == 1.5
+        # saving new prices lets every customer start again from the new steps
+    assert (await mine({"voice_slabs": [], "ivr_slabs": []})).json()["voice_slabs"] == []
+
+
+@pytest.mark.asyncio
+async def test_a_customers_ivr_call_is_billed_at_the_companys_price_and_the_company_pays_the_standard_price(client):
+    from datetime import UTC, datetime, timedelta
+
+    from api.product import ivr as ivr_mod
+
+    h, pub, pid, org, admin = await _live_reseller(client)
+    await client.put("/product/reseller", json={"ivr_slabs": [{"from": 0, "rate": 3}]}, headers=_as(h, pub))
+    me = (await client.post("/product/auth/signup", json={"email": "cust@shop.com", "password": "password123", "name": "Cy"}, headers=SITE)).json()
+    async with client.session_factory() as s:
+        cust = (await s.execute(select(PW).where(PW.public_id == me["current_workspace"]["id"]))).scalar_one()
+        menu = product_models.ProductIvrModel(workspace_id=cust.id, public_id="ivr_t1", name="Menu", status="live", flow={}, settings={})
+        s.add(menu)
+        await s.flush()
+        now = datetime.now(UTC)
+        s.add(product_models.ProductIvrCallModel(ivr_id=menu.id, workspace_id=cust.id, org_id=cust.live_org_id, call_uuid="u-1", started_at=now - timedelta(minutes=5),
+                                                  last_at=now - timedelta(minutes=4), ended_at=now - timedelta(minutes=4), seconds=60))
+        await s.commit()
+        client.wallet.balance = 100.0
+        assert await ivr_mod.charge_calls(s, client.wallet) == 1
+        call = (await s.execute(select(product_models.ProductIvrCallModel))).scalar_one()
+        assert call.minutes == 1.0 and call.amount == 3.0  # the customer pays the company's 3 a minute
+    assert "ivrw:%d" % call.id in client.wallet.keys  # and the company is debited the standard IVR price

@@ -145,6 +145,7 @@ class ProductBillingSettingsModel(Base):
     spend_limit = Column(Float, nullable=True)  # monthly, in the billing currency
     auto_topup_enabled = Column(Boolean, nullable=False, default=False)
     auto_topup_threshold = Column(Float, nullable=True)
+    ivr_locked_rate = Column(Float, nullable=True)  # the cheapest IVR price per minute this workspace has reached on its company's slabs
     locked_rate = Column(Float, nullable=True)  # the cheapest price per minute this workspace has reached; it never goes back up
     auto_topup_amount = Column(Float, nullable=True)
     billing_name = Column(String(160), nullable=True)
@@ -1039,6 +1040,8 @@ class ProductResellerModel(Base):
     support_phone = Column(String(30), nullable=True)
     tagline = Column(String(140), nullable=True)
     default_rate = Column(Float, nullable=True)  # price per minute new customers start at
+    voice_slabs = Column(JSON, nullable=True)  # [{"from": wallet balance, "rate": price per minute}, ...] for AI voice calls (empty = the flat default_rate)
+    ivr_slabs = Column(JSON, nullable=True)  # the same for IVR minutes (empty = the platform's standard IVR price)
     powered_by = Column(Boolean, nullable=False, default=True)  # show "Powered by" in the footer
     status = Column(String(10), nullable=False, default="pending")  # pending | active | suspended
     created_at = Column(DateTime(timezone=True), default=_now)

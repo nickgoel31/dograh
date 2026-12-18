@@ -5,7 +5,7 @@ import { AlertCircle, ArrowLeft, ArrowRight, Check, Eye, EyeOff, Lock, Mail, Mic
 import { ApiError, authApi } from '@/lib/api'
 import { pixelsApi } from '@/lib/api/pixels'
 import { BRAND } from '@/config/brand'
-import { BrandMark, BrandName } from '@/components/SiteBrand'
+import { BrandMark, BrandName, useSiteBrand } from '@/components/SiteBrand'
 import { CLASSIC_URL } from '@/lib/api/env'
 import { Button } from '@/components/ui'
 import { cn } from '@/lib/utils'
@@ -87,7 +87,8 @@ export default function AuthPage() {
     setBusy(true); setError(null)
     try { await authApi.google(credential); await done() } catch (err) { setError(err instanceof ApiError ? err.message : 'We could not sign you in with Google.') } finally { setBusy(false) }
   }
-  const hasGoogle = !!cfg.data?.google_client_id
+  const onCompanySite = useSiteBrand().reseller // Google only trusts our own addresses, so a company's own domain signs in with email
+  const hasGoogle = !!cfg.data?.google_client_id && !onCompanySite
   const strength = Math.min(4, (f.password.length >= 8 ? 1 : 0) + (/[A-Z]/.test(f.password) ? 1 : 0) + (/\d/.test(f.password) ? 1 : 0) + (/[^A-Za-z0-9]/.test(f.password) ? 1 : 0))
   const err = error && (
     <p role="alert" className="flex items-start gap-2 rounded-xl border border-bad/25 bg-bad/10 px-3.5 py-2.5 text-sm text-bad"><AlertCircle size={16} className="mt-0.5 shrink-0" /><span>{error}{notEnabled && CLASSIC_URL && <a href={CLASSIC_URL} className="mt-1.5 block font-semibold underline">Open the classic app</a>}</span></p>
@@ -156,7 +157,7 @@ export default function AuthPage() {
               {err}
               <Button variant="primary" size="lg" className="h-12 w-full rounded-xl text-[15px]" disabled={busy}>{busy ? 'Please wait…' : signup ? 'Create account' : 'Sign in'}{!busy && <ArrowRight size={16} />}</Button>
             </form>
-            <p className="mt-5 text-center text-sm text-soft">Have a Swarvo Pixel? <button type="button" onClick={() => { setDeviceMode(true); setError(null) }} className="font-semibold text-accent hover:underline">Sign in with your device</button></p>
+            {!onCompanySite && <p className="mt-5 text-center text-sm text-soft">Have a Swarvo Pixel? <button type="button" onClick={() => { setDeviceMode(true); setError(null) }} className="font-semibold text-accent hover:underline">Sign in with your device</button></p>}
             {signup && <p className="mt-4 text-center text-xs text-soft">By creating an account you agree to our terms and privacy policy.</p>}
             <div className="mt-8 flex items-center justify-center gap-5 text-xs text-soft"><span className="inline-flex items-center gap-1.5"><Lock size={12} />Encrypted</span><span className="inline-flex items-center gap-1.5"><ShieldCheck size={12} />Your data stays yours</span></div>
           </>)}

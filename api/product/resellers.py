@@ -127,6 +127,55 @@ async def wholesale_rate(session, r: ProductResellerModel) -> float:
     return float(org.wholesale_rate or 0.0) if org is not None else 0.0
 
 
+def clean_slabs(raw, floor: float, what: str) -> list[dict] | None:
+    """Price steps by wallet balance: [{"from": 0, "rate": 6}, {"from": 5000, "rate": 5.5}]. The first starts at 0, each starts higher than the one before and costs the same or less,
+    and none is below what the company pays us. Empty clears them."""
+    if not raw:
+        return None
+    if len(raw) > 8:
+        raise product_error(400, "bad_slabs", "Use up to 8 price steps.")
+    out: list[dict] = []
+    for row in raw:
+        try:
+            start, rate = round(float(row["from"]), 2), round(float(row["rate"]), 4)
+        except (KeyError, TypeError, ValueError):
+            raise product_error(400, "bad_slabs", f"Each {what} price step needs a wallet balance and a price.")
+        if start < 0 or start > 100_000_000 or rate < 0 or rate > 10000:
+            raise product_error(400, "bad_slabs", f"Check the numbers in your {what} price steps.")
+        out.append({"from": start, "rate": rate})
+    if out[0]["from"] != 0:
+        raise product_error(400, "bad_slabs", f"The first {what} price step starts at a wallet balance of ₹0.")
+    for a, b in zip(out, out[1:]):
+        if b["from"] <= a["from"]:
+            raise product_error(400, "bad_slabs", f"{what.capitalize()} price steps must go up in wallet balance.")
+        if b["rate"] > a["rate"]:
+            raise product_error(400, "bad_slabs", f"A bigger wallet should never pay more per minute ({what}).")
+    low = min(x["rate"] for x in out)
+    if low < floor:
+        raise product_error(400, "rate_too_low", f"Your {what} price can't be below your wholesale price of ₹{floor:g} per minute.")
+    return out
+
+
+def slab_rate(slabs: list[dict], balance: float) -> float:
+    """The price per minute for a wallet holding this much: the last step whose balance it has reached."""
+    rate = float(slabs[0]["rate"])
+    for s in slabs:
+        if balance + 1e-9 >= float(s["from"]):
+            rate = float(s["rate"])
+    return rate
+
+
+async def reset_customer_prices(session, r: ProductResellerModel) -> None:
+    """New prices apply to every customer who was on the company's standard price (not one given a price by hand)."""
+    for ws in await customers(session, r):
+        s = await session.get(ProductBillingSettingsModel, ws.id)
+        if s is None:
+            continue
+        s.locked_rate = s.ivr_locked_rate = None
+        if r.voice_slabs and s.voice_rate is not None and s.voice_rate == r.default_rate:
+            s.voice_rate = None
+
+
 async def check_rate(session, r: ProductResellerModel, rate: float | None) -> None:
     floor = await wholesale_rate(session, r)
     if rate is not None and rate < floor:
@@ -152,7 +201,7 @@ async def create(session, ws: ProductWorkspaceModel, *, slug: str, brand_name: s
 
 
 async def update(session, r: ProductResellerModel, *, brand_name=..., logo_url=..., primary_color=..., accent_color=..., support_email=..., support_phone=..., tagline=...,
-                 default_rate=..., custom_domain=...) -> ProductResellerModel:
+                 default_rate=..., custom_domain=..., voice_slabs=..., ivr_slabs=...) -> ProductResellerModel:
     if brand_name is not ...:
         if not (brand_name or "").strip():
             raise product_error(400, "bad_name", "Your company needs a name.")
@@ -172,6 +221,16 @@ async def update(session, r: ProductResellerModel, *, brand_name=..., logo_url=.
     if default_rate is not ...:
         await check_rate(session, r, default_rate)
         r.default_rate = default_rate
+    if voice_slabs is not ...:
+        r.voice_slabs = clean_slabs(voice_slabs, await wholesale_rate(session, r), "AI voice calls")
+        if r.voice_slabs:
+            r.default_rate = r.voice_slabs[0]["rate"]
+        await reset_customer_prices(session, r)
+    if ivr_slabs is not ...:
+        from api.product import ivr as ivr_mod
+
+        r.ivr_slabs = clean_slabs(ivr_slabs, ivr_mod.rate_per_minute(60), "IVR")
+        await reset_customer_prices(session, r)
     if custom_domain is not ...:
         domain = clean_domain(custom_domain)
         if not domain and r.custom_domain:
@@ -192,7 +251,7 @@ async def attach_customer(session, ws: ProductWorkspaceModel, r: ProductReseller
     if org is not None and parent is not None:
         org.parent_org_id = parent.live_org_id
         org.hide_model_details = True
-    if r.default_rate is not None:
+    if r.default_rate is not None and not r.voice_slabs:  # with price steps the customer's price comes from the steps
         s = await bl.get_settings(session, ws)
         s.voice_rate = r.default_rate
         if org is not None:
