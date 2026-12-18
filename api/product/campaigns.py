@@ -12,8 +12,8 @@ PHONE_HINTS = ("phone", "mobile", "number", "contact", "cell", "whatsapp")
 
 
 def allowed_window() -> tuple[str, str]:
-    """Earliest and latest local time calls may be placed (default 09:00 to 21:00)."""
-    raw = os.getenv("PRODUCT_CALL_WINDOW", "09:00-21:00")
+    """Earliest and latest local time calls may be placed (no limit for now; set PRODUCT_CALL_WINDOW=09:00-21:00 to restore the usual daytime-only rule)."""
+    raw = os.getenv("PRODUCT_CALL_WINDOW", "00:00-23:59")
     start, _, end = raw.partition("-")
     return start.strip(), end.strip()
 

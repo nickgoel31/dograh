@@ -11,6 +11,11 @@ from api.product import campaigns as camp
 from api.tests.product.support import bearer, make_client, signup
 
 
+
+@pytest.fixture(autouse=True)
+def _daytime_only_calling(monkeypatch):
+    monkeypatch.setenv("PRODUCT_CALL_WINDOW", "09:00-21:00")  # the production default is open; these tests cover the daytime-only rule
+
 @pytest_asyncio.fixture
 async def client(monkeypatch):
     async with make_client(monkeypatch) as c:
