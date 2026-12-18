@@ -208,7 +208,7 @@ function Security() {
 function Preferences() {
   const nav = useNavigate()
   const me = useMe().data
-  const mainAccount = !!me && !me.current_workspace.sub_account && !me.branding?.reseller // not a sub-account, and not a customer of a reseller
+  const mainAccount = !!me && !me.current_workspace.sub_account && (!!me.reseller || !me.branding?.reseller) // not a sub-account, and not a customer of a reseller (a company owner always sees it)
   const view = useUI((s) => s.view)
   const set = useUI((s) => s.set)
   return (
@@ -223,10 +223,10 @@ function Preferences() {
       {mainAccount && (
         <div className="flex items-center justify-between gap-6 p-5">
           <div>
-            <h3 className="font-semibold">Build your own AI voice company</h3>
+            <h3 className="font-semibold">{me?.reseller ? 'Your AI company' : 'Build your own AI voice company'}</h3>
             <p className="mt-1 max-w-md text-sm text-soft">Run a business of your own on this platform: your name, logo, colours, web address and prices. Your customers sign up on your site.</p>
           </div>
-          <Button size="sm" onClick={() => nav('/company')}>Open</Button>
+          <Button size="sm" onClick={() => nav('/company')}>{me?.reseller ? 'Manage' : 'Open'}</Button>
         </div>
       )}
     </Card>
