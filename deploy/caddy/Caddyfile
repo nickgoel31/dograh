@@ -1,0 +1,34 @@
+# Front proxy: owns ports 80/443, keeps the existing certificate for our own addresses and fetches a certificate
+# by itself, the first time it is visited, for every company domain the platform owner has switched on.
+{
+	on_demand_tls {
+		ask http://127.0.0.1:8000/api/v1/product/public/domain-check
+	}
+}
+
+(to_nginx) {
+	reverse_proxy 127.0.0.1:8443 {
+		transport http {
+			tls
+			tls_insecure_skip_verify
+		}
+	}
+}
+
+# Our own addresses: the Let's Encrypt certificate certbot already renews.
+swarvoai.com, *.swarvoai.com {
+	tls /le/live/app.swarvoai.com/fullchain.pem /le/live/app.swarvoai.com/privkey.pem
+	import to_nginx
+}
+
+# Company domains: certificate on first visit, only if the app says the domain is switched on.
+https:// {
+	tls {
+		on_demand
+	}
+	import to_nginx
+}
+
+http:// {
+	redir https://{host}{uri} permanent
+}

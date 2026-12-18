@@ -8,7 +8,7 @@ from sqlalchemy import select
 
 from api.db import db_client, models, product_models
 from api.db.models import UserModel
-from api.product import config, reseller_router, subaccounts_router
+from api.product import config, public_info_router, reseller_router, subaccounts_router
 from api.services.billing import wallet_service
 from api.tests.product.support import bearer, make_client, signup
 
@@ -22,6 +22,7 @@ async def client(monkeypatch):
         app = c._transport.app  # type: ignore[attr-defined]
         app.include_router(reseller_router.router)
         app.include_router(subaccounts_router.router)
+        app.include_router(public_info_router.router)
 
         @contextlib.asynccontextmanager
         async def _sess():
@@ -174,3 +175,14 @@ async def test_an_account_only_opens_on_its_own_site(client):
     assert (await login("boss@acme.com")).status_code == 200 and (await login("boss@acme.com", **SITE)).status_code == 200  # the reseller itself works on both
     other = {"x-forwarded-host": "other.swarvoai.com"}  # not a live reseller site: treated like the platform's own
     assert (await login("cust@shop.com", **other)).json()["detail"]["code"] == "bad_credentials"
+
+
+@pytest.mark.asyncio
+async def test_the_web_server_gets_certificates_only_for_switched_on_company_domains(client):
+    h, pub, *_ = await _workspace(client, "boss@acme.com")
+    assert (await client.post("/product/reseller", json=APPLY, headers=_as(h, pub))).status_code == 201
+    assert (await client.get("/product/public/domain-check?domain=ai.acme.com")).status_code == 404  # not switched on yet
+    admin = await _admin(client)
+    await client.put(f"/product/admin/resellers/{pub}", json={"status": "active", "wholesale_rate": 4, "domain_ok": True}, headers=admin)
+    assert (await client.get("/product/public/domain-check?domain=AI.acme.com")).json() == {"ok": True}
+    assert (await client.get("/product/public/domain-check?domain=evil.example.com")).status_code == 404
