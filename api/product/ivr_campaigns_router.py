@@ -194,13 +194,22 @@ async def results(campaign_id: str, ctx: Ctx = Depends(get_ctx)):
     row = await _get(ctx, campaign_id)
     contacts = (await ctx.session.scalars(select(Contact).where(Contact.campaign_id == row.id).order_by(Contact.id))).all()
     calls = {c.call_uuid: c for c in (await ctx.session.scalars(select(ProductIvrCallModel).where(ProductIvrCallModel.call_uuid.in_([c.call_uuid for c in contacts if c.call_uuid])))).all()} if contacts else {}
+    from zoneinfo import ZoneInfo
+
+    from api.product.ivr_router import OUTCOME_LABEL, _keys
+
+    ist = ZoneInfo("Asia/Kolkata")
     extra = sorted({k for c in contacts for k in (c.vars or {})})
     buf = io.StringIO()
     w = csv.writer(buf)
-    w.writerow(["phone", *extra, "status", "tries", "last_try", "seconds", "menu_outcome", "answers"])
+    w.writerow(["Phone", *extra, "Call status", "Tries", "Last try (IST)", "Seconds", "What happened", "What the caller did", "Answers given"])
     for c in contacts:
         call = calls.get(c.call_uuid)
-        answers = "; ".join(f"{k}={v}" for k, v in ((call.vars if call else None) or {}).items() if k not in ("caller", "_test", "_campaign") and k not in (c.vars or {}))
-        w.writerow([_cell(c.phone), *[_cell((c.vars or {}).get(k, "")) for k in extra], c.status, c.attempts, c.last_at.isoformat(timespec="seconds") if c.last_at else "",
-                    ivr_mod.duration_seconds(call) if call else "", call.outcome if call else "", _cell(answers)])
+        last = (c.last_at if c.last_at is None or c.last_at.tzinfo else c.last_at.replace(tzinfo=UTC))
+        answers = "; ".join(f"{k}: {v}" for k, v in ((call.vars if call else None) or {}).items() if k not in ("caller", "_test", "_campaign") and k not in (c.vars or {}))
+        status = (c.status or "").replace("_", " ").capitalize()
+        happened = OUTCOME_LABEL.get(call.outcome, call.outcome) if call else ""
+        did = (" , ".join(_keys(call)) or "Nothing pressed") if call else ""
+        w.writerow([_cell(c.phone), *[_cell((c.vars or {}).get(k, "")) for k in extra], status, c.attempts, last.astimezone(ist).strftime("%d-%m-%Y %I:%M %p") if last else "",
+                    ivr_mod.duration_seconds(call) if call else "", happened, did, _cell(answers)])
     return Response(buf.getvalue(), media_type="text/csv", headers={"Content-Disposition": 'attachment; filename="campaign-results.csv"'})

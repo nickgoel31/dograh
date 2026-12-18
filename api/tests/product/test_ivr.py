@@ -566,7 +566,7 @@ async def test_a_menu_campaign_rings_a_list_and_plays_the_menu(client):
     assert done["answered"] == 1 and done["no_answer"] == 1 and done["status"] == "done" and done["dialed"] == 2
 
     csv_text = (await client.get(f"/product/ivr-campaigns/{made['id']}/results.csv", headers=live)).text
-    assert "phone,name,status,tries" in csv_text and "answered" in csv_text and "no_answer" in csv_text
+    assert "Phone,name,Call status,Tries" in csv_text and "What the caller did" in csv_text and "Answered" in csv_text and "No answer" in csv_text and "no_answer" not in csv_text
     assert (await client.delete(f"/product/ivr-campaigns/{made['id']}", headers=live)).status_code == 204
 
 
