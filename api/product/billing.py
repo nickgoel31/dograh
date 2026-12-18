@@ -10,7 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.db.models import OrganizationModel, WalletLedgerModel
-from api.db.product_models import ProductBillingSettingsModel, ProductInvoiceModel, ProductPracticeChargeModel, ProductWorkspaceModel
+from api.db.product_models import ProductBillingSettingsModel, ProductInvoiceModel, ProductIvrCallModel, ProductPracticeChargeModel, ProductWorkspaceModel
 from api.product import config, phone_verify
 from api.product.payments import WalletGateway
 
@@ -143,6 +143,11 @@ async def usage_entries(session: AsyncSession, org_id: int, start: datetime, end
             "value": round(minutes * float(r.rate_snapshot or 0), 4),  # what the usage is worth at the price
             "charged": round(-float(r.money_delta or 0), 4),          # what was actually taken from the balance
         })
+    # Swarvo IVR calls are billed from the same wallet but not through the call ledger, so they are listed from the calls themselves.
+    ivr = (await session.scalars(select(ProductIvrCallModel).where(ProductIvrCallModel.org_id == org_id, ProductIvrCallModel.billed.is_(True), ProductIvrCallModel.minutes > 0,
+                                                                   ProductIvrCallModel.started_at >= start, ProductIvrCallModel.started_at < end))).all()
+    for c in ivr:
+        out.append({"run_id": None, "at": c.started_at, "minutes": float(c.minutes or 0), "value": round(float(c.amount or 0), 4), "charged": round(float(c.amount or 0), 4), "ivr": True})
     return out
 
 

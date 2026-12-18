@@ -264,6 +264,12 @@ async def test_build_publish_attach_and_take_a_call(client):
         assert c.billed and c.minutes == 1.0  # 47 s -> two 30 s blocks
         assert c.amount == round(1.0 * ivr_mod.rate_per_minute(30), 4)
 
+        from api.product import billing as bl
+
+        start, end = bl.month_bounds(bl.current_period())
+        seen = await bl.usage_entries(s, c.org_id, start, end)  # the call counts as usage (Usage page, monthly limits, sub-account caps)
+        assert [(e["minutes"], e["value"]) for e in seen] == [(1.0, c.amount)]
+
 
 @pytest.mark.asyncio
 async def test_a_draft_menu_does_not_answer_and_other_workspaces_cannot_touch_it(client):
