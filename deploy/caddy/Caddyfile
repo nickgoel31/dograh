@@ -21,11 +21,9 @@
 	tls /le/live/app.swarvoai.com/fullchain.pem /le/live/app.swarvoai.com/privkey.pem
 }
 
-# The new app: the front page opens it, everything else passes straight through.
+# The new app (nginx serves it at /).
 app.swarvoai.com {
 	import our_cert
-	@home path /
-	redir @home /new/ 302
 	import to_nginx
 }
 
@@ -46,8 +44,6 @@ https:// {
 	tls {
 		on_demand
 	}
-	@home path /
-	redir @home /new/ 302
 	import to_nginx
 }
 
