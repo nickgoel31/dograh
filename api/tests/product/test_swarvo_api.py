@@ -145,3 +145,47 @@ async def test_the_main_product_is_remembered(client):
     assert (await client.get("/product/me", headers=h)).json()["home_product"] is None
     assert (await client.put("/product/swarvo-api/home", json={"home": True}, headers=h)).status_code == 200
     assert (await client.get("/product/me", headers=h)).json()["home_product"] == "api"
+
+
+async def test_streamed_speech_plays_as_it_is_made_and_is_charged_for_what_was_sent(client):
+    from types import SimpleNamespace
+
+    from api.product import deps, models_config
+
+    async def profile(session, name):
+        return SimpleNamespace(config={"tts": {"base_url": "https://tts.test", "api_key": "k"}})
+
+    async def pieces(base, key, **kw):
+        for _ in range(3):
+            yield b"\x01\x00" * 24000  # one second each
+
+    client.mp.setattr(models_config, "engine_profile", profile)
+    client.mp.setattr(swarvo_api, "upstream_pcm", pieces)
+    client.mp.setattr(deps, "session_factory", lambda: client.session_factory)
+    h = await person(client)
+    raw = (await client.post("/product/swarvo-api/keys", json={"name": "s"}, headers=h)).json()["key"]
+    r = await client.post("/public/tts/stream", json=SAY, headers={"Authorization": f"Bearer {raw}"})
+    assert r.status_code == 200 and r.headers["x-sample-rate"] == "24000" and len(r.content) == 3 * 48000
+    usage = (await client.get("/product/swarvo-api/usage", headers=h)).json()
+    assert usage["totals"]["requests"] == 1 and round(usage["totals"]["minutes"], 2) == 0.05
+    assert client.money["taken"] and abs(client.money["taken"][-1] - 3 / 60 * (await client.get("/product/swarvo-api/pricing", headers=h)).json()["your_rate"]) < 0.01
+
+
+async def test_a_stream_that_fails_before_any_audio_is_a_clean_error(client):
+    from types import SimpleNamespace
+
+    from api.product import models_config
+
+    async def profile(session, name):
+        return SimpleNamespace(config={"tts": {"base_url": "https://tts.test", "api_key": "k"}})
+
+    async def broken(base, key, **kw):
+        raise RuntimeError("down")
+        yield b""
+
+    client.mp.setattr(models_config, "engine_profile", profile)
+    client.mp.setattr(swarvo_api, "upstream_pcm", broken)
+    h = await person(client)
+    raw = (await client.post("/product/swarvo-api/keys", json={"name": "s"}, headers=h)).json()["key"]
+    r = await client.post("/public/tts/stream", json=SAY, headers={"Authorization": f"Bearer {raw}"})
+    assert r.status_code == 502 and r.json()["detail"]["code"] == "tts_unavailable"

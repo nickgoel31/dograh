@@ -49,6 +49,19 @@ async def speak(body: SpeakBody, ctx: Ctx = Depends(require(Perm.API_KEYS_MANAGE
     return Response(audio, media_type="audio/wav", headers={"Cache-Control": "no-store", "X-Audio-Seconds": f"{seconds:g}", "X-Cost": f"{cost:g}"})
 
 
+@router.post("/tts/stream")
+async def speak_stream(body: SpeakBody, ctx: Ctx = Depends(require(Perm.API_KEYS_MANAGE))):
+    from fastapi.responses import StreamingResponse
+
+    from api.product.admin_router import admin_emails
+
+    await swarvo_api.access(ctx.session, ctx.workspace, ctx.user.email)
+    await rate_limit.enforce(f"ptts:{ctx.user.id}", 30, 600, "You're going quickly. Give it a minute and try again.")
+    owner = (ctx.user.email or "").strip().lower() in admin_emails()
+    pieces = await swarvo_api.speak_stream(ctx.session, ctx.workspace, **body.model_dump(), source="app", free=owner)
+    return StreamingResponse(pieces, media_type="audio/L16; rate=24000; channels=1", headers={"Cache-Control": "no-store", "X-Sample-Rate": "24000", "X-Accel-Buffering": "no"})
+
+
 @router.get("/pricing")
 async def pricing(ctx: Ctx = Depends(get_ctx)):
     prices = await swarvo_api.get_prices(ctx.session)

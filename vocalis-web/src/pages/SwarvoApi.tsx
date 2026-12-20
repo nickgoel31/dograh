@@ -4,7 +4,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { Download, Key, Loader2, Play, Plus, Sparkles, Volume2 } from '@/components/icons'
-import { Badge, Button, Card, Dialog, Input, Slider, Textarea } from '@/components/ui'
+import { Badge, Button, Card, Dialog, Input, Slider, Switch, Textarea } from '@/components/ui'
 import { CodeBlock, ConfirmDialog, CopyButton, EmptyState, PageHeader, TableSkeleton } from '@/components/shared'
 import { http } from '@/lib/api/http'
 import { API_URL } from '@/lib/api/env'
@@ -40,6 +40,16 @@ const SAMPLES: { label: string; lang: string; text: string }[] = [
 ]
 type Take = { url: string; voice: string; text: string; seconds: string | null }
 
+/** Raw 16-bit mono PCM at 24 kHz as a playable .wav file. */
+function pcmToWav(chunks: Uint8Array[]): Blob {
+  const size = chunks.reduce((n, c) => n + c.length, 0)
+  const head = new DataView(new ArrayBuffer(44))
+  const put = (o: number, t: string) => { for (let i = 0; i < t.length; i++) head.setUint8(o + i, t.charCodeAt(i)) }
+  put(0, 'RIFF'); head.setUint32(4, 36 + size, true); put(8, 'WAVE'); put(12, 'fmt '); head.setUint32(16, 16, true); head.setUint16(20, 1, true); head.setUint16(22, 1, true)
+  head.setUint32(24, 24000, true); head.setUint32(28, 48000, true); head.setUint16(32, 2, true); head.setUint16(34, 16, true); put(36, 'data'); head.setUint32(40, size, true)
+  return new Blob([head.buffer, ...chunks.map((c) => c.slice().buffer)], { type: 'audio/wav' })
+}
+
 export function TextToSpeechPage() {
   const info = useInfo()
   const qc = useQueryClient()
@@ -50,6 +60,7 @@ export function TextToSpeechPage() {
   const [mode, setMode] = React.useState<'chat' | 'read'>('chat')
   const [speed, setSpeed] = React.useState(100)
   const [q, setQ] = React.useState('')
+  const [live, setLive] = React.useState(true)
   const [busy, setBusy] = React.useState(false)
   const [takes, setTakes] = React.useState<Take[]>([])
   const urls = React.useRef<string[]>([])
@@ -58,10 +69,47 @@ export function TextToSpeechPage() {
   const d = info.data
   const chosen = d?.voices.find((v) => v.name === voice) ?? d?.voices[0]
   const max = d?.max_chars ?? 1000
+  /** Plays the audio while it is still being made, then keeps the whole thing as a file. */
+  const runLive = async () => {
+    const res = await http<Response>('/swarvo-api/tts/stream', { method: 'POST', json: { text, voice: chosen!.name, lang, mode, speed: speed / 100 }, raw: true, timeoutMs: 120000 })
+    if (!res.body) throw new Error('Your browser cannot play live audio. Turn off "Play while it generates".')
+    const t0 = performance.now()
+    const ctx = new AudioContext({ sampleRate: 24000 })
+    const reader = res.body.getReader()
+    const kept: Uint8Array[] = []
+    let spare = new Uint8Array(0), at = 0, first: number | null = null
+    try {
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        if (!value?.length) continue
+        kept.push(value)
+        const joined = new Uint8Array(spare.length + value.length); joined.set(spare); joined.set(value, spare.length)
+        const even = joined.length - (joined.length % 2)
+        spare = joined.slice(even)
+        if (!even) continue
+        const pcm = new Int16Array(joined.buffer.slice(0, even))
+        const buf = ctx.createBuffer(1, pcm.length, 24000)
+        const ch = buf.getChannelData(0)
+        for (let i = 0; i < pcm.length; i++) ch[i] = pcm[i] / 32768
+        const src = ctx.createBufferSource(); src.buffer = buf; src.connect(ctx.destination)
+        at = Math.max(at, ctx.currentTime + 0.04)
+        src.start(at); at += buf.duration
+        if (first === null) first = performance.now() - t0
+      }
+    } finally { setTimeout(() => void ctx.close(), Math.max(0, (at - ctx.currentTime) * 1000) + 500) }
+    const url = URL.createObjectURL(pcmToWav(kept))
+    urls.current.push(url)
+    const secs = kept.reduce((n, c) => n + c.length, 0) / 48000
+    setTakes((t) => [{ url, voice: chosen!.name, text, seconds: `${secs.toFixed(1)}s${first !== null ? ` · first audio in ${(first / 1000).toFixed(2)}s` : ''}` }, ...t].slice(0, 12))
+    qc.invalidateQueries({ queryKey: ['tts-usage'] })
+    qc.invalidateQueries({ queryKey: ['tts-pricing'] })
+  }
   const run = async () => {
     if (!text.trim() || busy || !chosen) return
     setBusy(true)
     try {
+      if (live) return await runLive()
       const blob = await http<Blob>('/swarvo-api/tts', { method: 'POST', json: { text, voice: chosen.name, lang, mode, speed: speed / 100 }, blob: true, timeoutMs: 120000 })
       const url = URL.createObjectURL(blob)
       urls.current.push(url)
@@ -73,7 +121,7 @@ export function TextToSpeechPage() {
     } catch (e) { say(e) } finally { setBusy(false) }
   }
   const last = takes[0]
-  const code = `curl -X POST ${base()}/public/tts \\\n  -H "Authorization: Bearer $SWARVO_API_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d '${JSON.stringify({ text: text.slice(0, 60) + (text.length > 60 ? '...' : ''), voice: chosen?.name ?? 'Ahana', lang, mode, speed: speed / 100 }).replace(/'/g, '')}' \\\n  --output speech.wav`
+  const code = live ? `curl -N -X POST ${base()}/public/tts/stream \\\n  -H "Authorization: Bearer $SWARVO_API_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d '${JSON.stringify({ text: text.slice(0, 60) + (text.length > 60 ? '...' : ''), voice: chosen?.name ?? 'Ahana', lang, mode, speed: speed / 100 }).replace(/'/g, '')}' \\\n  | ffplay -f s16le -ar 24000 -ac 1 -nodelay -` : `curl -X POST ${base()}/public/tts \\\n  -H "Authorization: Bearer $SWARVO_API_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d '${JSON.stringify({ text: text.slice(0, 60) + (text.length > 60 ? '...' : ''), voice: chosen?.name ?? 'Ahana', lang, mode, speed: speed / 100 }).replace(/'/g, '')}' \\\n  --output speech.wav`
   const seg = (on: boolean) => cn('flex-1 rounded-lg px-3 py-1.5 text-[13px] font-medium transition', on ? 'bg-surface text-ink shadow-sm ring-1 ring-line' : 'text-soft hover:text-ink')
   return (
     <>
@@ -107,6 +155,10 @@ export function TextToSpeechPage() {
           <details className="rounded-2xl border bg-surface p-5"><summary className="cursor-pointer text-[13px] font-semibold">Use this in your code</summary><div className="mt-3"><CodeBlock code={code} /></div></details>
         </div>
         <Card className="space-y-6 p-5 lg:sticky lg:top-4 lg:self-start">
+          <div className="flex items-start justify-between gap-3">
+            <div><div className="text-[13px] font-medium">Play while it generates</div><p className="mt-0.5 text-xs text-soft">Streaming: you hear the first words in a fraction of a second. Turn off to get the finished file.</p></div>
+            <Switch checked={live} onChange={setLive} label="Play while it generates" />
+          </div>
           <div>
             <div className="mb-2 flex items-center justify-between text-[13px] font-medium"><span>Voice</span><Link to="/swarvo-api/voices" className="text-xs text-accent hover:underline">Listen to all</Link></div>
             <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search voices" aria-label="Search voices" />

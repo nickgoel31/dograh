@@ -165,9 +165,8 @@ async def take_money(org_id: int, amount: float, description: str, key: str) -> 
     await wallet_service.credit_money(owner, -amount, description=description, idempotency_key=key)
 
 
-async def speak(session, ws: ProductWorkspaceModel, *, text: str, voice: str, lang: str, mode: str, speed: float,
-                source: str, key_id: int | None = None, free: bool = False) -> tuple[bytes, float, float]:
-    """Make the audio, charge for it and record it. Returns (wav, seconds, money taken). Commits."""
+async def _check(session, ws: ProductWorkspaceModel, *, text: str, voice: str, lang: str, mode: str, speed: float, free: bool) -> tuple[str, int, int, float, str | None]:
+    """The checks before any speech is made: text, choices, product, balance. Returns (text, workspace id, wallet org id, rate, promo)."""
     text = text.strip()
     if not text:
         raise product_error(400, "empty_text", "Type something to say.")
@@ -181,14 +180,94 @@ async def speak(session, ws: ProductWorkspaceModel, *, text: str, voice: str, la
         estimate = len(text) / 10 / speed / 60 * rate
         if await balance_of(org_id) < max(estimate, 0.01):
             raise product_error(402, "low_balance", "Your wallet balance is too low for this. Add money on the Billing page and try again.")
-    audio = await synthesize(session, text, voice, lang, mode, speed)
-    seconds = round(seconds_of(audio), 2)
+    return text, ws_id, org_id, rate, promo
+
+
+async def _record(session, ws_id: int, org_id: int, *, seconds: float, rate: float, promo: str | None, free: bool, source: str, key_id: int | None, voice: str, chars: int) -> float:
     cost = 0.0 if free else round(seconds / 60 * rate, 4)
     if cost > 0:
         await take_money(org_id, cost, f"Swarvo TTS 3, {seconds:g}s of speech", f"tts:{ws_id}:{secrets.token_hex(12)}")
-    session.add(ProductTtsUsageModel(workspace_id=ws_id, key_id=key_id, source=source, voice=voice, chars=len(text), seconds=seconds, cost=cost, promo=promo, created_at=datetime.now(UTC)))
+    session.add(ProductTtsUsageModel(workspace_id=ws_id, key_id=key_id, source=source, voice=voice, chars=chars, seconds=seconds, cost=cost, promo=promo, created_at=datetime.now(UTC)))
     await session.commit()
+    return cost
+
+
+async def speak(session, ws: ProductWorkspaceModel, *, text: str, voice: str, lang: str, mode: str, speed: float,
+                source: str, key_id: int | None = None, free: bool = False) -> tuple[bytes, float, float]:
+    """Make the audio, charge for it and record it. Returns (wav, seconds, money taken). Commits."""
+    text, ws_id, org_id, rate, promo = await _check(session, ws, text=text, voice=voice, lang=lang, mode=mode, speed=speed, free=free)
+    audio = await synthesize(session, text, voice, lang, mode, speed)
+    seconds = round(seconds_of(audio), 2)
+    cost = await _record(session, ws_id, org_id, seconds=seconds, rate=rate, promo=promo, free=free, source=source, key_id=key_id, voice=voice, chars=len(text))
     return audio, seconds, cost
+
+
+STREAM_RATE = 24000  # the engine streams 16-bit mono PCM at this rate
+
+
+async def upstream_pcm(base: str, key: str, *, text: str, voice: str, lang: str, mode: str, speed: float):
+    """The engine's live stream: audio pieces (16-bit mono PCM, 24 kHz) as they are made."""
+    import json
+
+    import aiohttp
+
+    url = base.replace("https://", "wss://", 1).replace("http://", "ws://", 1) + "/v1/stream"
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=300)) as http:
+        async with http.ws_connect(url, max_msg_size=0) as sock:
+            await sock.send_str(json.dumps({"api_key": key, "text": text, "voice": voice, "lang": lang, "format": "pcm16", "mode": mode, "speed": speed}))
+            async for m in sock:
+                if m.type == aiohttp.WSMsgType.BINARY:
+                    yield m.data
+                elif m.type == aiohttp.WSMsgType.TEXT:
+                    info = json.loads(m.data)
+                    if info.get("type") == "error":
+                        raise RuntimeError(str(info.get("message") or "engine error"))
+                    if info.get("type") == "end":
+                        return
+                else:
+                    return
+
+
+async def speak_stream(session, ws: ProductWorkspaceModel, *, text: str, voice: str, lang: str, mode: str, speed: float,
+                       source: str, key_id: int | None = None, free: bool = False):
+    """Start speech that plays while it is being made. Does every check and waits for the first audio (so a failure is still a clean error),
+    then returns an async iterator of PCM pieces. What was actually sent is charged and recorded when the stream ends or the listener leaves."""
+    text, ws_id, org_id, rate, promo = await _check(session, ws, text=text, voice=voice, lang=lang, mode=mode, speed=speed, free=free)
+    prof = await models_config.engine_profile(session, "swarvo")
+    t = ((prof.config or {}).get("tts") or {}) if prof else {}
+    base, key = (t.get("base_url") or "").rstrip("/"), t.get("api_key")
+    if not base or not key:
+        raise product_error(502, "tts_unavailable", "The voice engine isn't available right now. Please try again later.")
+    pieces = upstream_pcm(base, key, text=text, voice=voice, lang=lang, mode=mode, speed=speed)
+    try:
+        first = await pieces.__anext__()
+    except Exception:  # noqa: BLE001  (nothing sent yet: a normal error response)
+        await pieces.aclose()
+        raise product_error(502, "tts_unavailable", "We couldn't make that audio. Please try again.")
+
+    async def body():
+        sent = 0
+        try:
+            sent += len(first)
+            yield first
+            async for piece in pieces:
+                sent += len(piece)
+                yield piece
+        except Exception:  # noqa: BLE001  (the stream just ends; what was sent is still charged)
+            log.exception("tts stream ended early")
+        finally:
+            await pieces.aclose()
+            seconds = round(sent / 2 / STREAM_RATE, 2)
+            if sent:
+                try:
+                    from api.product.deps import session_factory
+
+                    async with session_factory()() as s2:
+                        await _record(s2, ws_id, org_id, seconds=seconds, rate=rate, promo=promo, free=free, source=source, key_id=key_id, voice=voice, chars=len(text))
+                except Exception:  # noqa: BLE001
+                    log.exception("could not record a streamed speech")
+
+    return body()
 
 
 async def usage_report(session, workspace_id: int, days: int = 30) -> dict:

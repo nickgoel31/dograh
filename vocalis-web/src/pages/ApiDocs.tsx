@@ -12,7 +12,7 @@ const base = () => (API_URL.startsWith('http') ? API_URL : `${window.location.or
 
 const NAV = [
   { group: 'Getting started', items: [['introduction', 'Introduction'], ['quickstart', 'Quickstart'], ['authentication', 'Authentication']] },
-  { group: 'Text to speech', items: [['create-speech', 'Create speech'], ['list-voices', 'List voices']] },
+  { group: 'Text to speech', items: [['create-speech', 'Create speech'], ['stream-speech', 'Stream speech'], ['list-voices', 'List voices']] },
   { group: 'Agents and calls', items: [['whoami', 'Who am I'], ['list-agents', 'List agents'], ['list-calls', 'List calls'], ['get-call', 'Get a call']] },
   { group: 'Reference', items: [['errors', 'Errors'], ['limits', 'Rate limits'], ['billing', 'Billing'], ['webhooks', 'Webhooks']] },
 ]
@@ -72,6 +72,12 @@ const speech = () => ({
   cURL: `curl -X POST "${base()}/public/tts" \\\n  -H "Authorization: Bearer $SWARVO_API_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d '{\n    "text": "Namaste! Aaj main aapki kaise madad kar sakti hoon?",\n    "voice": "Ahana",\n    "lang": "hi",\n    "mode": "chat",\n    "speed": 1.0\n  }' \\\n  --fail --output speech.wav`,
   Python: `import os\nimport requests\n\nr = requests.post(\n    "${base()}/public/tts",\n    headers={"Authorization": f"Bearer {os.environ['SWARVO_API_KEY']}"},\n    json={\n        "text": "Namaste! Aaj main aapki kaise madad kar sakti hoon?",\n        "voice": "Ahana",\n        "lang": "hi",\n        "mode": "chat",\n        "speed": 1.0,\n    },\n    timeout=130,\n)\nr.raise_for_status()\n\nwith open("speech.wav", "wb") as f:\n    f.write(r.content)\n\nprint(r.headers["X-Audio-Seconds"], "seconds, cost", r.headers["X-Cost"])`,
   'Node.js': `import { writeFile } from "node:fs/promises";\n\nconst res = await fetch("${base()}/public/tts", {\n  method: "POST",\n  headers: {\n    Authorization: \`Bearer \${process.env.SWARVO_API_KEY}\`,\n    "Content-Type": "application/json",\n  },\n  body: JSON.stringify({\n    text: "Namaste! Aaj main aapki kaise madad kar sakti hoon?",\n    voice: "Ahana",\n    lang: "hi",\n    mode: "chat",\n    speed: 1.0,\n  }),\n});\nif (!res.ok) throw new Error(await res.text());\n\nawait writeFile("speech.wav", Buffer.from(await res.arrayBuffer()));`,
+})
+
+const streamSpeech = () => ({
+  cURL: `curl -N -X POST "${base()}/public/tts/stream" \\\n  -H "Authorization: Bearer $SWARVO_API_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d '{\n    "text": "Namaste! Aaj main aapki kaise madad kar sakti hoon?",\n    "voice": "Ahana",\n    "lang": "hi"\n  }' \\\n  | ffplay -f s16le -ar 24000 -ac 1 -nodelay -`,
+  Python: `import os\nimport requests\n\nwith requests.post(\n    "${base()}/public/tts/stream",\n    headers={"Authorization": f"Bearer {os.environ['SWARVO_API_KEY']}"},\n    json={"text": "Namaste! Aaj main aapki kaise madad kar sakti hoon?", "voice": "Ahana", "lang": "hi"},\n    stream=True,\n    timeout=60,\n) as r:\n    r.raise_for_status()\n    for chunk in r.iter_content(chunk_size=4800):\n        play(chunk)  # 16-bit mono PCM at 24000 Hz: hand it to your audio output or phone call`,
+  'Node.js': `const res = await fetch("${base()}/public/tts/stream", {\n  method: "POST",\n  headers: {\n    Authorization: \`Bearer \${process.env.SWARVO_API_KEY}\`,\n    "Content-Type": "application/json",\n  },\n  body: JSON.stringify({ text: "Namaste! Aaj main aapki kaise madad kar sakti hoon?", voice: "Ahana", lang: "hi" }),\n});\nif (!res.ok) throw new Error(await res.text());\n\nfor await (const chunk of res.body) {\n  play(chunk); // 16-bit mono PCM at 24000 Hz\n}`,
 })
 
 const ERRORS: [string, string, string][] = [
@@ -150,6 +156,20 @@ export function ApiDocsPage() {
               ['X-Audio-Seconds', 'number', '', 'Length of the generated audio, in seconds.'],
               ['X-Cost', 'number', '', 'Amount charged to your wallet for this request, in INR.'],
             ]} />
+          </Section>
+
+          <Section id="stream-speech" title="Stream speech">
+            <Endpoint method="POST" path="/public/tts/stream" />
+            <p>Same as Create speech, but audio starts coming back while it is still being made, so you can play the first words in a fraction of a second. Use this for live conversations, phone calls and anything an end user waits on. Requires an <C>sk_tts_</C> key.</p>
+            <p>The body takes the same fields as Create speech. The response is not a file: it is a continuous stream of raw audio.</p>
+            <Params title="Response" rows={[
+              ['Content-Type', 'string', '', <><C>audio/L16; rate=24000; channels=1</C>.</>],
+              ['Audio format', 'bytes', '', <>Raw 16-bit signed little-endian PCM, mono, 24000 Hz. No header. To save it as a file, add a 44-byte WAV header, or pipe it to <C>ffmpeg</C>.</>],
+              ['X-Sample-Rate', 'number', '', <>Always <C>24000</C>.</>],
+            ]} />
+            <Samples items={streamSpeech()} />
+            <p><strong>Billing.</strong> You are charged for the audio that was actually sent, by its length, at the same price per minute as Create speech. If you close the connection early to cut speech off, you pay only for what you received. The charge is applied when the stream ends, so there is no <C>X-Cost</C> header here: see your usage under Swarvo API, Usage.</p>
+            <p><strong>Errors.</strong> Problems found before audio starts (bad key, bad voice, low balance, engine unavailable) come back as a normal error with the same codes as Create speech. Once audio is flowing, a failure simply ends the stream early.</p>
           </Section>
 
           <Section id="list-voices" title="List voices">

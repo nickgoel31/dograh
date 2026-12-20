@@ -150,6 +150,16 @@ async def tts(body: TtsBody, request: Request, ctx: Ctx = Depends(tts_key_ctx)):
     return Response(audio, media_type="audio/wav", headers={"X-Audio-Seconds": f"{seconds:g}", "X-Cost": f"{cost:g}"})
 
 
+@router.post("/tts/stream")
+async def tts_stream(body: TtsBody, request: Request, ctx: Ctx = Depends(tts_key_ctx)):
+    """Speech that starts playing at once: raw 16-bit mono PCM at 24000 Hz, sent as it is made."""
+    from fastapi.responses import StreamingResponse
+
+    pieces = await swarvo_api.speak_stream(ctx.session, ctx.workspace, **body.model_dump(), source="api", key_id=request.state.api_key.id)
+    return StreamingResponse(pieces, media_type="audio/L16; rate=24000; channels=1",
+                             headers={"X-Sample-Rate": "24000", "X-Channels": "1", "X-Sample-Format": "s16le", "Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
+
 @router.get("/tts/voices")
 async def tts_voices(ctx: Ctx = Depends(tts_key_ctx)):
     return {"voices": sorted(swarvo_api.voice_names()), "languages": [{"code": c, "name": n} for c, n in swarvo_api.LANGS.items()]}
