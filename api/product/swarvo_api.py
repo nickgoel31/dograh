@@ -189,6 +189,9 @@ async def _record(session, ws_id: int, org_id: int, *, seconds: float, rate: flo
         await take_money(org_id, cost, f"Swarvo TTS 3, {seconds:g}s of speech", f"tts:{ws_id}:{secrets.token_hex(12)}")
     session.add(ProductTtsUsageModel(workspace_id=ws_id, key_id=key_id, source=source, voice=voice, chars=chars, seconds=seconds, cost=cost, promo=promo, created_at=datetime.now(UTC)))
     await session.commit()
+    from api.product import tts_mail
+
+    await tts_mail.after_speech(session, ws_id)  # the "you have used a lot" email, once; never raises
     return cost
 
 

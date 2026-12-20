@@ -123,6 +123,18 @@ async def revoke_key(key_id: str, ctx: Ctx = Depends(require(Perm.API_KEYS_MANAG
     await ctx.session.commit()
 
 
+@router.post("/welcome")
+async def welcome_email(ctx: Ctx = Depends(get_ctx)):
+    """Sent when someone picks the Swarvo API in onboarding: the welcome email, once."""
+    from api.product import tts_mail
+
+    try:
+        sent = await tts_mail.welcome(ctx.session, ctx.workspace)
+    except Exception:  # noqa: BLE001 - never block onboarding on an email
+        sent = False
+    return {"sent": sent}
+
+
 class HomeBody(BaseModel):
     home: bool
 

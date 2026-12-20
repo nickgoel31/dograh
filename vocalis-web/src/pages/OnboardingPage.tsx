@@ -140,7 +140,11 @@ export default function OnboardingPage() {
   }
   const next = () => {
     stopAudio()
-    if (step === 0) { saveProducts(picked); if (!hasVoice) return finish(); setStep(1); return }
+    if (step === 0) {
+      saveProducts(picked)
+      if (picked.includes('api') && !USE_MOCKS) void http('/swarvo-api/welcome', { method: 'POST' }).catch(() => {}) // the welcome email for the Swarvo API (sent once)
+      if (!hasVoice) return finish(); setStep(1); return
+    }
     if (step === 3) void create(); else setStep(step + 1)
   }
   const publish = async () => {

@@ -212,3 +212,34 @@ async def test_recommended_swarvo_voices_come_first_and_are_marked(client):
     rec = [v["name"] for v in voices if v["recommended"]]
     assert rec[0:1] and "Tanushree" in rec and len(rec) == 5
     assert [v["recommended"] for v in voices][: len(rec)] == [True] * len(rec)  # all of them at the top
+
+
+class _Outbox:
+    enabled = True
+
+    def __init__(self):
+        self.sent = []
+
+    async def send(self, to, subject, text, html=None):
+        self.sent.append((to, subject, text))
+        return True
+
+
+async def test_welcome_email_when_the_api_is_chosen_and_one_usage_email_after_a_lot_of_text(client):
+    from api.product import emailer
+
+    box = _Outbox()
+    client.mp.setattr(emailer, "_mailer", box)
+    client.mp.setenv("PRODUCT_TTS_NUDGE_CHARS", "60")
+    h = await person(client)
+    assert (await client.post("/product/swarvo-api/welcome", headers=h)).json() == {"sent": True}
+    assert (await client.post("/product/swarvo-api/welcome", headers=h)).json() == {"sent": False}  # once only
+    assert len(box.sent) == 1 and "Welcome" in box.sent[0][1] and "/swarvo-api/keys" in box.sent[0][2]
+    voice = (await client.get("/product/swarvo-api/tts/voices", headers=h)).json()["voices"][0]["name"]
+    short = {**SAY, "text": "a" * 30}
+    await client.post("/product/swarvo-api/tts", json=short, headers=h)
+    assert len(box.sent) == 1  # 30 characters: not yet
+    await client.post("/product/swarvo-api/tts", json={**short, "text": "b" * 40}, headers=h)
+    assert len(box.sent) == 2 and "70 characters" in box.sent[1][1] and "/billing" in box.sent[1][2]
+    await client.post("/product/swarvo-api/tts", json=short, headers=h)
+    assert len(box.sent) == 2  # and never again
