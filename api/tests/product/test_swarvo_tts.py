@@ -546,3 +546,44 @@ def test_calls_spoken_with_swarvo_tts_cost_twenty_percent_less(monkeypatch):
     assert vd.multiplier_for_usage(swarvo) == 0.65
     monkeypatch.setenv("SWARVO_TTS_DISCOUNT_PERCENT", "0")
     assert vd.multiplier_for_usage(swarvo) == 1.0
+
+
+async def test_live_hand_off_starts_before_the_sentence_is_finished_and_matches_the_whole_sentence(unused_tcp_port):
+    import asyncio
+    import time
+
+    import numpy as np
+
+    sec = (np.sin(np.arange(24000) / 7) * 8000).astype("<i2").tobytes()  # one second of tone at 24 kHz
+    done = {}
+
+    async def stream(request):
+        ws = web.WebSocketResponse()
+        await ws.prepare(request)
+        await ws.receive_str()
+        for _ in range(3):
+            await ws.send_bytes(sec)
+            await asyncio.sleep(0.4)
+        done["at"] = time.monotonic()
+        await ws.send_str(json.dumps({"type": "end"}))
+        await ws.close()
+        return ws
+
+    app = web.Application()
+    app.router.add_get("/v1/stream", stream)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    await web.TCPSite(runner, "127.0.0.1", unused_tcp_port).start()
+    try:
+        svc = SwarvoTTSService(api_key="K", base_url=f"http://127.0.0.1:{unused_tcp_port}", settings=SwarvoTTSService.Settings(model="swarvo-tts-2.5", voice="Ahana", language="hi-IN"))
+        first_at, live = None, bytearray()
+        async for piece, _ in svc._live_pieces("नमस्ते", 16000):
+            first_at = first_at or time.monotonic()
+            live.extend(piece)
+        assert first_at < done["at"] - 0.5  # the first piece left long before the service finished
+        whole = bytearray()
+        async for piece, _ in svc._lump_pieces("नमस्ते", 16000):
+            whole.extend(piece)
+        assert abs(len(live) - len(whole)) <= 64  # three seconds either way (a converter may differ by a few samples)
+    finally:
+        await runner.cleanup()

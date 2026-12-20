@@ -28,6 +28,9 @@ try:
     PACE_LEAD = float(os.getenv("SWARVO_TTS_PACE_LEAD", "0") or 0)
 except ValueError:
     PACE_LEAD = 0.0
+# SWARVO_TTS_STREAM_OUT=1 hands audio to the call as soon as the service starts sending it (about 0.1 s), instead of after the whole sentence is made
+# (1.5 to 5 s for a long one). The audio is converted to the call's rate with one running converter, so there are no seams between pieces.
+STREAM_OUT = os.getenv("SWARVO_TTS_STREAM_OUT", "0") == "1"
 PREOPEN = os.getenv("SWARVO_TTS_PREOPEN", "0") == "1"  # keeps one idle connection open per call; it may count towards the key's simultaneous-streams limit
 COLD_START_WAIT = 180  # seconds to wait for the first audio when the GPU container is starting
 
@@ -197,30 +200,63 @@ class SwarvoTTSService(TTSService):
                 elif msg.type in (aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.CLOSING, aiohttp.WSMsgType.ERROR):
                     return
 
+    async def _lump_pieces(self, text: str, rate: int):
+        """The sentence is taken whole, converted ONCE to the call's rate, then passed on in 100 ms pieces: (bytes, start second)."""
+        raw = bytearray()
+        async for chunk in self._audio(text):
+            raw.extend(chunk)
+        audio = resample_once(bytes(raw), SAMPLE_RATE, rate)
+        step = max(2, (rate // 10) * 2)
+        for i in range(0, len(audio), step):
+            yield audio[i : i + step], i / (2 * rate)
+
+    async def _live_pieces(self, text: str, rate: int):
+        """Pieces of 100 ms as the service sends them. One running converter for the whole sentence keeps the join between pieces clean."""
+        import numpy as np
+
+        step = max(2, (rate // 10) * 2)
+        conv = None
+        if rate != SAMPLE_RATE:
+            import soxr
+
+            conv = soxr.ResampleStream(SAMPLE_RATE, rate, 1, dtype="int16", quality="VHQ")
+        spare, out, sent = b"", bytearray(), 0
+        async for chunk in self._audio(text):
+            data = spare + chunk
+            even = len(data) - len(data) % 2
+            spare = data[even:]
+            if not even:
+                continue
+            pcm = np.frombuffer(data[:even], dtype="<i2")
+            out.extend(pcm.tobytes() if conv is None else conv.resample_chunk(pcm).astype("<i2").tobytes())
+            while len(out) >= step:
+                yield bytes(out[:step]), sent / (2 * rate)
+                sent += step
+                del out[:step]
+        if conv is not None:
+            out.extend(conv.resample_chunk(np.zeros(0, dtype="<i2"), last=True).astype("<i2").tobytes())
+        for i in range(0, len(out), step):
+            piece = bytes(out[i : i + step])
+            yield piece, sent / (2 * rate)
+            sent += len(piece)
+
     @traced_tts
     async def run_tts(self, text: str, context_id: str) -> AsyncGenerator[Frame, None]:
         logger.debug(f"{self}: swarvo-tts [{text}]")
         emitted, frames, n, started, first_frame = bytearray(), 0, self._count + 1, time.monotonic(), None
         try:
             await self.start_tts_usage_metrics(text)
-            # The service hands over a sentence's audio in one lump, so take all of it and convert it ONCE to the call's rate, in a single
-            # pass, then pass it on in small pieces. (Converting piece by piece with a running converter was the suspect for the doubled voice.)
-            raw = bytearray()
-            async for chunk in self._audio(text):
-                raw.extend(chunk)
             rate = self.sample_rate or SAMPLE_RATE
-            audio = resample_once(bytes(raw), SAMPLE_RATE, rate)
-            step = max(2, (rate // 10) * 2)  # 100 ms pieces
+            pieces = self._live_pieces(text, rate) if STREAM_OUT else self._lump_pieces(text, rate)
             t_first = time.monotonic()
-            for i in range(0, len(audio), step):
+            async for piece, due in pieces:
                 if PACE_LEAD > 0:  # wait until this piece is due: its start time in the audio, minus the head start
-                    wait = i / (2 * rate) - PACE_LEAD - (time.monotonic() - t_first)
+                    wait = due - PACE_LEAD - (time.monotonic() - t_first)
                     if wait > 0:
                         await asyncio.sleep(wait)
                 await self.stop_ttfb_metrics()
                 if first_frame is None:
                     first_frame = time.monotonic() - started
-                piece = audio[i : i + step]
                 emitted.extend(piece)
                 frames += 1
                 yield TTSAudioRawFrame(piece, rate, 1, context_id=context_id)
