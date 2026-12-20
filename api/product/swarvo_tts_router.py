@@ -33,7 +33,8 @@ class SpeakBody(BaseModel):
 @router.get("/tts/voices")
 async def tts_voices(ctx: Ctx = Depends(get_ctx)):
     ok = await swarvo_access.allowed(ctx.session, ctx.workspace, ctx.user.email)
-    voices = [{"id": v.id, "name": v.tts["voice"], "gender": v.gender, "description": v.tts.get("description") or v.style} for v in catalogue.catalogue() if v.engine == "swarvo"]
+    voices = [{"id": v.id, "name": v.tts["voice"], "gender": v.gender, "description": v.tts.get("description") or v.style, "recommended": v.recommended} for v in catalogue.catalogue() if v.engine == "swarvo"]
+    voices.sort(key=lambda v: not v["recommended"])  # recommended first; the rest keep their order
     rate, promo = await swarvo_api.rate_now(ctx.session, ctx.workspace.id)
     return {"available": ok, "voices": voices, "languages": [{"code": c, "name": n} for c, n in swarvo_api.LANGS.items()], "max_chars": MAX_TEXT, "rate": rate, "promo": promo}
 

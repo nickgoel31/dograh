@@ -19,7 +19,7 @@ export interface Call {
 export interface Voice {
   id: string; name: string; gender: 'Female' | 'Male' | ''; age: 'Young' | 'Adult' | 'Mature' | ''; lang: string
   accent: string; style: string; provider: string
-  available?: boolean; description?: string; brainLevels?: boolean; hasSample?: boolean
+  available?: boolean; description?: string; brainLevels?: boolean; hasSample?: boolean; recommended?: boolean
 }
 export interface PhoneNumber {
   id: string; number: string; country: string; type: 'Local' | 'Toll-free' | 'SIP'; agentId?: string

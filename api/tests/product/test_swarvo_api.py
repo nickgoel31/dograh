@@ -204,3 +204,11 @@ async def test_every_service_language_is_accepted_and_the_openai_format_works(cl
     assert r.status_code == 200 and r.content[:4] == b"RIFF"
     bad = await client.post("/public/audio/speech", json={"input": "hi", "voice": voices[0], "response_format": "mp3"}, headers=kh)
     assert bad.status_code == 400 and bad.json()["detail"]["code"] == "unsupported_format"
+
+
+async def test_recommended_swarvo_voices_come_first_and_are_marked(client):
+    h = await person(client)
+    voices = (await client.get("/product/swarvo-api/tts/voices", headers=h)).json()["voices"]
+    rec = [v["name"] for v in voices if v["recommended"]]
+    assert rec[0:1] and "Tanushree" in rec and len(rec) == 5
+    assert [v["recommended"] for v in voices][: len(rec)] == [True] * len(rec)  # all of them at the top

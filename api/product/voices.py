@@ -35,6 +35,7 @@ class Voice:
     gender: str | None = None
     age: str | None = None
     accent: str | None = None
+    recommended: bool = False  # shown first and badged
     # Platform-side routing data: never serialised to customers.
     tts: dict = field(default_factory=dict, compare=False, repr=False)
 
@@ -150,6 +151,10 @@ SWARVO_FEMALE = ("Ahana", "Vaidehi", "Malini", "Charvi", "Jahnavi", "Nivedita", 
 SWARVO_MALE = ("Anirban", "Nakul", "Vasant", "Siddhant", "Satvik", "Abhay", "Ritvik", "Sreekar", "Shaunak", "Akshat")
 
 
+# Voices we point people to first (edit this list to change which ones are badged Recommended).
+SWARVO_RECOMMENDED = ("Tanushree", "Ahana", "Ritvik", "Vaidehi", "Nakul")
+
+
 class SwarvoAdapter:
     """Our own speech model. It only speaks (no thinking), so these voices run the normal listen > think > speak pipeline."""
 
@@ -157,7 +162,7 @@ class SwarvoAdapter:
         out = []
         for gender, names in (("Female", SWARVO_FEMALE), ("Male", SWARVO_MALE)):
             for n in names:
-                out.append(Voice(id=voice_id("swarvo", "tts-2.5", n), name=n, language="Hindi", style="swarvo-tts 2.5", provider=PROVIDER_ALIASES["swarvo"], gender=gender,
+                out.append(Voice(id=voice_id("swarvo", "tts-2.5", n), name=n, language="Hindi", style="swarvo-tts 2.5", provider=PROVIDER_ALIASES["swarvo"], gender=gender, recommended=n in SWARVO_RECOMMENDED,
                                  tts={"engine": "swarvo", "voice": n, "lang": "hi"}))
         return out
 

@@ -2656,6 +2656,7 @@ export interface components {
             style: string | null;
             /** Gender */
             gender: string | null;
+            recommended?: boolean;
             /** Age */
             age: string | null;
             /** Accent */

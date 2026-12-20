@@ -22,6 +22,7 @@ class VoiceOut(BaseModel):
     accent: str | None
     provider: str
     favorite: bool = False
+    recommended: bool = False
     available: bool = True  # false until the voice's engine is set up (no key yet)
     description: str | None = None
     has_sample: bool = False
@@ -33,7 +34,7 @@ class VoiceOut(BaseModel):
 def _out(v: catalogue.Voice, favs: set[str], ready: dict[str, bool] | None = None) -> VoiceOut:
     return VoiceOut(
         id=v.id, name=v.name, language=v.language, style=v.style, gender=v.gender,
-        age=v.age, accent=v.accent, provider=v.provider, favorite=v.id in favs,
+        age=v.age, accent=v.accent, provider=v.provider, favorite=v.id in favs, recommended=v.recommended,
         available=(ready or {}).get(v.engine, True), description=v.tts.get("description"), brain_levels=models_config.brain_applies(v.engine), has_sample=v.engine in ("inworld", "swarvo", "murf", "plivo") and (ready or {}).get(v.engine, False),
     )
 

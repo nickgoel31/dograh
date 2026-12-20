@@ -28,7 +28,7 @@ export default function VoicesPage() {
   const [sentence, setSentence] = React.useState('Hi there! Thanks for calling. How can I help you today?')
 
   const list = (data ?? []).filter((v) => (!prov || v.provider === prov) && (!f.lang || v.lang === f.lang) && (!f.gender || v.gender === f.gender) && (!f.age || v.age === f.age) && (!f.accent || v.accent === f.accent) && (!f.style || v.style === f.style) && (!favOnly || favorites.includes(v.id)) && (!q || `${v.name} ${v.style} ${v.description ?? ''}`.toLowerCase().includes(q.toLowerCase())))
-  list.sort((a, b) => providerRank(a.provider) - providerRank(b.provider)) // grouped by provider; the order inside each stays as it was
+  list.sort((a, b) => providerRank(a.provider) - providerRank(b.provider) || Number(!!b.recommended) - Number(!!a.recommended)) // grouped by provider, recommended first inside each; the rest stay as they were
   const opts = (k: keyof Voice) => [...new Set((data ?? []).map((v) => v[k]))].filter(Boolean) as string[]
   const audio = React.useRef<HTMLAudioElement | null>(null)
   const play = (v: Voice, text = 'Hello! I can be the voice of your business.') => {
@@ -69,7 +69,7 @@ export default function VoicesPage() {
               <div className="flex items-start gap-3">
                 <button type="button" className="shrink-0 rounded-full transition hover:scale-105 disabled:opacity-40 disabled:hover:scale-100" onClick={() => play(v)} disabled={!USE_MOCKS && !v.hasSample} title={USE_MOCKS || v.hasSample ? undefined : 'No sample for this voice yet'} aria-label={`${playing === v.id ? 'Stop' : 'Play'} ${v.name}`}><AgentAvatar id={v.id} className="h-11 w-11">{playing === v.id ? <Square size={14} /> : <Play size={15} className="ml-0.5" />}</AgentAvatar></button>
                 <div className="flex-1"><div className="flex items-center gap-2 font-semibold">{v.name}{playing === v.id && <Bars className="text-accent" />}</div><div className="text-[13px] text-soft">{[v.lang, v.accent].filter(Boolean).join(' · ')}</div>{v.description && <p className="mt-1 line-clamp-2 text-xs text-soft">{v.description}</p>}
-                  <div className="mt-2 flex flex-wrap gap-1.5">{v.gender && <Badge>{v.gender}</Badge>}{v.age && <Badge>{v.age}</Badge>}{v.style && <Badge>{v.style}</Badge>}{v.available === false && <Badge>Coming soon</Badge>}<AdvancedOnly><Badge>{v.provider}</Badge></AdvancedOnly></div></div>
+                  <div className="mt-2 flex flex-wrap gap-1.5">{v.recommended && <Badge tone="accent">★ Recommended</Badge>}{v.gender && <Badge>{v.gender}</Badge>}{v.age && <Badge>{v.age}</Badge>}{v.style && <Badge>{v.style}</Badge>}{v.available === false && <Badge>Coming soon</Badge>}<AdvancedOnly><Badge>{v.provider}</Badge></AdvancedOnly></div></div>
                 <div className="flex flex-col gap-1">
                   <button onClick={() => toggleFav(v.id)} aria-label="Favorite" aria-pressed={favorites.includes(v.id)} className={cn('rounded-md p-1.5 hover:bg-muted', favorites.includes(v.id) ? 'text-bad' : 'text-soft')}><Heart size={16} fill={favorites.includes(v.id) ? 'currentColor' : 'none'} /></button>
                   <button onClick={() => setCmp(cmp.includes(v.id) ? cmp.filter((x) => x !== v.id) : cmp.length < 3 ? [...cmp, v.id] : cmp)} aria-label="Add to compare" className={cn('rounded-md p-1.5 hover:bg-muted', cmp.includes(v.id) ? 'text-accent' : 'text-soft')}><Plus size={16} /></button></div>

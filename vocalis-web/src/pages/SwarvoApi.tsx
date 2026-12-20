@@ -17,7 +17,7 @@ const base = () => (API_URL.startsWith('http') ? API_URL : `${window.location.or
 const say = (e: unknown) => toast.error(e instanceof Error ? e.message : 'Something went wrong. Please try again.')
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : 'Never')
 
-type Voice = { id: string; name: string; gender: string | null; description: string | null }
+type Voice = { id: string; name: string; gender: string | null; description: string | null; recommended?: boolean }
 type Info = { available: boolean; voices: Voice[]; languages: { code: string; name: string }[]; max_chars: number; rate: number; promo: string | null }
 const useInfo = () => useQuery({ queryKey: ['tts-info'], queryFn: () => http<Info>('/swarvo-api/tts/voices') })
 
@@ -165,12 +165,12 @@ export function TextToSpeechPage() {
             <div className="mt-2 max-h-64 space-y-1 overflow-y-auto">
               {info.isPending ? <TableSkeleton rows={4} /> : d?.voices.filter((v) => `${v.name} ${v.gender ?? ''}`.toLowerCase().includes(q.toLowerCase())).map((v) => (
                 <button key={v.name} type="button" onClick={() => setVoice(v.name)} className={cn('flex w-full items-center gap-2.5 rounded-xl px-2 py-1.5 text-left transition', chosen?.name === v.name ? 'bg-accent-soft ring-1 ring-accent/30' : 'hover:bg-muted')}>
-                  <Orb name={v.name} className="h-8 w-8 text-xs" /><span className="min-w-0"><span className="block text-[13px] font-medium">{v.name}</span><span className="block text-[11px] text-soft">{v.gender}</span></span>
+                  <Orb name={v.name} className="h-8 w-8 text-xs" /><span className="min-w-0"><span className="flex items-center gap-1.5 text-[13px] font-medium">{v.name}{v.recommended && <span className="rounded-full bg-accent-soft px-1.5 text-[10px] font-semibold text-accent">★ Recommended</span>}</span><span className="block text-[11px] text-soft">{v.gender}</span></span>
                 </button>))}
             </div>
           </div>
           <div><div className="mb-2 text-[13px] font-medium">Language</div>
-            <div className="flex gap-1 rounded-xl bg-muted p-1">{d?.languages.map((l) => <button key={l.code} type="button" className={seg(lang === l.code)} onClick={() => setLang(l.code)}>{l.name}</button>)}</div></div>
+            <div className="flex flex-wrap gap-1.5">{d?.languages.map((l) => <button key={l.code} type="button" aria-pressed={lang === l.code} className={cn('rounded-full border px-3 py-1 text-[13px] font-medium transition', lang === l.code ? 'border-ink bg-ink text-surface' : 'text-soft hover:bg-muted hover:text-ink')} onClick={() => setLang(l.code)}>{l.name}</button>)}</div></div>
           <div><div className="mb-2 text-[13px] font-medium">Style</div>
             <div className="flex gap-1 rounded-xl bg-muted p-1">{([['chat', 'Conversational'], ['read', 'Narration']] as const).map(([k, l]) => <button key={k} type="button" className={seg(mode === k)} onClick={() => setMode(k)}>{l}</button>)}</div>
             <p className="mt-1.5 text-xs text-soft">{mode === 'chat' ? 'Natural pauses and small fillers, like a person talking.' : 'A clean, even reading of the text.'}</p></div>
@@ -201,7 +201,7 @@ export function ApiVoicesPage() {
     } catch (e) { say(e) } finally { setLoading(null) }
   }
   const d = info.data
-  const list = (d?.voices ?? []).filter((v) => gender === 'All' || v.gender === gender)
+  const list = (d?.voices ?? []).filter((v) => gender === 'All' || v.gender === gender) // the server already puts recommended voices first
   return (
     <>
       <PageHeader title="Voices" subtitle="Every Swarvo TTS 3 voice. The name is what you send as &quot;voice&quot; in the API." />
@@ -211,7 +211,7 @@ export function ApiVoicesPage() {
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{list.map((v) => (
           <Card key={v.id} className="flex items-center gap-3 p-4">
             <Orb name={v.name} className="h-11 w-11" />
-            <div className="min-w-0 flex-1"><div className="text-sm font-semibold">{v.name}</div><div className="truncate text-xs text-soft">{[v.gender, v.description].filter(Boolean).join(' · ')}</div></div>
+            <div className="min-w-0 flex-1"><div className="flex items-center gap-1.5 text-sm font-semibold">{v.name}{v.recommended && <Badge tone="accent">★ Recommended</Badge>}</div><div className="truncate text-xs text-soft">{[v.gender, v.description].filter(Boolean).join(' · ')}</div></div>
             <Button size="sm" variant="ghost" aria-label={`Listen to ${v.name}`} disabled={!d?.available || loading === v.id} onClick={() => play(v)}>{loading === v.id ? <Loader2 size={15} className="animate-spin" /> : <Play size={15} />}</Button>
             <Button size="sm" onClick={() => nav(`/swarvo-api/text-to-speech?voice=${encodeURIComponent(v.name)}`)}>Use</Button>
           </Card>))}</div>)}
