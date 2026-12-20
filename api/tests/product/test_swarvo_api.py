@@ -189,3 +189,18 @@ async def test_a_stream_that_fails_before_any_audio_is_a_clean_error(client):
     raw = (await client.post("/product/swarvo-api/keys", json={"name": "s"}, headers=h)).json()["key"]
     r = await client.post("/public/tts/stream", json=SAY, headers={"Authorization": f"Bearer {raw}"})
     assert r.status_code == 502 and r.json()["detail"]["code"] == "tts_unavailable"
+
+
+async def test_every_service_language_is_accepted_and_the_openai_format_works(client):
+    from api.product import models_config
+
+    assert set(swarvo_api.LANGS) == {"hi", "en", "bn", "ta", "te", "mr", "gu", "kn", "ml", "pa", "or", "as"}
+    assert models_config.swarvo_language(["Tamil", "English"], "hi") == "ta" and models_config.swarvo_language(["Urdu"], "hi") == "hi" and models_config.swarvo_language(None, "hi") == "hi"
+    h = await person(client)
+    raw = (await client.post("/product/swarvo-api/keys", json={"name": "o"}, headers=h)).json()["key"]
+    kh = {"Authorization": f"Bearer {raw}"}
+    voices = (await client.get("/public/tts/voices", headers=kh)).json()["voices"]
+    r = await client.post("/public/audio/speech", json={"model": "swarvo-tts-3", "input": "வணக்கம்", "voice": voices[0].lower(), "response_format": "wav", "language": "ta", "speed": 3}, headers=kh)
+    assert r.status_code == 200 and r.content[:4] == b"RIFF"
+    bad = await client.post("/public/audio/speech", json={"input": "hi", "voice": voices[0], "response_format": "mp3"}, headers=kh)
+    assert bad.status_code == 400 and bad.json()["detail"]["code"] == "unsupported_format"

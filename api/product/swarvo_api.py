@@ -25,7 +25,7 @@ log = logging.getLogger(__name__)
 
 KEY = "swarvo_api_pricing"
 IST = timezone(timedelta(hours=5, minutes=30))
-LANGS = {"hi": "Hindi", "en": "English"}
+LANGS = models_config.SWARVO_LANGS
 
 
 class Step(BaseModel):

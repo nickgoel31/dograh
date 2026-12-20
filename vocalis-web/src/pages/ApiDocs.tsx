@@ -12,7 +12,7 @@ const base = () => (API_URL.startsWith('http') ? API_URL : `${window.location.or
 
 const NAV = [
   { group: 'Getting started', items: [['introduction', 'Introduction'], ['quickstart', 'Quickstart'], ['authentication', 'Authentication']] },
-  { group: 'Text to speech', items: [['create-speech', 'Create speech'], ['stream-speech', 'Stream speech'], ['list-voices', 'List voices']] },
+  { group: 'Text to speech', items: [['create-speech', 'Create speech'], ['stream-speech', 'Stream speech'], ['languages', 'Languages'], ['openai', 'OpenAI format'], ['list-voices', 'List voices']] },
   { group: 'Agents and calls', items: [['whoami', 'Who am I'], ['list-agents', 'List agents'], ['list-calls', 'List calls'], ['get-call', 'Get a call']] },
   { group: 'Reference', items: [['errors', 'Errors'], ['limits', 'Rate limits'], ['billing', 'Billing'], ['webhooks', 'Webhooks']] },
 ]
@@ -80,6 +80,14 @@ const streamSpeech = () => ({
   'Node.js': `const res = await fetch("${base()}/public/tts/stream", {\n  method: "POST",\n  headers: {\n    Authorization: \`Bearer \${process.env.SWARVO_API_KEY}\`,\n    "Content-Type": "application/json",\n  },\n  body: JSON.stringify({ text: "Namaste! Aaj main aapki kaise madad kar sakti hoon?", voice: "Ahana", lang: "hi" }),\n});\nif (!res.ok) throw new Error(await res.text());\n\nfor await (const chunk of res.body) {\n  play(chunk); // 16-bit mono PCM at 24000 Hz\n}`,
 })
 
+const openai = () => ({
+  Python: `from openai import OpenAI\n\nclient = OpenAI(\n    api_key="sk_tts_xxxxxxxx",  # your Swarvo key\n    base_url="${base()}/public",\n)\n\nwith client.audio.speech.with_streaming_response.create(\n    model="swarvo-tts-3",\n    voice="Ahana",\n    input="Namaste! Aaj main aapki kaise madad kar sakti hoon?",\n    response_format="wav",  # "wav" = finished file, "pcm" = live audio\n    extra_body={"language": "hi"},\n) as response:\n    response.stream_to_file("speech.wav")`,
+  'Node.js': `import OpenAI from "openai";\nimport { writeFile } from "node:fs/promises";\n\nconst client = new OpenAI({\n  apiKey: process.env.SWARVO_API_KEY,\n  baseURL: "${base()}/public",\n});\n\nconst res = await client.audio.speech.create({\n  model: "swarvo-tts-3",\n  voice: "Ahana",\n  input: "Namaste! Aaj main aapki kaise madad kar sakti hoon?",\n  response_format: "wav",\n  language: "hi", // extra Swarvo field\n});\nawait writeFile("speech.wav", Buffer.from(await res.arrayBuffer()));`,
+  cURL: `curl -X POST "${base()}/public/audio/speech" \\\n  -H "Authorization: Bearer $SWARVO_API_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d '{\n    "model": "swarvo-tts-3",\n    "voice": "Ahana",\n    "input": "Namaste! Aaj main aapki kaise madad kar sakti hoon?",\n    "response_format": "wav",\n    "language": "hi"\n  }' \\\n  --fail --output speech.wav`,
+})
+
+const LANGUAGES: [string, string][] = [['hi', 'Hindi'], ['en', 'English'], ['bn', 'Bengali'], ['ta', 'Tamil'], ['te', 'Telugu'], ['mr', 'Marathi'], ['gu', 'Gujarati'], ['kn', 'Kannada'], ['ml', 'Malayalam'], ['pa', 'Punjabi'], ['or', 'Odia'], ['as', 'Assamese']]
+
 const ERRORS: [string, string, string][] = [
   ['400', 'empty_text', 'The text is only whitespace.'],
   ['400', 'bad_choice', 'Unknown voice, language or mode.'],
@@ -146,7 +154,7 @@ export function ApiDocsPage() {
             <Params title="Body" rows={[
               ['text', 'string', 'required', 'The text to speak. 1 to 1,000 characters. Split longer text into several requests.'],
               ['voice', 'string', 'required', <>A voice name from <button type="button" onClick={() => go('list-voices')} className="text-accent hover:underline">List voices</button>, for example <C>Ahana</C>. Case sensitive.</>],
-              ['lang', 'string', 'optional', <><C>hi</C> for Hindi or <C>en</C> for English. Default <C>hi</C>.</>],
+              ['lang', 'string', 'optional', <>A language code, for example <C>hi</C> or <C>ta</C>. See <button type="button" onClick={() => go('languages')} className="text-accent hover:underline">Languages</button> for all 12. Default <C>hi</C>.</>],
               ['mode', 'string', 'optional', <><C>chat</C> for conversational delivery with natural pauses, or <C>read</C> for even narration. Default <C>chat</C>.</>],
               ['speed', 'number', 'optional', <>Playback speed from <C>0.7</C> to <C>1.5</C>. Default <C>1.0</C>.</>],
             ]} />
@@ -172,11 +180,38 @@ export function ApiDocsPage() {
             <p><strong>Errors.</strong> Problems found before audio starts (bad key, bad voice, low balance, engine unavailable) come back as a normal error with the same codes as Create speech. Once audio is flowing, a failure simply ends the stream early.</p>
           </Section>
 
+          <Section id="languages" title="Languages">
+            <p>Swarvo TTS 3 speaks 12 languages. Pass the code as <C>lang</C> (or <C>language</C> in the OpenAI format) on any speech request. The language and the voice are chosen separately; try a few voices to find the one you like best in each language. In the app, an agent speaks the first language you pick for it on its Voice tab, so a Tamil agent talks in Tamil.</p>
+            <div className="overflow-hidden rounded-xl border">
+              <table className="w-full text-left text-sm">
+                <thead className="bg-muted/50"><tr><th className="px-4 py-2 font-medium">Code</th><th className="px-4 py-2 font-medium">Language</th></tr></thead>
+                <tbody className="divide-y">{LANGUAGES.map(([c, n]) => <tr key={c}><td className="px-4 py-2"><C>{c}</C></td><td className="px-4 py-2">{n}</td></tr>)}</tbody>
+              </table>
+            </div>
+            <p>Write the text in the language's own script (Devanagari for Hindi, Tamil script for Tamil, and so on) for the most natural result. Mixing a language with English words in Latin letters works too. The list is also returned by <button type="button" onClick={() => go('list-voices')} className="text-accent hover:underline">List voices</button>.</p>
+          </Section>
+
+          <Section id="openai" title="OpenAI format">
+            <Endpoint method="POST" path="/public/audio/speech" />
+            <p>The same speech, in the shape of OpenAI's text-to-speech API, so code written for OpenAI works by changing two settings: the <C>base_url</C> and the key. Use your <C>sk_tts_</C> key and set the base URL to <C>{base()}/public</C>.</p>
+            <Params title="Body" rows={[
+              ['model', 'string', 'optional', <>Accepted for compatibility. Use <C>swarvo-tts-3</C>.</>],
+              ['input', 'string', 'required', 'The text to speak. 1 to 1,000 characters.'],
+              ['voice', 'string', 'required', <>A Swarvo voice name such as <C>Ahana</C>. Not case sensitive here. OpenAI's own names (alloy, nova...) are not available.</>],
+              ['response_format', 'string', 'optional', <><C>wav</C> returns the finished file (default). <C>pcm</C> streams raw 16-bit mono 24000 Hz audio while it is made, like Stream speech. mp3, opus, aac and flac are not offered, and OpenAI's SDK defaults to mp3, so always set this.</>],
+              ['speed', 'number', 'optional', <>0.7 to 1.5. Values outside are clamped. Default <C>1.0</C>.</>],
+              ['language', 'string', 'optional', <>Swarvo extra: a code from <button type="button" onClick={() => go('languages')} className="text-accent hover:underline">Languages</button>. Default <C>hi</C>. In the OpenAI SDKs pass it with <C>extra_body</C> (Python) or as an extra field (Node).</>],
+              ['mode', 'string', 'optional', <>Swarvo extra: <C>chat</C> (natural pauses, default) or <C>read</C> (even narration).</>],
+            ]} />
+            <Samples items={openai()} />
+            <p>Billing, the 1,000-character limit, rate limits and errors are the same as Create speech. Fields OpenAI has that we don't use (such as <C>instructions</C>) are ignored.</p>
+          </Section>
+
           <Section id="list-voices" title="List voices">
             <Endpoint method="GET" path="/public/tts/voices" />
             <p>Returns the voice names and language codes accepted by Create speech. Requires an <C>sk_tts_</C> key. You can also <Link to="/swarvo-api/voices" className="text-accent hover:underline">listen to the voices</Link>.</p>
             <Samples items={get('/public/tts/voices', 'sk_tts_xxxxxxxx')} />
-            <CodeBlock json code={`{\n  "voices": ["Abhay", "Ahana", "Akshat", "..."],\n  "languages": [\n    { "code": "hi", "name": "Hindi" },\n    { "code": "en", "name": "English" }\n  ]\n}`} />
+            <CodeBlock json code={`{\n  "voices": ["Abhay", "Ahana", "Akshat", "..."],\n  "languages": [\n    { "code": "hi", "name": "Hindi" },\n    { "code": "en", "name": "English" },\n    { "code": "bn", "name": "Bengali" },\n    "..."\n  ]\n}`} />
           </Section>
 
           <Section id="whoami" title="Who am I">

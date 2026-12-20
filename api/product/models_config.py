@@ -121,6 +121,19 @@ async def ensure_org_profiles(session: AsyncSession, *org_ids: int) -> bool:
     return ok
 
 
+# The languages the swarvo-tts service speaks (its code and name), and what an agent's chosen language names map to.
+SWARVO_LANGS = {"hi": "Hindi", "en": "English", "bn": "Bengali", "ta": "Tamil", "te": "Telugu", "mr": "Marathi", "gu": "Gujarati", "kn": "Kannada", "ml": "Malayalam", "pa": "Punjabi", "or": "Odia", "as": "Assamese"}
+
+
+def swarvo_language(chosen: list[str] | None, default: str) -> str:
+    """The language code swarvo-tts should speak for an agent: its first chosen language the service has, else the voice's own."""
+    names = {n.lower(): c for c, n in SWARVO_LANGS.items()}
+    for n in chosen or []:
+        if str(n).lower() in names:
+            return names[str(n).lower()]
+    return default
+
+
 async def build_overrides(session: AsyncSession, *, brain: str, voice_id: str | None, style: dict | None = None, swarvo_ok: bool = True) -> dict | None:
     """Self-contained per-agent overrides, or None when the default profile already fits."""
     base = await default_profile(session)
@@ -143,7 +156,7 @@ async def build_overrides(session: AsyncSession, *, brain: str, voice_id: str | 
         elif voice.engine == "plivo":
             tts["language"] = voice.tts["lang"]  # a Koyal voice speaks one language
         else:
-            tts["language"] = voice.tts.get("lang", tts.get("language", "hi"))
+            tts["language"] = swarvo_language((style or {}).get("languages"), voice.tts.get("lang", tts.get("language", "hi")))
             tts.pop("speed", None)  # no speed is ever sent to swarvo-tts: any change from 1.0 is signal-processed by the service (echo and slower)
             if (style or {}).get("tts_mode"):
                 tts["mode"] = style["tts_mode"]

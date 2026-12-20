@@ -160,6 +160,35 @@ async def tts_stream(body: TtsBody, request: Request, ctx: Ctx = Depends(tts_key
                              headers={"X-Sample-Rate": "24000", "X-Channels": "1", "X-Sample-Format": "s16le", "Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 
 
+class OpenAISpeech(BaseModel):
+    """The OpenAI text-to-speech request, so the OpenAI SDKs work with base_url set to .../public. `language` and `mode` are our extras."""
+    model: str = "swarvo-tts-3"
+    input: str = Field(min_length=1, max_length=1000)
+    voice: str = Field(min_length=1, max_length=40)
+    response_format: str = "wav"
+    speed: float = 1.0
+    language: str = "hi"
+    mode: str = "chat"
+
+
+@router.post("/audio/speech")
+async def openai_speech(body: OpenAISpeech, request: Request, ctx: Ctx = Depends(tts_key_ctx)):
+    """OpenAI-compatible speech. `wav` returns the finished file; `pcm` streams raw 16-bit mono 24 kHz audio while it is made."""
+    names = {n.lower(): n for n in swarvo_api.voice_names()}
+    voice = names.get(body.voice.strip().lower(), body.voice)
+    fields = dict(text=body.input, voice=voice, lang=body.language, mode=body.mode, speed=min(1.5, max(0.7, body.speed)), source="api", key_id=request.state.api_key.id)
+    fmt = body.response_format.lower()
+    if fmt == "wav":
+        audio, seconds, cost = await swarvo_api.speak(ctx.session, ctx.workspace, **fields)
+        return Response(audio, media_type="audio/wav", headers={"X-Audio-Seconds": f"{seconds:g}", "X-Cost": f"{cost:g}"})
+    if fmt == "pcm":
+        from fastapi.responses import StreamingResponse
+
+        pieces = await swarvo_api.speak_stream(ctx.session, ctx.workspace, **fields)
+        return StreamingResponse(pieces, media_type="audio/pcm", headers={"X-Sample-Rate": "24000", "Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+    raise product_error(400, "unsupported_format", "Use response_format \"wav\" (a finished file) or \"pcm\" (live audio). mp3, opus, aac and flac are not offered.")
+
+
 @router.get("/tts/voices")
 async def tts_voices(ctx: Ctx = Depends(tts_key_ctx)):
     return {"voices": sorted(swarvo_api.voice_names()), "languages": [{"code": c, "name": n} for c, n in swarvo_api.LANGS.items()]}
