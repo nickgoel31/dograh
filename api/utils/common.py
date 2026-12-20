@@ -191,10 +191,15 @@ async def get_public_request_url(request: Request) -> str:
     parsed_backend = urlparse(backend_endpoint)
     parsed_request = urlparse(str(request.url))
 
+    # Prefer the host the caller actually used (forwarded by the proxies in front of us): providers sign the exact URL
+    # they called, and we answer on more than one address (app./old./a company's own domain).
+    host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").split(",")[0].strip()
+    if not host or host.startswith(("127.", "localhost", "0.0.0.0", "[::1]")):
+        host = parsed_backend.netloc
     external_url = urlunparse(
         (
             parsed_backend.scheme,
-            parsed_backend.netloc,
+            host,
             parsed_request.path,
             parsed_request.params,
             parsed_request.query,
