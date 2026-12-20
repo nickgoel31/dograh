@@ -15,10 +15,28 @@
 	}
 }
 
-# Our own addresses: the Let's Encrypt certificate certbot already renews.
-swarvoai.com, *.swarvoai.com {
+(our_cert) {
 	tls /le/live/app.swarvoai.com/fullchain.pem /le/live/app.swarvoai.com/privkey.pem
+}
+
+# The new app: the front page opens it, everything else passes straight through.
+app.swarvoai.com {
+	import our_cert
+	@home path /
+	redir @home /new/ 302
 	import to_nginx
+}
+
+# The old app, as it always was.
+old.swarvoai.com {
+	import our_cert
+	import to_nginx
+}
+
+# Any other address of ours has nothing hosted: show nothing.
+swarvoai.com, *.swarvoai.com {
+	import our_cert
+	respond "" 404
 }
 
 # Company domains: certificate on first visit, only if the app says the domain is switched on.
@@ -26,6 +44,8 @@ https:// {
 	tls {
 		on_demand
 	}
+	@home path /
+	redir @home /new/ 302
 	import to_nginx
 }
 

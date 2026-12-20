@@ -1,4 +1,5 @@
 import * as React from 'react'
+import { useBrandIdentity } from '@/components/SiteBrand'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { toast } from 'sonner'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -24,6 +25,7 @@ const perUnit = (pulse: number, perMin: number) => (pulse === 30 ? `${rate(perMi
 
 /* ---------------- overview ---------------- */
 export function IvrOverviewPage() {
+  const onCompany = useBrandIdentity().reseller
   const sees = useSees()
   const qc = useQueryClient()
   const nav = useNavigate()
@@ -51,7 +53,7 @@ export function IvrOverviewPage() {
   const o = stats.data?.outcomes ?? {}
   return (
     <>
-      <PageHeader title="Swarvo IVR" subtitle="Phone menus that answer every call: press 1 for sales, 2 for support, or let an AI agent take over." actions={<><input ref={fileRef} type="file" accept="application/json,.json" className="hidden" onChange={(e) => importFile(e.target.files?.[0] ?? null)} /><Button onClick={() => fileRef.current?.click()}>Import JSON</Button><Button variant="primary" onClick={() => setOpen(true)}><Plus size={15} />New menu</Button></>} />
+      <PageHeader title={onCompany ? 'IVR' : 'Swarvo IVR'} subtitle="Phone menus that answer every call: press 1 for sales, 2 for support, or let an AI agent take over." actions={<><input ref={fileRef} type="file" accept="application/json,.json" className="hidden" onChange={(e) => importFile(e.target.files?.[0] ?? null)} /><Button onClick={() => fileRef.current?.click()}>Import JSON</Button><Button variant="primary" onClick={() => setOpen(true)}><Plus size={15} />New menu</Button></>} />
       <div className="mb-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard label="Menus" value={stats.data?.menus ?? 0} loading={stats.isPending} />
         <StatCard label="Calls answered" value={stats.data?.calls ?? 0} loading={stats.isPending} />
@@ -317,7 +319,7 @@ function SettingsPanel({ s, onChange, locked, ivrId }: { s: IvrSettings; onChang
       </div>
       </Section>
       <Section icon={Wallet} title="Billing" hint={s.pulse === 30 ? 'Per 30 seconds' : 'Per minute'} open={false}>
-      <Field label={locked ? 'How you are billed (set by Swarvo for your account)' : 'How you are billed'}>
+      <Field label={locked ? 'How you are billed (set for your account)' : 'How you are billed'}>
         <div className="grid gap-2 sm:grid-cols-2">
           {([60, 30] as const).map((p) => (
             <button key={p} type="button" disabled={locked} onClick={() => onChange({ pulse: p })} aria-pressed={s.pulse === p} className={cn('rounded-xl border p-3 text-left text-sm transition', s.pulse === p ? 'border-accent bg-accent-soft' : 'hover:bg-muted/40')}>

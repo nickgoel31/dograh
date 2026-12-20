@@ -31,10 +31,10 @@ export function SearchPill({ value, onChange, placeholder = 'Search', label, cla
 
 export function PageHeader({ title, subtitle, actions }: { title: string; subtitle?: string; actions?: React.ReactNode }) {
   return (
-    <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
+    <div className="mb-9 flex flex-wrap items-end justify-between gap-4">
       <div>
-        <h1 className="text-[28px] font-semibold leading-tight tracking-[-0.03em]">{title}</h1>
-        {subtitle && <p className="mt-1.5 max-w-2xl text-[15px] text-soft">{subtitle}</p>}
+        <h1 className="text-[34px] font-bold leading-[1.1] tracking-[-0.035em]">{title}</h1>
+        {subtitle && <p className="mt-2 max-w-2xl text-[15px] leading-relaxed text-soft">{subtitle}</p>}
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
     </div>

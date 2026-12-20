@@ -36,5 +36,6 @@ export const resellerApi = {
   usePayment: (provider: string) => http<PayState>(`/reseller/payments/${provider}/activate`, { method: 'POST' }),
   pausePayment: (provider: string) => http<PayState>(`/reseller/payments/${provider}/pause`, { method: 'POST' }),
   removePayment: (provider: string) => http<PayState>(`/reseller/payments/${provider}`, { method: 'DELETE' }),
+  adjustWallet: (id: string, b: { money?: number; minutes?: number; note: string }) => http<{ balance: number; minutes: number }>(`/reseller/customers/${id}/wallet`, { method: 'POST', json: b }),
   setRate: (id: string, rate: number) => http<{ id: string; rate: number }>(`/reseller/customers/${id}/rate`, { method: 'PUT', json: { rate } }),
 }

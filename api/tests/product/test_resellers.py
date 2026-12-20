@@ -247,3 +247,22 @@ async def test_a_customers_ivr_call_is_billed_at_the_companys_price_and_the_comp
         call = (await s.execute(select(product_models.ProductIvrCallModel))).scalar_one()
         assert call.minutes == 1.0 and call.amount == 3.0  # the customer pays the company's 3 a minute
     assert "ivrw:%d" % call.id in client.wallet.keys  # and the company is debited the standard IVR price
+
+
+@pytest.mark.asyncio
+async def test_a_company_adds_and_removes_money_and_minutes_for_its_own_customers_only(client):
+    h, pub, pid, org, admin = await _live_reseller(client)
+    me = (await client.post("/product/auth/signup", json={"email": "cust@shop.com", "password": "password123", "name": "Cy"}, headers=SITE)).json()
+    cid = me["current_workspace"]["id"]
+    url = f"/product/reseller/customers/{cid}/wallet"
+    out = await client.post(url, json={"money": 50, "minutes": 10, "note": "welcome gift"}, headers=_as(h, pub))
+    assert out.status_code == 200, out.text
+    assert out.json()["balance"] == 50.0 and out.json()["minutes"] == 10.0
+    out = (await client.post(url, json={"money": -20, "minutes": -4, "note": "correction"}, headers=_as(h, pub))).json()
+    assert out.get("balance") == 30.0 and out.get("minutes") == 6.0, out
+    assert (await client.post(url, json={"money": -500, "note": "too much"}, headers=_as(h, pub))).json()["detail"]["code"] == "not_enough_money"
+    assert (await client.post(url, json={"minutes": -99, "note": "too many"}, headers=_as(h, pub))).json()["detail"]["code"] == "not_enough_minutes"
+    assert (await client.post(url, json={"note": "nothing"}, headers=_as(h, pub))).json()["detail"]["code"] == "zero_amount"
+    # someone else's account is not theirs to touch
+    h2, pub2, *_ = await _workspace(client, "other@acme.com")
+    assert (await client.post(f"/product/reseller/customers/{pub2}/wallet", json={"money": 5, "note": "sneaky"}, headers=_as(h, pub))).status_code == 404

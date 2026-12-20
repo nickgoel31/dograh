@@ -1,4 +1,5 @@
 import * as React from 'react'
+import { useBrandIdentity } from '@/components/SiteBrand'
 import * as DialogP from '@radix-ui/react-dialog'
 import { useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
@@ -141,6 +142,7 @@ export function GetStarted() {
     try { upsert(toAgent(await agentsApi.publish(agentId))); toast.success('Your agent is live'); finish(`/numbers`) } catch (e) { toast.error(e instanceof Error ? e.message : 'We could not put it live yet. Open the agent to see what is missing.') } finally { setBusy(false) }
   }
 
+  const brandName = useBrandIdentity().name
   const bonus = welcome.data && welcome.data.bonus > 0 ? welcome.data : null
   return (
     <DialogP.Root open={open} onOpenChange={(o) => { if (!o) close() }}>
@@ -178,7 +180,7 @@ export function GetStarted() {
             <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-4 pt-3 md:px-8">
               {step === 0 && (
                 <div>
-                  <DialogP.Title className="text-[26px] font-semibold tracking-[-0.02em]">{bonus ? `Welcome! ${money(bonus.bonus)} is on us` : 'Welcome to Swarvo AI'}</DialogP.Title>
+                  <DialogP.Title className="text-[26px] font-semibold tracking-[-0.02em]">{bonus ? `Welcome! ${money(bonus.bonus)} is on us` : `Welcome to ${brandName}`}</DialogP.Title>
                   <p className="mt-2 max-w-lg text-[15px] text-soft">{bonus ? `We added ${money(bonus.bonus)} to your wallet, about ${Math.floor(bonus.minutes_available).toLocaleString('en-IN')} minutes of calls. No card needed. ` : ''}Let's build an agent that answers your calls. Answer a few quick questions and you can talk to it right away.</p>
                   <div className="mt-6 grid gap-3 sm:grid-cols-3">
                     {[{ i: <Sparkles size={18} />, t: 'Tell us about you', d: 'Your business and what callers ask.' }, { i: <Mic size={18} />, t: 'Pick a voice', d: 'Hear it before you choose.' }, { i: <Rocket size={18} />, t: 'Talk to it', d: 'Then go live when you are ready.' }].map((c) => (

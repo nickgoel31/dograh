@@ -26,7 +26,7 @@ export const Button = React.forwardRef<HTMLButtonElement, React.ButtonHTMLAttrib
 
 /* ---------- Card / Badge ---------- */
 export const Card = ({ className, ...p }: React.HTMLAttributes<HTMLDivElement>) => (
-  <div className={cn('rounded-2xl border border-line bg-surface', className)} {...p} />
+  <div className={cn('rounded-2xl border border-line bg-surface shadow-[0_1px_2px_hsl(var(--shadow)/.04)]', className)} {...p} />
 )
 const tones = {
   gray: 'bg-muted text-soft ring-1 ring-inset ring-line', green: 'bg-ok/10 text-ok ring-1 ring-inset ring-ok/20', orange: 'bg-warn/10 text-warn ring-1 ring-inset ring-warn/25', red: 'bg-bad/10 text-bad ring-1 ring-inset ring-bad/20', accent: 'bg-accent-soft text-accent ring-1 ring-inset ring-accent/20',
@@ -79,10 +79,10 @@ export const Chip = ({ active, onClick, children }: { active?: boolean; onClick?
 /* ---------- Tabs ---------- */
 export const Tabs = TabsP.Root
 export const TabsList = ({ className, ...p }: TabsP.TabsListProps) => (
-  <TabsP.List className={cn('mb-6 flex max-w-full flex-wrap gap-2', className)} {...p} />
+  <TabsP.List className={cn('mb-6 inline-flex max-w-full flex-wrap gap-1 rounded-full border border-line bg-muted/70 p-1', className)} {...p} />
 )
 export const Tab = ({ className, ...p }: TabsP.TabsTriggerProps) => (
-  <TabsP.Trigger className={cn('whitespace-nowrap rounded-full border bg-surface px-4 py-1.5 text-[13px] font-medium text-soft transition duration-150 hover:bg-muted hover:text-ink data-[state=active]:border-ink data-[state=active]:bg-ink data-[state=active]:text-surface', className)} {...p} />
+  <TabsP.Trigger className={cn('whitespace-nowrap rounded-full px-4 py-1.5 text-[13px] font-medium text-soft transition duration-150 hover:text-ink data-[state=active]:bg-surface data-[state=active]:font-semibold data-[state=active]:text-ink data-[state=active]:shadow-[0_1px_2px_hsl(var(--shadow)/.10),0_0_0_1px_hsl(var(--line))]', className)} {...p} />
 )
 export const TabPanel = TabsP.Content
 

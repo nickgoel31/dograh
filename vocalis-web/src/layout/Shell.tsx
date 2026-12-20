@@ -95,6 +95,9 @@ export const productOf = (path: string): 'voice' | 'chat' | 'api' | 'ivr' | null
   return null
 }
 const bottom = [{ to: '/settings', label: 'Settings', icon: Settings }, { to: '/help', label: 'Help', icon: HelpCircle }]
+/** On a company's own site the customer only has Voice Agents and IVR, with no Swarvo name anywhere and no Help page of ours. */
+const COMPANY_PRODUCTS = ['voice', 'ivr']
+const companyLabel = (label: string) => label.replace(/^Swarvo /, '')
 const demoWorkspaces = ['Sunrise Dental', 'GlowUp Salon']
 
 /** A small soft two-colour gradient tile, used for the organization, wallet and profile icons. */
@@ -138,9 +141,26 @@ function NavItem({ to, label, icon: Icon, collapsed, onClick }: (typeof main)[nu
   }
   return (
     <NavLink to={to} end={to === '/'} onClick={onClick} title={collapsed ? label : undefined}
-      className={({ isActive }) => cn('flex items-center gap-3 rounded-[10px] px-3 py-2 text-[13px] font-medium transition duration-150', isActive ? 'bg-[hsl(228_22%_93%)] text-ink dark:bg-[#262628] dark:text-white' : 'text-soft hover:bg-muted/60 hover:text-ink')}>
-      {({ isActive }) => <><Icon size={16} strokeWidth={1.75} className={cn('shrink-0', isActive && 'text-[#3b5bdb]')} />{!collapsed && label}</>}
+      className={({ isActive }) => cn('flex items-center gap-3 rounded-xl px-3 py-2.5 text-[13.5px] font-medium transition duration-150', isActive ? 'nav-active text-ink dark:text-white' : 'text-soft hover:bg-surface/70 hover:text-ink')}>
+      {({ isActive }) => <><Icon size={16} strokeWidth={1.75} className={cn('shrink-0', isActive && 'text-accent')} />{!collapsed && label}</>}
     </NavLink>
+  )
+}
+
+/** The balance card at the bottom of the sidebar. */
+function BalanceCard() {
+  const sees = useSees()
+  const nav = useNavigate()
+  const q = useQuery({ queryKey: ['wallet-chip'], queryFn: () => http<{ balance: number; minutes_available: number; currency: string; low_balance: boolean }>('/billing/wallet'), enabled: !USE_MOCKS && sees.wallet, refetchInterval: 60000 })
+  const w = USE_MOCKS ? { balance: 1240, minutes_available: 206, currency: 'INR', low_balance: false } : q.data
+  if (!w || !sees.wallet) return null
+  return (
+    <div className="balance-card rounded-2xl p-4">
+      <div className="text-[12.5px] text-white/65">Credit balance</div>
+      <div className="num mt-1 text-[26px] font-bold leading-none tracking-tight">{money(w.balance)}</div>
+      <div className="mt-1.5 text-[12.5px] text-white/65">{w.low_balance ? 'Low balance, top up soon' : `About ${Math.floor(w.minutes_available).toLocaleString('en-IN')} minutes left`}</div>
+      <button onClick={() => nav('/billing')} className="mt-3.5 w-full rounded-xl bg-white py-2 text-[13.5px] font-semibold text-[#0d1124] transition hover:bg-white/90">Top up credit</button>
+    </div>
   )
 }
 
@@ -149,9 +169,12 @@ function SidebarBody({ collapsed, close }: { collapsed: boolean; close?: () => v
   const pixels = useQuery({ queryKey: ['pixels'], queryFn: pixelsApi.list, enabled: !USE_MOCKS, staleTime: 60000 })
   const nav = useNavigate()
   const { data: me } = useMe()
-  const allowed = me?.current_workspace?.products ?? ['voice', 'chat', 'ivr', 'api']
-  const platforms = PLATFORMS.filter((x) => allowed.includes(x.id))
-  const here = PLATFORMS.find((x) => x.id === platform) ?? PLATFORMS[0]
+  const company = !!me?.branding?.reseller
+  const allowed = (me?.current_workspace?.products ?? ['voice', 'chat', 'ivr', 'api']).filter((x) => !company || COMPANY_PRODUCTS.includes(x))
+  const named = (x: (typeof PLATFORMS)[number]) => (company ? { ...x, label: companyLabel(x.label) } : x)
+  const platforms = PLATFORMS.filter((x) => allowed.includes(x.id)).map(named)
+  const here = named(PLATFORMS.find((x) => x.id === platform && allowed.includes(x.id)) ?? PLATFORMS.find((x) => allowed.includes(x.id)) ?? PLATFORMS[0])
+  const bottomNav = company ? bottom.filter((n) => n.to !== '/help') : bottom
   const advancedOnly = new Set(['/developers', '/testing']) // shown only in Advanced view
   const deviceHides = new Set(['/numbers', '/campaigns', '/contacts', '/live', '/testing', '/developers']) // a Swarvo Pixel's account has no phone lines to manage
   const sees = useSees()
@@ -166,9 +189,9 @@ function SidebarBody({ collapsed, close }: { collapsed: boolean; close?: () => v
       {!collapsed && (
         <Menu>
           <MenuTrigger asChild>
-            <button className="flex w-full items-center gap-2.5 rounded-xl border border-line/80 bg-surface px-3 py-2 text-left text-sm transition hover:border-soft/40 hover:bg-muted">
-              <MeshBadge className="h-7 w-7 rounded-lg text-xs">{active.name[0]}</MeshBadge>
-              <span className="flex-1 truncate font-medium">{active.name}</span><ChevronsUpDown size={14} className="text-soft" />
+            <button className="flex w-full items-center gap-3 rounded-2xl border border-line/80 bg-surface px-3 py-2.5 text-left text-sm shadow-[0_1px_2px_hsl(var(--shadow)/.04)] transition hover:border-soft/40">
+              <MeshBadge className="h-9 w-9 rounded-xl text-sm">{active.name[0]}</MeshBadge>
+              <span className="min-w-0 flex-1"><span className="block truncate font-semibold leading-tight">{active.name}</span><span className="block truncate text-[11.5px] leading-tight text-soft">Workspace</span></span><ChevronsUpDown size={14} className="text-soft" />
             </button>
           </MenuTrigger>
           <MenuContent align="start" className="w-60">
@@ -182,13 +205,14 @@ function SidebarBody({ collapsed, close }: { collapsed: boolean; close?: () => v
           if (!shown.length) return null
           return (
             <div key={gi} className="flex flex-col gap-1">
-              {g.title && (collapsed ? <div className="my-2 h-px bg-line" /> : <div className="px-3 pb-1 pt-5 text-[12px] font-medium text-soft/70">{g.title}</div>)}
+              {g.title && (collapsed ? <div className="my-2 h-px bg-line" /> : <div className="px-3 pb-1.5 pt-6 text-[11px] font-semibold uppercase tracking-[0.12em] text-soft/60">{g.title}</div>)}
               {shown.map((n) => <NavItem key={n.to} {...n} collapsed={collapsed} onClick={close} />)}
             </div>
           )
         })}
-        <div className="mt-auto pt-4">{(me?.is_admin ? [{ to: '/admin', label: 'Admin', icon: Key }, ...bottom] : bottom).map((n) => <NavItem key={n.to} {...n} collapsed={collapsed} onClick={close} />)}</div>
+        <div className="mt-auto pt-4">{(me?.is_admin ? [{ to: '/admin', label: 'Admin', icon: Key }, ...bottomNav] : bottomNav).map((n) => <NavItem key={n.to} {...n} collapsed={collapsed} onClick={close} />)}</div>
       </nav>
+      {!collapsed && <BalanceCard />}
       {!collapsed && (
         <Menu>
           <MenuTrigger asChild>
@@ -260,7 +284,7 @@ function WalletChip() {
   if (!w || !sees.wallet) return null
   return (
     <button onClick={() => nav('/billing')} title="Your balance. Click to add money or see usage." aria-label="Wallet balance"
-      className="group hidden h-10 items-center gap-2.5 rounded-full border bg-surface py-1 pl-1 pr-1 transition hover:bg-muted sm:flex">
+      className="group hidden h-11 items-center gap-2.5 rounded-full border bg-surface py-1 pl-1 pr-1 shadow-[0_1px_2px_hsl(var(--shadow)/.04)] transition hover:bg-muted sm:flex">
       <MeshBadge className="h-8 w-8 rounded-full"><Wallet size={14} /></MeshBadge>
       <span className="flex flex-col items-start leading-none">
         <span className="num text-[13.5px] font-semibold tracking-tight">{money(w.balance)}</span>
@@ -268,7 +292,7 @@ function WalletChip() {
           {w.low_balance && <span className="h-1.5 w-1.5 rounded-full bg-warn" />}{w.low_balance ? 'Low balance' : `${Math.floor(w.minutes_available)} min left`}
         </span>
       </span>
-      <span className="ml-1 flex h-8 w-8 items-center justify-center rounded-full bg-muted text-ink transition group-hover:bg-ink group-hover:text-surface"><Plus size={14} /></span>
+      <span className="ml-1 flex h-8 items-center gap-1 rounded-full bg-ink px-3 text-[12.5px] font-semibold text-surface"><Plus size={12} />Add</span>
     </button>
   )
 }
@@ -284,11 +308,11 @@ function Topbar({ openNav }: { openNav: () => void }) {
   const initials = USE_MOCKS ? 'AS' : (me?.user.name || me?.user.email || '?').split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase()
   const nav = useNavigate()
   return (
-    <header className="sticky top-0 z-30 flex h-16 items-center gap-2 rounded-t-2xl border-b border-line/60 bg-surface/90 px-3 backdrop-blur sm:gap-3 md:px-6">
+    <header className="sticky top-0 z-30 flex h-[72px] items-center gap-2 rounded-t-[28px] border-b border-line/60 bg-surface/90 px-3 backdrop-blur sm:gap-3 md:px-6">
       <Button variant="ghost" size="icon" className="md:hidden" onClick={openNav} aria-label="Open menu"><MenuIcon size={18} /></Button>
       <Button variant="ghost" size="icon" className="hidden md:inline-flex" onClick={() => set({ collapsed: !collapsed })} aria-label="Collapse sidebar">{collapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}</Button>
       <div className="min-w-0 flex-1"><Breadcrumbs /></div>
-      <button onClick={() => set({ palette: true })} className="hidden h-10 items-center gap-2.5 rounded-xl border border-transparent bg-muted/70 px-3.5 text-sm text-soft transition hover:border-line hover:bg-muted sm:flex">
+      <button onClick={() => set({ palette: true })} className="hidden h-11 w-[300px] items-center gap-2.5 rounded-2xl border border-line/70 bg-surface px-4 text-sm text-soft shadow-[0_1px_2px_hsl(var(--shadow)/.03)] transition hover:border-line hover:bg-muted/60 sm:flex">
         <Search size={14} />Search<kbd className="ml-8 rounded-md border bg-surface px-1.5 py-0.5 text-[11px] font-medium">⌘K</kbd>
       </button>
       <Button variant="ghost" size="icon" className="sm:hidden" onClick={() => set({ palette: true })} aria-label="Search"><Search size={18} /></Button>
@@ -441,6 +465,10 @@ export default function Shell() {
     const cur = useUI.getState().platform
     if (!products.includes(cur)) { const first = PLATFORMS.find((x) => products.includes(x.id)); if (first) { set({ platform: first.id }); if (pathname === '/') nav(first.home, { replace: true }) } }
   }, [products, pathname, set, nav])
+  const onCompanySite = !!useMe().data?.branding?.reseller
+  React.useEffect(() => { // a company's customers only have Voice Agents and IVR: leave a remembered Chat or API platform
+    if (onCompanySite && !COMPANY_PRODUCTS.includes(useUI.getState().platform)) { set({ platform: 'voice' }); if (productOf(pathname) === 'chat' || productOf(pathname) === 'api') nav('/', { replace: true }) }
+  }, [onCompanySite, pathname, set, nav])
   const locked = !!products && (() => { const p = productOf(pathname); return !!p && !products.includes(p) })()
   React.useEffect(() => { set({ mobileNav: false }); document.getElementById('app-scroll')?.scrollTo(0, 0) }, [pathname, set])
   const meForMode = useMe().data
@@ -459,7 +487,7 @@ export default function Shell() {
             </>
           )}
         </AnimatePresence>
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-none border-line/70 app-panel md:rounded-2xl md:border">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-none border-line/70 app-panel md:rounded-[28px] md:border panel-shadow">
           <Topbar openNav={() => set({ mobileNav: true })} />
           <main id="app-scroll" className="min-h-0 flex-1 overflow-y-auto"><div className={cn('w-full', wide ? '' : 'mx-auto max-w-[1280px] px-4 py-6 pb-28 md:px-10 md:py-9')}>
             <AnimatePresence mode="wait">

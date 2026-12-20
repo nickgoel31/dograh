@@ -340,6 +340,13 @@ class FakeWallet:
             self.keys.add(key)
             self.minutes += minutes
 
+    async def remove_minutes(self, org_id, minutes, description):
+        from api.services.billing.wallet_service import WalletError
+
+        if minutes > self.minutes + 1e-9:
+            raise WalletError("not enough minutes")
+        self.minutes -= minutes
+
     async def charge(self, org_id, minutes, rate, description, key):
         if key in self.keys:
             return 0.0

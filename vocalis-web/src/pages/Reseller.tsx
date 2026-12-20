@@ -1,7 +1,7 @@
 import * as React from 'react'
 import { toast } from 'sonner'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Badge, Button, Card, Field, Input } from '@/components/ui'
+import { Badge, Button, Card, Dialog, Field, Input } from '@/components/ui'
 import { EmptyState, PageHeader, StatCard, TableSkeleton } from '@/components/shared'
 import { useMe } from '@/lib/useMe'
 import { ApiError } from '@/lib/api/http'
@@ -113,10 +113,44 @@ function Setup({ r, onDone }: { r: Reseller | null; onDone: () => void }) {
   )
 }
 
+/** Add or remove money or free minutes in one customer's wallet. */
+function WalletAdjust({ id, name, onClose }: { id: string; name: string; onClose: () => void }) {
+  const qc = useQueryClient()
+  const [what, setWhat] = React.useState<'money' | 'minutes'>('money')
+  const [sign, setSign] = React.useState<1 | -1>(1)
+  const [amount, setAmount] = React.useState('')
+  const [note, setNote] = React.useState('')
+  const [busy, setBusy] = React.useState(false)
+  const go = async () => {
+    const n = Number(amount)
+    if (!(n > 0)) return toast.error('Enter an amount above zero.')
+    if (note.trim().length < 3) return toast.error('Add a short note, like "welcome gift".')
+    setBusy(true)
+    try {
+      const r = await resellerApi.adjustWallet(id, { [what]: sign * n, note: note.trim() })
+      toast.success(`Done. Wallet now ${money(r.balance)} and ${Math.round(r.minutes)} free minutes.`)
+      qc.invalidateQueries({ queryKey: ['reseller-customers'] }); onClose()
+    } catch (e) { say(e) } finally { setBusy(false) }
+  }
+  const pick = (on: boolean) => `rounded-lg border px-3 py-1.5 text-sm ${on ? 'border-accent bg-accent/10 font-medium' : 'text-soft'}`
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()} title={`${name}'s wallet`} description="Give or take back money or free minutes. The customer's balance changes straight away.">
+      <div className="space-y-4">
+        <div className="flex gap-2"><button className={pick(what === 'money')} onClick={() => setWhat('money')}>Money (₹)</button><button className={pick(what === 'minutes')} onClick={() => setWhat('minutes')}>Free minutes</button></div>
+        <div className="flex gap-2"><button className={pick(sign === 1)} onClick={() => setSign(1)}>Add</button><button className={pick(sign === -1)} onClick={() => setSign(-1)}>Remove</button></div>
+        <Field label={what === 'money' ? 'Amount (₹)' : 'Minutes'}><Input type="number" min={0} step="any" value={amount} onChange={(e) => setAmount(e.target.value)} autoFocus /></Field>
+        <Field label="Note (the customer sees it in their wallet history)"><Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Welcome gift" /></Field>
+        <div className="flex justify-end gap-2"><Button variant="ghost" onClick={onClose}>Cancel</Button><Button variant="primary" onClick={go} disabled={busy}>{busy ? 'Saving…' : sign === 1 ? 'Add' : 'Remove'}</Button></div>
+      </div>
+    </Dialog>
+  )
+}
+
 function Customers() {
   const qc = useQueryClient()
   const q = useQuery({ queryKey: ['reseller-customers'], queryFn: resellerApi.customers })
   const [rates, setRates] = React.useState<Record<string, string>>({})
+  const [adjust, setAdjust] = React.useState<{ id: string; name: string } | null>(null)
   const save = async (id: string) => {
     const v = Number(rates[id])
     if (!(v >= 0)) return toast.error('Enter a price per minute.')
@@ -134,14 +168,16 @@ function Customers() {
       <Card className="overflow-x-auto p-0">
         {q.isLoading ? <TableSkeleton rows={4} /> : !d?.customers.length ? <EmptyState emoji="🤝" title="No customers yet" text="When someone signs up on your web address, they show up here with their usage and your earnings." /> : (
           <table className="w-full text-sm">
-            <thead><tr className="border-b text-left text-xs uppercase tracking-wider text-soft"><th className="p-3">Customer</th><th className="p-3 text-right">Minutes</th><th className="p-3 text-right">Billed</th><th className="p-3 text-right">You keep</th><th className="p-3 text-right">Wallet</th><th className="p-3">Price / min</th></tr></thead>
+            <thead><tr className="border-b text-left text-xs uppercase tracking-wider text-soft"><th className="p-3">Customer</th><th className="p-3 text-right">Minutes</th><th className="p-3 text-right">Billed</th><th className="p-3 text-right">You keep</th><th className="p-3 text-right">Wallet</th><th className="p-3">Price / min</th><th className="p-3" /></tr></thead>
             <tbody>{d.customers.map((c) => (
               <tr key={c.id} className="border-b last:border-0">
                 <td className="p-3 font-medium">{c.name}</td><td className="p-3 text-right">{c.minutes}</td><td className="p-3 text-right">{money(c.revenue)}</td><td className="p-3 text-right">{money(c.margin)}</td><td className="p-3 text-right">{money(c.balance)}</td>
                 <td className="p-3"><div className="flex items-center gap-2"><Input className="h-8 w-20" type="number" min={0} step="0.1" value={rates[c.id] ?? String(c.rate ?? '')} onChange={(e) => setRates((x) => ({ ...x, [c.id]: e.target.value }))} />{rates[c.id] != null && <Button size="sm" onClick={() => save(c.id)}>Save</Button>}</div></td>
+                <td className="p-3 text-right"><Button size="sm" variant="secondary" onClick={() => setAdjust({ id: c.id, name: c.name })}>Adjust wallet</Button></td>
               </tr>))}</tbody>
           </table>)}
       </Card>
+      {adjust && <WalletAdjust id={adjust.id} name={adjust.name} onClose={() => setAdjust(null)} />}
     </div>
   )
 }

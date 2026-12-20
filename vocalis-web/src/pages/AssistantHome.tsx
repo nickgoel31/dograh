@@ -437,7 +437,7 @@ export default function AssistantHome() {
           <div aria-hidden className="absolute -inset-5 rounded-full bg-[radial-gradient(circle,rgba(99,102,241,.22),transparent_70%)] blur-xl" />
           <MeshBadge className="relative h-16 w-16 rounded-[22px]"><Sparkles size={26} /></MeshBadge>
         </div>
-        <h1 className="mt-6 text-center text-[32px] font-semibold leading-[1.1] tracking-[-0.035em] sm:text-[42px]">{name ? <>Hi {name}, what should<br className="hidden sm:block" /> we set up?</> : 'What should we set up?'}</h1>
+        <h1 className="mt-6 text-center text-[32px] font-bold leading-[1.08] tracking-[-0.04em] sm:text-[46px]">{name ? <>Hi {name}, what should<br className="hidden sm:block" /> we <span className="gradient-text">set up today?</span></> : 'What should we set up?'}</h1>
         <p className="mt-3 max-w-md text-center text-[15px] leading-relaxed text-soft">Paste your website or tell me what you do, even in a few words. Your agent will be ready in about a minute.</p>
         {agents.length > 0 && <div className="mt-4 flex items-center gap-2 text-xs text-soft"><span className="h-1.5 w-1.5 rounded-full bg-ok" />{agents.length} {agents.length === 1 ? 'agent' : 'agents'}{live > 0 ? `, ${live} live` : ', none live yet'}</div>}
         <div className="mt-8 w-full">{composer}</div>

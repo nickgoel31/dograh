@@ -98,6 +98,10 @@ class WalletGateway(Protocol):
         """Use up `minutes`: free minutes first, then money at `rate`. Returns the money taken."""
         ...
 
+    async def remove_minutes(self, org_id: int, minutes: float, description: str) -> None:
+        """Take free minutes away (a correction). Raises WalletError when there are not enough."""
+        ...
+
 
 class SharedWalletError(Exception):
     """Money cannot be added to a sub-account: it uses its parent's wallet."""
@@ -137,6 +141,13 @@ class CoreWallet:
         if await shared_owner(org_id):
             raise SharedWalletError("This account uses its parent's wallet.")
         await wallet_service.grant_minutes(org_id, minutes, kind="grant", description=description, idempotency_key=key)
+
+    async def remove_minutes(self, org_id, minutes, description):
+        from api.services.billing import wallet_service
+
+        if await shared_owner(org_id):
+            raise SharedWalletError("This account uses its parent's wallet.")
+        await wallet_service.remove_minutes(org_id, minutes, description=description)
 
 
 _wallet: WalletGateway = CoreWallet()

@@ -1,4 +1,5 @@
 /** Real Developers, Team & Settings and Help. Demo versions stay in Developers.tsx and SettingsHelp.tsx for mock mode. */
+import { useBrandIdentity } from '@/components/SiteBrand'
 import { AccountSettings } from '@/pages/Account'
 import { McpAccess } from '@/components/McpAccess'
 import { WebsiteEmbed } from '@/components/WebsiteEmbed'
@@ -307,6 +308,7 @@ const SECTION_ICON: Record<string, LucideIcon> = {
 const SUGGESTIONS = ['Put my agent live', 'Get a phone number', 'Add money', 'Call a list of people', 'Choose a voice']
 
 export function HelpReal() {
+  const brandName = useBrandIdentity().name
   const [q, setQ] = React.useState('')
   const [dq, setDq] = React.useState('')
   const [section, setSection] = React.useState<string | null>(null)
@@ -327,7 +329,7 @@ export function HelpReal() {
   return (
     <>
       <div className="mb-8 overflow-hidden rounded-2xl bg-gradient-to-br from-accent to-[#2f9e83] p-8 text-white md:p-10">
-        <div className="mb-1 flex items-center gap-2 text-sm text-white/80"><LifeBuoy size={16} />{BRAND} Help</div>
+        <div className="mb-1 flex items-center gap-2 text-sm text-white/80"><LifeBuoy size={16} />{brandName} Help</div>
         <h1 className="text-3xl font-semibold tracking-tight">How can we help?</h1>
         <div className="relative mt-5 max-w-2xl"><Search size={18} className="absolute left-4 top-3.5 text-soft" />
           <Input className="h-12 bg-surface pl-11 text-base text-ink" placeholder="Search for an answer, like “add a phone number”" value={q} onChange={(e) => { setQ(e.target.value); setSection(null) }} aria-label="Search help" /></div>

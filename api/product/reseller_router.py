@@ -3,6 +3,8 @@ support details and prices, seeing customers and earnings, and the platform owne
 
 from __future__ import annotations
 
+import uuid
+
 from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import select
@@ -13,6 +15,7 @@ from api.product import resellers as rs
 from api.product.admin_router import require_admin
 from api.product.deps import Ctx, get_session, require
 from api.product.errors import product_error
+from api.product.payments import WalletGateway, get_wallet
 from api.product.roles import Perm
 
 router = APIRouter(prefix="/product", tags=["resellers"])
@@ -54,6 +57,12 @@ class ChangeIn(BaseModel):
 
 class RateIn(BaseModel):
     rate: float = Field(ge=0, le=10000)
+
+
+class WalletIn(BaseModel):
+    money: float | None = Field(default=None, ge=-1_000_000, le=1_000_000)  # positive adds money to the customer's wallet, negative takes it away
+    minutes: float | None = Field(default=None, ge=-1_000_000, le=1_000_000)  # the same for free minutes
+    note: str = Field(min_length=3, max_length=120)
 
 
 class SwitchIn(BaseModel):
@@ -143,6 +152,37 @@ async def customer_rate(public_id: str, body: RateIn, ctx: Ctx = Depends(require
     await audit.record(ctx.session, ctx.workspace.id, ctx.user.id, "reseller.customer_rate", public_id, {"rate": body.rate})
     await ctx.session.commit()
     return {"id": public_id, "rate": body.rate}
+
+
+@router.post("/reseller/customers/{public_id}/wallet")
+async def customer_wallet(public_id: str, body: WalletIn, ctx: Ctx = Depends(require(Perm.BILLING_MANAGE)), wallet: WalletGateway = Depends(get_wallet)):
+    """A company adds or removes money or free minutes in one of its own customer's wallets (a gift, a refund, a correction)."""
+    from api.services.billing import wallet_service
+
+    r = await _mine(ctx)
+    ws = await rs.customer_of(ctx.session, r, public_id)
+    if ws is None:
+        raise product_error(404, "no_customer", "That customer isn't on your site.")
+    if not body.money and not body.minutes:
+        raise product_error(400, "zero_amount", "Enter an amount of money or minutes, above or below zero.")
+    org_id = ws.live_org_id
+    have = await wallet.summary(org_id)
+    try:
+        if body.money:
+            if body.money < 0 and float(have.get("balance", 0) or 0) + body.money < -1e-9:
+                raise product_error(400, "not_enough_money", "That is more money than the customer's wallet holds.")
+            await wallet.credit(org_id, body.money, f"{r.brand_name}: {body.note}", f"co:{ws.id}:{uuid.uuid4().hex}")
+        if body.minutes:
+            if body.minutes > 0:
+                await wallet.grant_minutes(org_id, body.minutes, f"{r.brand_name}: {body.note}", f"co:{ws.id}:{uuid.uuid4().hex}")
+            else:
+                await wallet.remove_minutes(org_id, -body.minutes, f"{r.brand_name}: {body.note}")
+    except wallet_service.WalletError:
+        raise product_error(400, "not_enough_minutes", "That is more minutes than the customer has.")
+    await audit.record(ctx.session, ctx.workspace.id, ctx.user.id, "reseller.customer_wallet", public_id, {"money": body.money, "minutes": body.minutes, "note": body.note})
+    await ctx.session.commit()
+    now = await wallet.summary(org_id)
+    return {"balance": float(now.get("balance", 0) or 0), "minutes": float(now.get("minutes_available", 0) or 0)}
 
 
 # ---------------- the platform owner ----------------

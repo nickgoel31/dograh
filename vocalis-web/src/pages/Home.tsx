@@ -1,4 +1,5 @@
 import * as React from 'react'
+import { useBrandIdentity } from '@/components/SiteBrand'
 import { Glyph } from '@/components/Glyph'
 import { Link, useNavigate } from 'react-router-dom'
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis } from 'recharts'
@@ -97,10 +98,11 @@ function Existing() {
 }
 
 function DemoHomePage() {
+  const brandName = useBrandIdentity().name
   const [newUser, setNewUser] = React.useState(false)
   return (
     <>
-      <PageHeader title={newUser ? `Welcome to ${BRAND}` : 'Good morning, Aarav'} subtitle={newUser ? 'You’re a few clicks away from your first talking agent.' : 'Here’s how your agents are doing today.'}
+      <PageHeader title={newUser ? `Welcome to ${brandName}` : 'Good morning, Aarav'} subtitle={newUser ? 'You’re a few clicks away from your first talking agent.' : 'Here’s how your agents are doing today.'}
         actions={<label className="flex items-center gap-2 rounded-lg border bg-surface px-3 py-1.5 text-xs text-soft"><span>Demo: new user</span><Switch checked={newUser} onChange={setNewUser} label="Show new user view" /></label>} />
       {newUser ? <Onboarding /> : <Existing />}
     </>
