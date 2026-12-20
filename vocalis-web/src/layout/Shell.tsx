@@ -28,6 +28,7 @@ import { PlaygroundModal } from '@/components/Playground'
 import { AgentAvatar } from '@/components/AgentAvatar'
 import { CHAT_LIVE } from '@/config/features'
 import { GetStarted } from '@/components/GetStarted'
+import { useEnabledProducts } from '@/lib/useProducts'
 import { cn, money } from '@/lib/utils'
 
 const main = [
@@ -170,7 +171,7 @@ function SidebarBody({ collapsed, close }: { collapsed: boolean; close?: () => v
   const nav = useNavigate()
   const { data: me } = useMe()
   const company = !!me?.branding?.reseller
-  const allowed = (me?.current_workspace?.products ?? ['voice', 'chat', 'ivr', 'api']).filter((x) => !company || COMPANY_PRODUCTS.includes(x))
+  const allowed = useEnabledProducts()
   const named = (x: (typeof PLATFORMS)[number]) => (company ? { ...x, label: companyLabel(x.label) } : x)
   const platforms = PLATFORMS.filter((x) => allowed.includes(x.id)).map(named)
   const here = named(PLATFORMS.find((x) => x.id === platform && allowed.includes(x.id)) ?? PLATFORMS.find((x) => allowed.includes(x.id)) ?? PLATFORMS[0])
@@ -469,6 +470,12 @@ export default function Shell() {
   React.useEffect(() => { // a company's customers only have Voice Agents and IVR: leave a remembered Chat or API platform
     if (onCompanySite && !COMPANY_PRODUCTS.includes(useUI.getState().platform)) { set({ platform: 'voice' }); if (productOf(pathname) === 'chat' || productOf(pathname) === 'api') nav('/', { replace: true }) }
   }, [onCompanySite, pathname, set, nav])
+  const enabled = useEnabledProducts()
+  React.useEffect(() => { // the home page belongs to a product they switched on
+    if (pathname !== '/') return
+    const cur = useUI.getState().platform
+    if (!enabled.includes(cur)) { const first = PLATFORMS.find((x) => enabled.includes(x.id)); if (first) { set({ platform: first.id }); if (first.home !== '/') nav(first.home, { replace: true }) } }
+  }, [enabled, pathname, set, nav])
   const locked = !!products && (() => { const p = productOf(pathname); return !!p && !products.includes(p) })()
   React.useEffect(() => { set({ mobileNav: false }); document.getElementById('app-scroll')?.scrollTo(0, 0) }, [pathname, set])
   const meForMode = useMe().data

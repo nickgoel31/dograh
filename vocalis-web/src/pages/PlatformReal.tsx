@@ -15,6 +15,9 @@ import { CodeBlock, ConfirmDialog, CopyButton, PageHeader, Row, TableSkeleton } 
 import { platformApi as P, type Article, type Hook } from '@/lib/api/platform'
 import { API_URL, BASE } from '@/lib/api/env'
 import { useMe } from '@/lib/useMe'
+import { useAllowedProducts, useEnabledProducts, useSaveProducts } from '@/lib/useProducts'
+import { PLATFORMS } from '@/layout/Shell'
+import { CHAT_LIVE } from '@/config/features'
 import { useData } from '@/store/data'
 import { useUI } from '@/store/ui'
 import { BRAND } from '@/config/brand'
@@ -206,6 +209,34 @@ function Security() {
   )
 }
 
+/** Which Swarvo products show in the sidebar. Turning one on later is one switch here. */
+function ProductChoices() {
+  const allowed = useAllowedProducts()
+  const enabled = useEnabledProducts()
+  const save = useSaveProducts()
+  const shown = PLATFORMS.filter((x) => allowed.includes(x.id) && (x.id !== 'chat' || CHAT_LIVE))
+  if (shown.length < 2) return null
+  const toggle = (id: string, on: boolean) => {
+    const next = on ? [...enabled, id] : enabled.filter((x) => x !== id)
+    if (!next.length) return toast.error('Keep at least one product on.')
+    save(next); toast.success(on ? 'Added to your sidebar' : 'Hidden from your sidebar')
+  }
+  return (
+    <div className="p-5">
+      <h3 className="font-semibold">Your products</h3>
+      <p className="mt-1 max-w-lg text-sm text-soft">Choose which products show in your sidebar. You can turn the others on any time, nothing is lost when you hide one.</p>
+      <div className="mt-4 divide-y rounded-2xl border">
+        {shown.map((x) => (
+          <div key={x.id} className="flex items-center justify-between gap-4 px-4 py-3">
+            <div className="flex items-center gap-3"><span className="flex h-9 w-9 items-center justify-center rounded-xl bg-accent-soft text-accent"><x.icon size={16} /></span><div><div className="text-sm font-medium">{x.label}</div><div className="text-xs text-soft">{x.blurb}</div></div></div>
+            <Switch checked={enabled.includes(x.id)} onChange={(v) => toggle(x.id, v)} label={x.label} />
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
 function Preferences() {
   const nav = useNavigate()
   const me = useMe().data
@@ -221,6 +252,7 @@ function Preferences() {
         </div>
         <Switch checked={view === 'advanced'} onChange={(v) => { set({ view: v ? 'advanced' : 'simple' }); toast(v ? 'Advanced view: all options visible' : 'Simple view: just the basics') }} label="Advanced view" />
       </div>
+      <ProductChoices />
       {mainAccount && (
         <div className="flex items-center justify-between gap-6 p-5">
           <div>

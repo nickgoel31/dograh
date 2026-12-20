@@ -46,6 +46,7 @@ import { HelpPage, SettingsPage } from '@/pages/SettingsHelp'
 import { AcceptInvite, DevelopersReal, HelpReal, SettingsReal } from '@/pages/PlatformReal'
 import WidgetPage from '@/pages/Widget'
 import Onboarding from '@/pages/Onboarding'
+import OnboardingPage from '@/pages/OnboardingPage'
 import Contacts from '@/pages/Contacts'
 import { ResetPage, VerifyPage } from '@/pages/AccountPages'
 import PublicSite, { publicPageFor } from '@/pages/PublicPages'
@@ -130,6 +131,7 @@ export default function App() {
     <BrowserRouter basename={BASE}>
       <Routes>
         <Route path="connect/authorize" element={<ConnectPage />} />
+        <Route path="onboarding" element={USE_MOCKS ? <Navigate to="/" replace /> : <OnboardingPage />} />
         <Route element={<MainProduct><Shell /></MainProduct>}>
           <Route index element={<Home />} />
           <Route path="login" element={<Navigate to={new URLSearchParams(window.location.search).get('product') === 'build-a-company' ? '/company' : '/'} replace />} />
