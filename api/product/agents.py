@@ -344,6 +344,11 @@ async def save_flow(
     flows.check_flow(merged)
     if prompt_changed:
         agent.prompt_mode = "custom"  # the instructions were written by hand, so stop regenerating them from the Personality answers
+    start = next((n for n in merged.get("nodes", []) if n.get("type") == "startCall"), None)
+    said = (((start or {}).get("data") or {}).get("greeting") or "").strip()
+    if said and said != ((agent.style or {}).get("greeting") or "").strip():
+        # Remember the hand-written opening line. Otherwise the next small edit (name, tone, voice) rebuilds the agent from its answers and puts the generic greeting back.
+        agent.style = {**(agent.style or {}), "greeting": said[:1000]}
     await gw.save_draft(ws.test_org_id, agent.test_workflow_id, agent.name, merged)
     agent.version += 1
     await session.flush()

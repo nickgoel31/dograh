@@ -52,6 +52,7 @@ export function AgentDock({ agentId, agentName, onChanged, inFlow }: { agentId: 
   const input = React.useRef<HTMLInputElement>(null)
   const rec = React.useRef<any>(null)
   const wantMic = React.useRef(false)
+  const [vlang, setVlang] = React.useState<'en-IN' | 'hi-IN'>('en-IN') // the language you speak to the helper in
   const round = React.useRef(0)
   // Outside the flow canvas the dock is centred on the page area (right of the sidebar, whether it is open or collapsed), not on the window.
   const [area, setArea] = React.useState<{ left: number; width: number } | null>(null)
@@ -125,7 +126,7 @@ export function AgentDock({ agentId, agentName, onChanged, inFlow }: { agentId: 
     let base = text.trim(), latest = base
     const begin = () => {
       const r = new SpeechRec()
-      r.lang = 'en-IN'; r.interimResults = true; r.continuous = true
+      r.lang = vlang; r.interimResults = true; r.continuous = true
       r.onresult = (e: any) => { latest = (base + ' ' + Array.from(e.results).map((x: any) => x[0].transcript).join(' ')).trim(); setText(latest) }
       r.onend = () => { if (!wantMic.current) { setListening(false); return } base = latest; setTimeout(() => { try { begin() } catch { wantMic.current = false; setListening(false) } }, 120) }
       r.onerror = (e: any) => { if (e?.error === 'no-speech' || e?.error === 'aborted') return; wantMic.current = false; setListening(false); if (e?.error === 'not-allowed') toast.error('Allow the microphone in your browser to speak.') }
@@ -190,6 +191,7 @@ export function AgentDock({ agentId, agentName, onChanged, inFlow }: { agentId: 
               onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void send(text) } }}
               placeholder={listening ? 'Listening…' : open ? `Ask me to change ${agentName}…` : `Ask about ${agentName}…`}
               aria-label={`Ask the helper about ${agentName}`} className="min-w-0 flex-1 bg-transparent px-1 text-[14px] outline-none placeholder:text-soft/70" />
+            <button onClick={() => { if (listening) { wantMic.current = false; rec.current?.stop(); setListening(false) } setVlang((l) => (l === 'en-IN' ? 'hi-IN' : 'en-IN')) }} title={vlang === 'en-IN' ? 'Speaking English. Tap for Hindi' : 'हिंदी में बोल रहे हैं। English के लिए टैप करें'} aria-label="Speaking language" className="shrink-0 rounded-full px-2 py-1 text-[11px] font-medium text-soft transition hover:bg-muted hover:text-ink">{vlang === 'en-IN' ? 'EN' : 'हिं'}</button>
             <button onClick={listen} aria-label={listening ? 'Stop listening' : 'Speak'} aria-pressed={listening}
               className={cn('relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition hover:bg-muted', listening ? 'bg-bad/10 text-bad' : 'text-soft hover:text-ink')}>
               {listening && <span aria-hidden className="absolute inset-0 rounded-full bg-bad/25" style={{ animation: 'ad-pulse 1.2s ease-out infinite' }} />}<Mic size={16} className="relative" />

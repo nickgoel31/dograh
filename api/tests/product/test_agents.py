@@ -6,6 +6,7 @@
 
 import json
 
+import pytest
 import pytest_asyncio
 from sqlalchemy import select
 
@@ -309,3 +310,19 @@ async def test_an_imported_voice_that_is_not_available_is_noted_not_fatal(client
     doc = {"format": "swarvo-agent", "version": 1, "agent": {"name": "V", "voice": {"name": "NoSuchVoice", "engine": "inworld"}, "style": {"pace": 99}}, "flow": FLOW}
     r = await client.post("/product/agents/import", json={"document": doc}, headers=bearer(tok))
     assert r.status_code == 201 and any("NoSuchVoice" in n for n in r.json()["notes"]) and any("not valid" in n for n in r.json()["notes"])
+
+
+@pytest.mark.asyncio
+async def test_a_greeting_written_in_the_flow_editor_survives_the_next_small_edit(client):
+    h = bearer((await signup(client, "greet@x.com"))[1])
+    a = (await client.post("/product/agents", json={"name": "Greeter", "business": "Acme"}, headers=h)).json()
+    flow = (await client.get(f"/product/agents/{a['id']}/flow", headers=h)).json()
+    for n in flow["definition"]["nodes"]:
+        if n["type"] == "startCall":
+            n["data"]["greeting"] = "Namaste, Acme mein aapka swagat hai!"
+    saved = await client.put(f"/product/agents/{a['id']}/flow", json=flow["definition"], headers={**h, "If-Match": str(flow["version"])})
+    assert saved.status_code == 200
+    await client.patch(f"/product/agents/{a['id']}", json={"tone": "Calm and slow"}, headers=h)  # the app sends this right after a flow save
+    after = (await client.get(f"/product/agents/{a['id']}/flow", headers=h)).json()
+    start = next(n for n in after["definition"]["nodes"] if n["type"] == "startCall")
+    assert start["data"]["greeting"] == "Namaste, Acme mein aapka swagat hai!"
