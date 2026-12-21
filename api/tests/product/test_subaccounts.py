@@ -187,3 +187,30 @@ async def test_a_sub_account_sees_its_usage_and_the_minutes_its_limit_leaves(cli
     assert (await client.get("/product/subaccounts/me/usage", headers=mine)).json()["left_minutes"] is None  # no limit set: nothing to count down
     main = (await client.get("/product/subaccounts/me/usage", headers={**h, config.ENVIRONMENT_HEADER: "live"})).json()
     assert main["sub_account"] is False and main["cap_minutes"] is None
+
+
+@pytest.mark.asyncio
+async def test_main_account_sees_minutes_left_and_can_add_or_take_back_minutes(client):
+    h, _, _ = await _parent(client)
+    sub = (await client.post("/product/subaccounts", json={"name": "Branch", "cap_minutes": 50, "contact_email": "help@branch.in", "contact_phone": "+919800000001"}, headers=h)).json()
+    assert sub["minutes_left"] == 50 and sub["contact_email"] == "help@branch.in" and sub["contact_phone"] == "+919800000001"
+    client.mp.setattr(subaccounts, "month_numbers", _fake_used(3.0))  # 3 minutes used this month
+    sub = (await client.get("/product/subaccounts", headers=h)).json()[0]
+    assert sub["minutes_left"] == 47
+    url = f"/product/subaccounts/{sub['id']}/minutes"
+    assert (await client.post(url, json={"minutes": 10}, headers=h)).json()["minutes_left"] == 57
+    assert (await client.post(url, json={"minutes": -7}, headers=h)).json()["minutes_left"] == 50
+    r = await client.post(url, json={"minutes": -51}, headers=h)
+    assert r.status_code == 400 and r.json()["detail"]["code"] == "too_many_minutes"
+    assert (await client.post(url, json={"minutes": 0}, headers=h)).json()["detail"]["code"] == "no_change"
+    # a sub-account that has no limit yet gets one that starts from what it used
+    free = (await client.post("/product/subaccounts", json={"name": "Open"}, headers=h)).json()
+    assert free["minutes_left"] is None
+    assert (await client.post(f"/product/subaccounts/{free['id']}/minutes", json={"minutes": 20}, headers=h)).json()["minutes_left"] == 20
+
+
+def _fake_used(minutes: float):
+    async def fake(session, w):
+        return minutes, 0.0
+
+    return fake

@@ -11,7 +11,7 @@ from loguru import logger
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
-from api.db.product_models import ProductAgentModel, ProductBillingSettingsModel, ProductIvrAudioModel, ProductIvrCallModel, ProductIvrModel
+from api.db.product_models import ProductAgentModel, ProductBillingSettingsModel, ProductIvrAudioModel, ProductIvrCallModel, ProductIvrDialModel, ProductIvrModel
 from api.product import ivr as ivr_mod
 from api.product import ivr_audio
 from api.product import ivr_engine as eng
@@ -195,7 +195,7 @@ def _row(c: ProductIvrCallModel, ivr: ProductIvrModel, price: bool = True) -> di
     return {"id": c.id, "ivr": ivr.name, "ivr_id": ivr.public_id, "from": c.from_number, "to": c.to_number, "started": c.started_at.isoformat() if c.started_at else None,
             "seconds": ivr_mod.duration_seconds(c), "outcome": c.outcome, "path": [t["node"] for t in (c.trail or [])], "pressed": _keys(c),
             "voicemail_url": c.voicemail_url, "cost": c.amount if price else None, "billed": c.billed if price else None,
-            "test": (c.vars or {}).get("_test") == "yes", "campaign": (c.vars or {}).get("_campaign")}
+            "test": (c.vars or {}).get("_test") == "yes", "campaign": (c.vars or {}).get("_campaign"), "manual": (c.vars or {}).get("_dial") == "manual"}
 
 
 @router.get("/calls")
@@ -223,7 +223,7 @@ def _export_rows(rows, sees_pricing: bool, csv_safe: bool = False):
         at = c.started_at if c.started_at is None or c.started_at.tzinfo else c.started_at.replace(tzinfo=UTC)
         at = at.astimezone(ist) if at else None
         secs = ivr_mod.duration_seconds(c)
-        kind = "Test call" if (c.vars or {}).get("_test") == "yes" else "Campaign" if (c.vars or {}).get("_campaign") else "Incoming"
+        kind = "Test call" if (c.vars or {}).get("_test") == "yes" else "Manual call" if (c.vars or {}).get("_dial") else "Campaign" if (c.vars or {}).get("_campaign") else "Incoming"
         nodes_seen: list[str] = []
         for t in c.trail or []:
             name = lab.get(t["node"], t["node"])
@@ -684,6 +684,132 @@ async def calls_of(ivr_id: str, limit: int = Query(default=50, le=200), ctx: Ctx
     return await all_calls(ivr=ivr_id, limit=limit, offset=0, ctx=ctx)
 
 
+# ---------------- the one-by-one dialer (Try it panel) ----------------
+class DialBody(BaseModel):
+    number: str = Field(max_length=24)
+    name: str | None = Field(default=None, max_length=80)
+    consent: bool = False  # the person confirms they may call this number
+
+
+RING_SECONDS = 45  # how long we let it ring before the network gives up
+STUCK_AFTER = timedelta(seconds=100)  # no news from the network by now: call it unanswered
+
+
+def _dial_out(d: ProductIvrDialModel) -> dict:
+    now = datetime.now(UTC)
+
+    def aware(t):
+        return t if t is None or t.tzinfo else t.replace(tzinfo=UTC)
+
+    done = d.status in ("ended", "no_answer", "busy", "failed", "cancelled")
+    answered, ended, started = aware(d.answered_at), aware(d.ended_at), aware(d.started_at)
+    return {"id": d.public_id, "number": d.to_number, "from": d.from_number, "name": d.name, "status": d.status, "reason": d.reason, "done": done,
+            "started_at": started.isoformat() if started else None, "answered_at": answered.isoformat() if answered else None, "ended_at": ended.isoformat() if ended else None,
+            "seconds": d.seconds if done else (int((now - answered).total_seconds()) if answered else 0),
+            "ringing_for": int((now - started).total_seconds()) if started and not done and not answered else 0}
+
+
+@router.post("/{ivr_id}/dial")
+async def dial(ivr_id: str, body: DialBody, ctx: Ctx = Depends(require(Perm.AGENTS_WRITE))):
+    """Ring one person now with this live menu, from one of the account's own numbers. A real, billed call. The Try it panel then follows it with GET /dials/{id}."""
+    import re
+
+    from api.product import audit
+    from api.product import billing
+    from api.product import contacts as ct
+    from api.utils import rate_limit
+    from api.utils.common import get_backend_endpoints
+
+    row = await _get(ctx, ivr_id)
+    number = re.sub(r"[\s()-]", "", body.number)
+    if not re.fullmatch(r"\+[1-9]\d{7,14}", number):
+        raise product_error(400, "bad_number", "Enter the number with its country code, like +919876543210.")
+    if not body.consent:
+        raise product_error(400, "confirm_consent", "Tick the box to confirm this person has agreed to be called.")
+    if row.status != "live":
+        raise product_error(400, "not_live", "Put this menu live first. Manual calls play the live menu. To hear a draft, use Get a test call.")
+    issues = eng.problems(row.flow)
+    if issues:
+        raise product_error(400, "not_ready", "Fix this first: " + issues[0])
+    if ct.normalize(number) in await ct.blocked_set(ctx.session, ctx.workspace.id):
+        raise product_error(400, "blocked_number", "That number is on your do-not-call list.")
+    if await billing.limit_reached(ctx.session, ctx.workspace.live_org_id):
+        raise product_error(400, "limit_reached", "You've reached your monthly spending limit, so calls are paused.")
+    cfg, num = await ivr_mod.caller_number(ctx.session, ctx.workspace, row)
+    if cfg is None:
+        raise product_error(400, "no_number", "You need a phone number to call from. Get one in Phone Numbers first.")
+    await rate_limit.enforce(f"ivrdial:{ctx.workspace.id}", 120, 3600, "That's a lot of calls in a row. Please wait a few minutes.")
+    d = ProductIvrDialModel(public_id=new_public_id("dial"), workspace_id=ctx.workspace.id, ivr_id=row.id, created_by=ctx.user.id, to_number=number, from_number=num.address,
+                            name=(body.name or "").strip() or None, status="calling", started_at=datetime.now(UTC))
+    ctx.session.add(d)
+    await ctx.session.flush()
+    base, _ = await get_backend_endpoints()
+    try:
+        await ivr_mod.dial_out(cfg, num.address, number, ivr_mod.start_url(base, row.public_id, cfg.id, num.id, 0, d.id), extra={
+            "ring_url": ivr_mod.dial_event_url(base, d.public_id, "ring"), "ring_method": "POST",
+            "hangup_url": ivr_mod.dial_event_url(base, d.public_id, "hangup"), "hangup_method": "POST", "ring_timeout": RING_SECONDS})
+    except Exception as e:  # noqa: BLE001
+        detail = str(getattr(e, "detail", None) or e)
+        logger.warning(f"IVR manual call failed: {detail}")
+        d.status, d.ended_at = "failed", datetime.now(UTC)
+        d.reason = ivr_mod.why_not_connected("failed", detail)[:300]
+    await audit.record(ctx.session, ctx.workspace.id, ctx.user.id, "ivr.manual_call", row.public_id, {"to_last4": number[-4:]})
+    await ctx.session.commit()
+    return _dial_out(d)
+
+
+@router.get("/dials/recent")
+async def recent_dials(ctx: Ctx = Depends(get_ctx)):
+    rows = (await ctx.session.scalars(select(ProductIvrDialModel).where(ProductIvrDialModel.workspace_id == ctx.workspace.id).order_by(ProductIvrDialModel.id.desc()).limit(8))).all()
+    return [_dial_out(d) for d in rows]
+
+
+@router.get("/dials/{dial_id}")
+async def dial_status(dial_id: str, ctx: Ctx = Depends(get_ctx)):
+    d = await ctx.session.scalar(select(ProductIvrDialModel).where(ProductIvrDialModel.public_id == dial_id, ProductIvrDialModel.workspace_id == ctx.workspace.id))
+    if d is None:
+        raise product_error(404, "dial_not_found", "We couldn't find that call.")
+    now = datetime.now(UTC)
+    started = d.started_at if d.started_at is None or d.started_at.tzinfo else d.started_at.replace(tzinfo=UTC)
+    if d.status in ("calling", "ringing") and started and now - started > STUCK_AFTER:  # the network never reported back
+        d.status, d.ended_at, d.reason = "no_answer", now, "Nobody picked up, or the phone network didn't report back. Try again."
+    elif d.status == "answered" and d.call_uuid:  # the menu's own call record knows when the line dropped
+        call = await ctx.session.scalar(select(ProductIvrCallModel).where(ProductIvrCallModel.call_uuid == d.call_uuid))
+        if call is not None and call.ended_at is not None:
+            d.status, d.ended_at, d.seconds = "ended", call.ended_at, int(call.seconds or 0) or int((call.ended_at - (d.answered_at or call.ended_at)).total_seconds() if call.ended_at.tzinfo and d.answered_at and d.answered_at.tzinfo else 0)
+            d.reason = "The call ended."
+    await ctx.session.commit()
+    return _dial_out(d)
+
+
+@public.post("/plivo/dial/{dial_pid}/{kind}")
+async def dial_event(dial_pid: str, kind: str, request: Request, sig: str = "", session: AsyncSession = Depends(get_session)):
+    """The phone network reports a hand-dialled call: it is ringing, or it ended (and how)."""
+    if kind not in ("ring", "hangup") or not ivr_mod.dial_sig_ok(dial_pid, kind, sig):
+        return Response(status_code=403)
+    d = await session.scalar(select(ProductIvrDialModel).where(ProductIvrDialModel.public_id == dial_pid))
+    if d is None:
+        return Response(status_code=404)
+    form = dict(await request.form())
+    now = datetime.now(UTC)
+    if kind == "ring":
+        if d.status == "calling":
+            d.status, d.ringing_at = "ringing", now
+    elif d.status not in ("ended", "no_answer", "busy", "failed", "cancelled"):
+        st = str(form.get("CallStatus") or "").lower()
+        cause = str(form.get("HangupCauseName") or form.get("HangupCause") or "")
+        length = str(form.get("Duration") or "")
+        if d.answered_at is not None or st == "completed" and length.isdigit() and int(length) > 0:
+            d.status, d.reason = "ended", "The call ended."
+            d.seconds = int(length) if length.isdigit() else d.seconds
+        else:
+            d.status = {"busy": "busy", "no-answer": "no_answer", "timeout": "no_answer", "cancel": "cancelled", "canceled": "cancelled"}.get(st, "failed")
+            d.reason = ivr_mod.why_not_connected(st, cause)[:300]
+        d.ended_at = now
+    await session.commit()
+    return Response(content="OK")
+
+
 # ---------------- Plivo callbacks (signed) ----------------
 def _xml(body: str) -> Response:
     return Response(content=body, media_type="application/xml")
@@ -721,12 +847,12 @@ async def plivo_step(pid: str, request: Request, k: str, node: str = "", tries: 
 
 
 @public.post("/plivo/{pid}/start")
-async def plivo_start(pid: str, request: Request, cfg: int, num: int, ct: int = 0, sig: str = "", session: AsyncSession = Depends(get_session)):
+async def plivo_start(pid: str, request: Request, cfg: int, num: int, ct: int = 0, dl: int = 0, sig: str = "", session: AsyncSession = Depends(get_session)):
     """An outgoing call (a test call, or one of a campaign) was answered: begin the menu for the person who was rung."""
     from api.db.product_models import ProductWorkspaceModel
     from api.utils.common import get_backend_endpoints
 
-    if not ivr_mod.start_sig_ok(pid, cfg, num, sig, ct):
+    if not ivr_mod.start_sig_ok(pid, cfg, num, sig, ct, dl):
         logger.warning(f"IVR test start with a bad signature for {pid}")
         return _xml(ivr_mod.say_and_hangup("Sorry, something went wrong. Goodbye."))
     form = dict(await request.form())
@@ -739,12 +865,19 @@ async def plivo_start(pid: str, request: Request, cfg: int, num: int, ct: int = 
         return await _ended(session, str(form["CallUUID"]), form)
     base, _ = await get_backend_endpoints()
     extra: dict = {}
+    if dl:  # a call placed by hand from the Try it panel: it is a real call on the live menu, and the panel is told it was answered
+        dial = await session.get(ProductIvrDialModel, dl)
+        if dial is not None and dial.ivr_id == ivr.id:
+            dial.status, dial.call_uuid, dial.answered_at = "answered", str(form["CallUUID"]), datetime.now(UTC)
+            dial.reason = None
+            extra = {"_dial": "manual", **({"name": dial.name} if dial.name else {})}
+            await session.commit()
     if ct:
         from api.product import ivr_campaigns
 
         extra = await ivr_campaigns.answered(session, ct, ivr.id, str(form["CallUUID"]))
     body = await ivr_mod.begin(session, ivr, org_id=ws.live_org_id, number_id=num, config_id=cfg, call_uuid=str(form["CallUUID"]),
-                               from_number=str(form.get("To") or ""), to_number=str(form.get("From") or ""), base=base, test=not ct, extra_vars=extra)
+                               from_number=str(form.get("To") or ""), to_number=str(form.get("From") or ""), base=base, test=not ct and not dl, extra_vars=extra)
     return _xml(body)
 
 

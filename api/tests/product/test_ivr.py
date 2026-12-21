@@ -398,6 +398,60 @@ async def test_try_it_rings_the_number_the_person_typed(client):
     assert (await client.post(url, json=good, headers=h2)).status_code == 404
 
 
+@pytest.mark.asyncio
+async def test_manual_dialer_follows_a_call_from_ringing_to_the_end_and_explains_failures(client):
+    _, tok = await signup(client, "dialer@x.com")
+    h = bearer(tok)
+    pid = (await client.post("/product/ivr", json={"name": "Dial"}, headers=h)).json()["id"]
+    placed = []
+
+    async def fake_dial(config, from_number, to_number, answer_url, extra=None):
+        placed.append((to_number, answer_url, extra))
+
+    client.mp.setattr(ivr_mod, "dial_out", fake_dial)
+    url = f"/product/ivr/{pid}/dial"
+    good = {"number": "+91 98765-43210", "consent": True}
+    assert (await client.post(url, json={**good, "consent": False}, headers=h)).json()["detail"]["code"] == "confirm_consent"
+    assert (await client.post(url, json=good, headers=h)).json()["detail"]["code"] == "not_live"  # manual calls play the live menu
+    await client.post(f"/product/ivr/{pid}/status?status=live", headers=h)
+    assert (await client.post(url, json=good, headers=h)).json()["detail"]["code"] == "no_number"
+    await _number(client)
+    d = (await client.post(url, json=good, headers=h)).json()
+    assert d["status"] == "calling" and d["number"] == "+919876543210" and len(placed) == 1
+    to_number, answer_url, extra = placed[0]
+    assert "ring_url" in extra and "hangup_url" in extra and extra["ring_timeout"] == 45
+    status = lambda i: client.get(f"/product/ivr/dials/{i}", headers=h)  # noqa: E731
+
+    ring = extra["ring_url"].replace("https://api.test/api/v1", "")
+    assert (await client.post(ring.replace("sig=", "sig=00"), data={})).status_code == 403  # a forged report does nothing
+    await client.post(ring, data={"CallStatus": "ringing"})
+    assert (await status(d["id"])).json()["status"] == "ringing"
+    path = answer_url.replace("https://api.test/api/v1", "")
+    await client.post(path, data={"CallUUID": "dial-1", "From": "+14155550100", "To": "+919876543210", "Direction": "outbound"})
+    got = (await status(d["id"])).json()
+    assert got["status"] == "answered" and got["answered_at"] and not got["done"]
+    hang = extra["hangup_url"].replace("https://api.test/api/v1", "")
+    await client.post(hang, data={"CallStatus": "completed", "Duration": "42", "HangupCauseName": "Normal Hangup"})
+    end = (await status(d["id"])).json()
+    assert end["status"] == "ended" and end["done"] and end["seconds"] == 42
+    calls = (await client.get(f"/product/ivr/{pid}/calls", headers=h)).json()
+    assert calls[0]["manual"] is True and calls[0]["test"] is False
+
+    # a second call nobody picks up says why
+    d2 = (await client.post(url, json=good, headers=h)).json()
+    hang2 = placed[1][2]["hangup_url"].replace("https://api.test/api/v1", "")
+    await client.post(hang2, data={"CallStatus": "busy", "HangupCauseName": "User Busy"})
+    b = (await status(d2["id"])).json()
+    assert b["status"] == "busy" and "busy" in b["reason"].lower()
+    d3 = (await client.post(url, json=good, headers=h)).json()
+    hang3 = placed[2][2]["hangup_url"].replace("https://api.test/api/v1", "")
+    await client.post(hang3, data={"CallStatus": "failed", "HangupCauseName": "Unallocated Number"})
+    assert "doesn't exist" in (await status(d3["id"])).json()["reason"]
+    assert len((await client.get("/product/ivr/dials/recent", headers=h)).json()) == 3
+    h2 = bearer((await signup(client, "other2@x.com"))[1])
+    assert (await client.get(f"/product/ivr/dials/{d['id']}", headers=h2)).status_code == 404
+
+
 # ---------- the person's own recordings ----------
 REC = "rec_abcdefgh12345678"
 

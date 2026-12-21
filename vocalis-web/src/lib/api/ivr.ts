@@ -12,6 +12,7 @@ export type IvrSettings = { voice: string; language: string; speed?: number; vol
 export type Ivr = { id: string; name: string; status: 'draft' | 'live' | 'paused'; flow: IvrFlow; settings: IvrSettings; problems: string[]; numbers: string[]; calls: number; pulse_locked?: boolean; updated: string | null }
 export type IvrOptions = { voices: { id: string; label: string; languages: string[]; native?: string[] }[]; languages: Record<string, string>; types: string[]; pricing: { pulse: number; per_minute: number }[] }
 export type IvrCall = { id: number; ivr: string; ivr_id: string; from: string; to: string; started: string | null; seconds: number; outcome: string; path: string[]; pressed: string[]; voicemail_url: string | null; cost: number | null; billed: boolean | null; test?: boolean; campaign?: string | null }
+export type IvrDial = { id: string; number: string; from: string; name: string | null; status: 'calling' | 'ringing' | 'answered' | 'ended' | 'no_answer' | 'busy' | 'failed' | 'cancelled'; reason: string | null; done: boolean; started_at: string | null; answered_at: string | null; ended_at: string | null; seconds: number; ringing_for: number }
 export type IvrCallStep = { at: string | null; node: string; label: string; type: string | null; event: string | null; digits: string; speech: string }
 export type IvrAb = { goal: string; goal_label: string; since: string | null; leader: string | null; note: string | null; menus: { id: string; name: string; share: number; calls: number; hits: number; rate: number; avg_seconds: number }[] }
 export type IvrEstimate = { people: number; pickup_rate: number; avg_seconds: number; basis: string; pulse: number; per_minute?: number; expected?: number; most?: number }
@@ -49,6 +50,9 @@ export const ivrApi = {
   remove: (id: string) => http<void>(`/ivr/${id}`, { method: 'DELETE' }),
   simulate: (id: string, b: { node?: string; digits?: string; speech?: string; tries?: number; vars?: Record<string, string>; open?: boolean; recorded?: boolean }) => http<IvrStep>(`/ivr/${id}/simulate`, { method: 'POST', json: b }),
   testCall: (id: string, number: string, mine: boolean) => http<{ ok: boolean; from: string }>(`/ivr/${id}/test-call`, { method: 'POST', json: { number, mine } }),
+  dial: (id: string, number: string, consent: boolean, name?: string) => http<IvrDial>(`/ivr/${id}/dial`, { method: 'POST', json: { number, consent, name: name || null } }),
+  dialStatus: (dialId: string) => http<IvrDial>(`/ivr/dials/${dialId}`),
+  recentDials: () => http<IvrDial[]>('/ivr/dials/recent'),
   calls: (id?: string) => http<IvrCall[]>(id ? `/ivr/${id}/calls` : '/ivr/calls'),
   callList: (f: IvrCallFilter, offset = 0) => http<IvrCall[]>(`/ivr/calls${qs(f)}${qs(f) ? '&' : '?'}limit=200&offset=${offset}`),
   call: (id: number) => http<IvrCallDetail>(`/ivr/calls/${id}`),

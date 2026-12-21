@@ -13,6 +13,7 @@ import { cn, money } from '@/lib/utils'
 import { useUI } from '@/store/ui'
 import { useSees } from '@/lib/useMe'
 import { beep, keyTone, playBlob, playUrl, ring, stopAll } from '@/lib/phoneSound'
+import { DialPopup } from '@/components/DialPopup'
 import { IvrFlowEditor, StepEditor, removeStep, TYPE, type Change } from '@/components/IvrFlowEditor'
 
 const say = (e: unknown) => toast.error(e instanceof Error ? e.message : 'Something went wrong. Please try again.')
@@ -100,6 +101,13 @@ function Tester({ ivr, flow, dirty }: { ivr: Ivr; flow: IvrFlow; dirty: boolean 
   const [phone, setPhone] = React.useState(() => { try { return localStorage.getItem('ivr-test-number') ?? '' } catch { return '' } })
   const [mine, setMine] = React.useState(false)
   const [calling, setCalling] = React.useState(false)
+  // the one-by-one dialer: a real, billed call on the live menu, followed in a small card at the bottom of the screen
+  const [dialNum, setDialNum] = React.useState('')
+  const [dialName, setDialName] = React.useState('')
+  const [dialOk, setDialOk] = React.useState(false)
+  const [dialing, setDialing] = React.useState(false)
+  const [dialId, setDialId] = React.useState<string | null>(null)
+  const [lastDial, setLastDial] = React.useState<string | null>(null)
   const [sound, setSound] = React.useState(true)
   const [talking, setTalking] = React.useState(false)
   const voiceOk = React.useRef(true)
@@ -168,17 +176,35 @@ function Tester({ ivr, flow, dirty }: { ivr: Ivr; flow: IvrFlow; dirty: boolean 
     setCalling(true)
     try { await ivrApi.testCall(ivr.id, phone, mine); try { localStorage.setItem('ivr-test-number', phone) } catch { /* private window */ } toast.success('Calling you now. Pick up to hear your menu.') } catch (e) { say(e) } finally { setCalling(false) }
   }
+  const placeDial = async (num = dialNum, consent = dialOk) => {
+    setDialing(true)
+    try { const d = await ivrApi.dial(ivr.id, num, consent, dialName); setDialId(d.id); setLastDial(d.id) } catch (e) { say(e) } finally { setDialing(false) }
+  }
   const waiting = cur?.kind === 'gather'
+  const live = ivr.status === 'live'
   return (
     <div className="space-y-4">
       <Card className="p-4">
-        <div className="flex items-start justify-between gap-3"><div><div className="text-[14px] font-semibold">Get a real call</div><p className="mt-0.5 text-xs text-soft">We ring your phone and play this menu, so you hear exactly what callers hear.</p></div></div>
+        <div className="flex items-start justify-between gap-3"><div><div className="text-[14px] font-semibold">Get a test call</div><p className="mt-0.5 text-xs text-soft">We ring your phone and play this menu, so you hear exactly what callers hear.</p></div></div>
         <div className="mt-3 space-y-2.5">
           <Input type="tel" inputMode="tel" autoComplete="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+91 98765 43210" aria-label="Your phone number" />
           <label className="flex items-start gap-2 text-xs text-soft"><input type="checkbox" className="mt-0.5" checked={mine} onChange={(e) => setMine(e.target.checked)} />This is my own number</label>
           <Button variant="primary" className="w-full" disabled={calling || !mine || phone.replace(/\D/g, '').length < 8 || dirty} onClick={callMe}><Phone size={14} />{calling ? 'Calling…' : 'Call me'}</Button>
           {dirty && <p className="text-xs text-soft">Save your changes first. The call plays the saved menu.</p>}
           <p className="text-[11.5px] leading-snug text-soft">Billed like any menu call. It rings from one of your own phone numbers; if you have none yet, get one in Phone Numbers.</p>
+        </div>
+      </Card>
+      <Card className="p-4">
+        <div className="text-[14px] font-semibold">Call someone now (live)</div>
+        <p className="mt-0.5 text-xs text-soft">Dial one person by hand on your live number. It is a real call that plays this live menu, one at a time, like a dialer.</p>
+        <div className="mt-3 space-y-2.5">
+          <Input type="tel" inputMode="tel" autoComplete="off" value={dialNum} onChange={(e) => setDialNum(e.target.value)} placeholder="+91 98765 43210" aria-label="Number to call" />
+          <Input value={dialName} onChange={(e) => setDialName(e.target.value)} placeholder="Their name (optional)" aria-label="Their name" maxLength={80} />
+          <label className="flex items-start gap-2 text-xs text-soft"><input type="checkbox" className="mt-0.5" checked={dialOk} onChange={(e) => setDialOk(e.target.checked)} />They have agreed to be called</label>
+          <Button variant="primary" className="w-full" disabled={dialing || !dialOk || !live || dirty || dialNum.replace(/\D/g, '').length < 8} onClick={() => void placeDial()}><Phone size={14} />{dialing ? 'Dialing…' : 'Call now'}</Button>
+          {!live && <p className="text-xs text-soft">Put this menu live first. Manual calls play the live menu. To hear a draft, use Get a test call above.</p>}
+          {dirty && live && <p className="text-xs text-soft">Save your changes first. The call plays the saved menu.</p>}
+          <p className="text-[11.5px] leading-snug text-soft">Billed like any menu call. Rings from your own number, and you see here when it rings, connects and ends.</p>
         </div>
       </Card>
       <Card className="p-4">
@@ -209,6 +235,8 @@ function Tester({ ivr, flow, dirty }: { ivr: Ivr; flow: IvrFlow; dirty: boolean 
         {!waiting && cur && cur.kind !== 'record' && <div className="mt-2 text-center text-xs text-soft">{cur.kind === 'hangup' ? 'The call has ended.' : 'The call carries on outside this test.'}</div>}
         <span className="sr-only">{Object.keys(flow.nodes).length} steps</span>
       </Card>
+      {dialId && <DialPopup key={dialId} dialId={dialId} onClose={() => setDialId(null)} onAgain={(n) => { setDialNum(n); setDialId(null); void placeDial(n, true) }} />}
+      {!dialId && lastDial && <button type="button" onClick={() => setDialId(lastDial)} className="fixed bottom-5 right-24 z-40 rounded-full border bg-surface px-3 py-1.5 text-xs font-medium shadow-lg hover:bg-muted">Show last call</button>}
     </div>
   )
 }

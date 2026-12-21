@@ -33,6 +33,9 @@ class SubOut(BaseModel):
     agents: int
     created: str | None
     products: list[str] = []
+    minutes_left: float | None = None  # the monthly minutes limit minus what it has used (None: no limit set)
+    contact_email: str | None = None
+    contact_phone: str | None = None
 
 
 class CreateIn(BaseModel):
@@ -42,6 +45,8 @@ class CreateIn(BaseModel):
     cap_minutes: float | None = Field(default=None, gt=0, le=10_000_000)
     max_concurrent: int | None = Field(default=None, ge=1, le=1000)
     products: list[str] | None = None  # voice, chat, ivr, api; empty means all
+    contact_email: str | None = Field(default=None, max_length=254)
+    contact_phone: str | None = Field(default=None, max_length=24)
 
 
 class ChangeIn(BaseModel):
@@ -54,6 +59,8 @@ class ChangeIn(BaseModel):
     clear_cap_minutes: bool = False
     clear_max_concurrent: bool = False
     products: list[str] | None = None
+    contact_email: str | None = Field(default=None, max_length=254)
+    contact_phone: str | None = Field(default=None, max_length=24)
 
 
 def _parent_only(ctx: Ctx) -> None:
@@ -68,7 +75,8 @@ async def _out(ctx: Ctx, w: ProductWorkspaceModel) -> SubOut:
     agents = await ctx.session.scalar(select(func.count(ProductAgentModel.id)).where(ProductAgentModel.workspace_id == w.id)) or 0
     return SubOut(id=w.public_id, name=w.name, billing=w.billing_mode or "own", suspended=bool(w.suspended), month_minutes=minutes, month_value=value,
                   cap_value=org.wallet_cap_value, cap_minutes=org.wallet_cap_minutes, max_concurrent=org.concurrency_limit, members=int(members), agents=int(agents),
-                  created=w.created_at.isoformat() if w.created_at else None, products=sa.products_of(w))
+                  created=w.created_at.isoformat() if w.created_at else None, products=sa.products_of(w),
+                  minutes_left=max(0.0, round(org.wallet_cap_minutes - minutes, 2)) if org.wallet_cap_minutes else None, contact_email=w.contact_email, contact_phone=w.contact_phone)
 
 
 async def _child(ctx: Ctx, public_id: str) -> ProductWorkspaceModel:
@@ -129,6 +137,8 @@ async def create(body: CreateIn, ctx: Ctx = Depends(require(Perm.WORKSPACE_CREAT
         raise product_error(400, "too_many", f"You can have up to {sa.max_sub_accounts()} sub-accounts.")
     await sa.check_concurrency(ctx.session, ctx.workspace, body.max_concurrent)
     ws = await sa.create(ctx.session, ctx.workspace, ctx.user, body.name.strip(), mode=body.billing, cap_value=body.cap_value, cap_minutes=body.cap_minutes, max_concurrent=body.max_concurrent, products=body.products)
+    ws.contact_email = (body.contact_email or "").strip() or None
+    ws.contact_phone = (body.contact_phone or "").strip() or None
     await ctx.session.commit()
     return await _out(ctx, ws)
 
@@ -155,6 +165,10 @@ async def change(sub_id: str, body: ChangeIn, ctx: Ctx = Depends(require(Perm.WO
         w.name = body.name.strip()
     if body.products is not None:
         w.products = sa.clean_products(body.products)
+    if body.contact_email is not None:
+        w.contact_email = body.contact_email.strip() or None
+    if body.contact_phone is not None:
+        w.contact_phone = body.contact_phone.strip() or None
     sa.apply(
         org, ctx.workspace, w, mode=body.billing if body.billing != w.billing_mode else None,
         cap_value=None if body.clear_cap_value else (body.cap_value if body.cap_value is not None else ...),
@@ -162,6 +176,33 @@ async def change(sub_id: str, body: ChangeIn, ctx: Ctx = Depends(require(Perm.WO
         max_concurrent=None if body.clear_max_concurrent else (body.max_concurrent if body.max_concurrent is not None else ...),
     )
     await audit.record(ctx.session, ctx.workspace.id, ctx.user.id, "sub_account.changed", w.public_id, body.model_dump(exclude_none=True, exclude_defaults=True))
+    await ctx.session.commit()
+    return await _out(ctx, w)
+
+
+class MinutesIn(BaseModel):
+    minutes: float = Field(ge=-10_000_000, le=10_000_000)  # + gives it more minutes this month, - takes some back
+    note: str | None = Field(default=None, max_length=200)
+
+
+@router.post("/{sub_id}/minutes", response_model=SubOut)
+async def adjust_minutes(sub_id: str, body: MinutesIn, ctx: Ctx = Depends(require(Perm.WORKSPACE_CREATE_CHILD))):
+    """Give a sub-account more minutes this month, or take some back. It moves the sub-account's monthly minutes limit up or down.
+    You can't take back more than it has left, and with no limit set yet, the limit starts from what it has used so far plus what you give."""
+    w = await _child(ctx, sub_id)
+    if body.minutes == 0:
+        raise product_error(400, "no_change", "Enter how many minutes to add (or a minus number to take back).")
+    org = await ctx.session.get(OrganizationModel, w.live_org_id)
+    used, _ = await sa.month_numbers(ctx.session, w)
+    base = org.wallet_cap_minutes if org.wallet_cap_minutes else used
+    left = max(0.0, base - used)
+    if body.minutes < 0 and -body.minutes > left + 1e-9:
+        raise product_error(400, "too_many_minutes", f"It only has {left:g} minutes left, so you can take back at most that many.")
+    new_limit = round(base + body.minutes, 2)
+    if new_limit <= 0:
+        raise product_error(400, "limit_zero", "That would leave no minutes limit at all. Pause the sub-account instead, or set the limit in its settings.")
+    org.wallet_cap_minutes = new_limit
+    await audit.record(ctx.session, ctx.workspace.id, ctx.user.id, "sub_account.minutes", w.public_id, {"change": body.minutes, "limit": new_limit, "note": body.note})
     await ctx.session.commit()
     return await _out(ctx, w)
 

@@ -34,6 +34,8 @@ function Editor({ s, onClose, onSaved }: { s: SubAccount | null; onClose: () => 
   const [capValue, setCapValue] = React.useState(s?.cap_value != null ? String(s.cap_value) : '')
   const [capMinutes, setCapMinutes] = React.useState(s?.cap_minutes != null ? String(s.cap_minutes) : '')
   const [conc, setConc] = React.useState(s?.max_concurrent != null ? String(s.max_concurrent) : '')
+  const [cEmail, setCEmail] = React.useState(s?.contact_email ?? '')
+  const [cPhone, setCPhone] = React.useState(s?.contact_phone ?? '')
   const [products, setProducts] = React.useState<string[]>(s?.products ?? ['voice', 'chat', 'ivr', 'api'])
   const [busy, setBusy] = React.useState(false)
   const save = async () => {
@@ -41,8 +43,8 @@ function Editor({ s, onClose, onSaved }: { s: SubAccount | null; onClose: () => 
     setBusy(true)
     try {
       const cv = num(capValue), cm = num(capMinutes), mc = num(conc)
-      if (!s) await subApi.create({ name: name.trim(), billing, cap_value: cv, cap_minutes: cm, max_concurrent: mc, products })
-      else await subApi.change(s.id, { name: name.trim(), billing, ...(cv != null ? { cap_value: cv } : { clear_cap_value: true }), ...(cm != null ? { cap_minutes: cm } : { clear_cap_minutes: true }), ...(mc != null ? { max_concurrent: mc } : { clear_max_concurrent: true }), products })
+      if (!s) await subApi.create({ name: name.trim(), billing, cap_value: cv, cap_minutes: cm, max_concurrent: mc, products, contact_email: cEmail.trim(), contact_phone: cPhone.trim() })
+      else await subApi.change(s.id, { name: name.trim(), billing, contact_email: cEmail.trim(), contact_phone: cPhone.trim(), ...(cv != null ? { cap_value: cv } : { clear_cap_value: true }), ...(cm != null ? { cap_minutes: cm } : { clear_cap_minutes: true }), ...(mc != null ? { max_concurrent: mc } : { clear_max_concurrent: true }), products })
       toast.success(s ? 'Saved' : 'Sub-account created'); onSaved(); onClose()
     } catch (e) { say(e) } finally { setBusy(false) }
   }
@@ -60,11 +62,42 @@ function Editor({ s, onClose, onSaved }: { s: SubAccount | null; onClose: () => 
           <Field label="Monthly spending limit"><Input type="number" min={0} value={capValue} onChange={(e) => setCapValue(e.target.value)} placeholder="No limit" /></Field>
           <Field label="Monthly minutes limit"><Input type="number" min={0} value={capMinutes} onChange={(e) => setCapMinutes(e.target.value)} placeholder="No limit" /></Field>
         </div>}
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Support email"><Input type="email" value={cEmail} onChange={(e) => setCEmail(e.target.value)} placeholder="help@branch.com" /></Field>
+          <Field label="Support number"><Input type="tel" value={cPhone} onChange={(e) => setCPhone(e.target.value)} placeholder="+91 98765 43210" /></Field>
+        </div>
         <Field label="Most calls at the same time"><Input type="number" min={1} value={conc} onChange={(e) => setConc(e.target.value)} placeholder="No limit" /></Field>
         <p className="text-xs text-soft">{billing === 'shared' ? 'When a limit is reached, new calls are refused until next month or until you raise it. You get an alert at 80% and at 100%.' : 'It gets its own welcome minutes and prices, like any account.'}</p>
         <Field label="Products it can use"><ProductPicker value={products} onChange={setProducts} /></Field>
         <Button variant="primary" className="w-full" disabled={busy} onClick={save}>{busy ? 'Saving…' : s ? 'Save' : 'Create sub-account'}</Button>
         {s && <div className="border-t pt-4"><div className="mb-1 text-[13px] font-medium">Its own sign-ins</div><SignIns base={`/subaccounts/${s.id}/logins`} /></div>}
+      </div>
+    </Dialog>
+  )
+}
+
+function MinutesDialog({ s, onClose, onSaved }: { s: SubAccount; onClose: () => void; onSaved: () => void }) {
+  const [amount, setAmount] = React.useState('')
+  const [take, setTake] = React.useState(false)
+  const [note, setNote] = React.useState('')
+  const [busy, setBusy] = React.useState(false)
+  const n = Number(amount)
+  const left = s.minutes_left
+  const after = left == null ? n : Math.round((left + (take ? -n : n)) * 100) / 100
+  const go = async () => {
+    if (!(n > 0)) return toast.error('Enter how many minutes.')
+    setBusy(true)
+    try { await subApi.minutes(s.id, take ? -n : n, note); toast.success(take ? `Took back ${n} minutes.` : `Gave ${n} more minutes.`); onSaved(); onClose() } catch (e) { say(e) } finally { setBusy(false) }
+  }
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()} title={`Minutes for ${s.name}`} description="Change how many minutes this sub-account can use this month.">
+      <div className="space-y-4">
+        <div className="rounded-xl bg-muted/50 p-3 text-[13px]">{left == null ? 'No minutes limit is set yet. Adding minutes sets one, counting from what it has used so far.' : <>It has <b>{left} min</b> left this month{s.cap_minutes ? ` (limit ${s.cap_minutes}, used ${Math.round(s.month_minutes * 10) / 10})` : ''}.</>}</div>
+        <div className="flex gap-1 rounded-xl bg-muted p-1">{([['Give minutes', false], ['Take back', true]] as const).map(([l, v]) => <button key={l} type="button" onClick={() => setTake(v)} className={`flex-1 rounded-lg px-3 py-1.5 text-[13px] font-medium ${take === v ? 'bg-surface shadow-sm' : 'text-soft'}`}>{l}</button>)}</div>
+        <Field label="Minutes"><Input type="number" min={0} value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="e.g. 30" autoFocus /></Field>
+        <Field label="Note (optional)"><Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Paid ₹500 by UPI" maxLength={200} /></Field>
+        {n > 0 && <div className="text-[13px] text-soft">After this it will have <b className="text-ink">{after} min</b> left.</div>}
+        <Button variant="primary" className="w-full" disabled={busy} onClick={go}>{busy ? 'Saving…' : take ? 'Take back minutes' : 'Give minutes'}</Button>
       </div>
     </Dialog>
   )
@@ -77,6 +110,7 @@ export function SubAccountsPage() {
   const list = useQuery({ queryKey: ['subaccounts'], queryFn: subApi.list })
   const usage = useQuery({ queryKey: ['subaccounts-usage'], queryFn: () => subApi.usage() })
   const [edit, setEdit] = React.useState<SubAccount | 'new' | null>(null)
+  const [mins, setMins] = React.useState<SubAccount | null>(null)
   const refresh = () => { qc.invalidateQueries({ queryKey: ['subaccounts'] }); qc.invalidateQueries({ queryKey: ['subaccounts-usage'] }); qc.invalidateQueries({ queryKey: ['me'] }) }
   const isChild = !!me?.current_workspace.sub_account
   const toggle = async (s: SubAccount) => { try { await (s.suspended ? subApi.resume(s.id) : subApi.pause(s.id)); refresh() } catch (e) { say(e) } }
@@ -111,6 +145,11 @@ export function SubAccountsPage() {
                   <div className="mt-0.5 text-xs text-soft">{s.agents} agents · {s.members} people · {s.billing === 'shared' ? 'Uses your wallet' : 'Own wallet'}{s.max_concurrent ? ` · up to ${s.max_concurrent} calls at once` : ''}</div></div>
                 <Badge>{s.suspended ? 'Paused' : 'Active'}</Badge>
               </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-muted/50 px-3 py-2">
+                <div><div className="text-[11px] uppercase tracking-wide text-soft">Minutes left</div><div className="text-lg font-semibold">{s.minutes_left == null ? 'No limit' : `${s.minutes_left} min`}</div></div>
+                <Button size="sm" variant="secondary" onClick={() => setMins(s)}>Add / remove minutes</Button>
+              </div>
+              <div className="flex flex-wrap gap-x-4 gap-y-0.5 text-xs text-soft"><span>Support email: <b className="font-medium text-ink">{s.contact_email || 'not set'}</b></span><span>Support number: <b className="font-medium text-ink">{s.contact_phone || 'not set'}</b></span></div>
               <div className="space-y-2.5">
                 <Meter label="Minutes this month" used={s.month_minutes} cap={s.cap_minutes} fmt={(n) => `${Math.round(n * 10) / 10} min`} />
                 <Meter label="Spend this month" used={s.month_value} cap={s.cap_value} fmt={(n) => money(n)} />
@@ -130,6 +169,7 @@ export function SubAccountsPage() {
               </div>
             </Card>))}
         </div>)}
+      {mins && <MinutesDialog s={mins} onClose={() => setMins(null)} onSaved={refresh} />}
       {edit && <Editor s={edit === 'new' ? null : edit} onClose={() => setEdit(null)} onSaved={refresh} />}
     </>
   )

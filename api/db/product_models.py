@@ -50,6 +50,8 @@ class ProductWorkspaceModel(Base):
     products = Column(JSON, nullable=True)  # a sub-account's products ("voice", "chat", "ivr", "api"); empty means all of them
     # A customer who signed up on a reseller's own site. Not a sub-account: it has its own wallet, and the reseller pays the platform a wholesale price per minute.
     reseller_workspace_id = Column(Integer, ForeignKey("product_workspaces.id", ondelete="SET NULL"), nullable=True, index=True)
+    contact_email = Column(String(254), nullable=True)  # who to reach for a sub-account or a company's customer (kept by the main account / company)
+    contact_phone = Column(String(24), nullable=True)
     created_at = Column(DateTime(timezone=True), default=_now)
 
 
@@ -1062,3 +1064,26 @@ class ProductResellerGatewayModel(Base):
     created_at = Column(DateTime(timezone=True), default=_now)
 
     __table_args__ = (UniqueConstraint("workspace_id", "provider", name="uq_reseller_gateway"),)
+
+
+class ProductIvrDialModel(Base):
+    """One call a person placed by hand from the menu's Try it panel (the one-by-one dialer): how it is going, and why it did not connect."""
+
+    __tablename__ = "product_ivr_dials"
+
+    id = Column(Integer, primary_key=True)
+    public_id = Column(String(24), unique=True, nullable=False, index=True)
+    workspace_id = Column(Integer, nullable=False, index=True)
+    ivr_id = Column(Integer, ForeignKey("product_ivrs.id", ondelete="CASCADE"), nullable=False)
+    created_by = Column(Integer, nullable=True)
+    to_number = Column(String(32), nullable=False)
+    from_number = Column(String(32), nullable=False, default="")
+    name = Column(String(80), nullable=True)
+    status = Column(String(12), nullable=False, default="calling")  # calling | ringing | answered | ended | no_answer | busy | failed | cancelled
+    reason = Column(String(300), nullable=True)  # in plain words, why a call did not connect (or how it ended)
+    call_uuid = Column(String(64), nullable=True)
+    started_at = Column(DateTime(timezone=True), default=_now)
+    ringing_at = Column(DateTime(timezone=True), nullable=True)
+    answered_at = Column(DateTime(timezone=True), nullable=True)
+    ended_at = Column(DateTime(timezone=True), nullable=True)
+    seconds = Column(Integer, nullable=False, default=0)

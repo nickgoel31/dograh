@@ -245,18 +245,52 @@ def say_and_hangup(text: str, settings: dict | None = None) -> str:
 
 
 # ---------------- a call's life ----------------
-def _start_node(config_id: int, number_id: int, contact_id: int) -> str:
-    return f"{config_id}:{number_id}" + (f":{contact_id}" if contact_id else "")
+def _start_node(config_id: int, number_id: int, contact_id: int, dial_id: int = 0) -> str:
+    return f"{config_id}:{number_id}" + (f":{contact_id}" if contact_id else "") + (f":d{dial_id}" if dial_id else "")
 
 
-def start_url(base: str, pid: str, config_id: int, number_id: int, contact_id: int = 0) -> str:
+def start_url(base: str, pid: str, config_id: int, number_id: int, contact_id: int = 0, dial_id: int = 0) -> str:
     """The address Plivo asks for the first step when an outgoing call is answered. The ids it carries (and the campaign contact, if any) are part of the signature."""
-    q = urlencode({"cfg": config_id, "num": number_id, **({"ct": contact_id} if contact_id else {}), "sig": _sig(pid, "start", _start_node(config_id, number_id, contact_id), 0)})
+    q = urlencode({"cfg": config_id, "num": number_id, **({"ct": contact_id} if contact_id else {}), **({"dl": dial_id} if dial_id else {}), "sig": _sig(pid, "start", _start_node(config_id, number_id, contact_id, dial_id), 0)})
     return f"{base}/api/v1/ivr/plivo/{pid}/start?{q}"
 
 
-def start_sig_ok(pid: str, config_id: int, number_id: int, sig: str, contact_id: int = 0) -> bool:
-    return sig_ok(pid, "start", _start_node(config_id, number_id, contact_id), 0, sig)
+def start_sig_ok(pid: str, config_id: int, number_id: int, sig: str, contact_id: int = 0, dial_id: int = 0) -> bool:
+    return sig_ok(pid, "start", _start_node(config_id, number_id, contact_id, dial_id), 0, sig)
+
+
+def dial_event_url(base: str, dial_pid: str, kind: str) -> str:
+    """Where the phone network reports a hand-dialled call: kind is "ring" or "hangup". Signed, so nobody else can post a result."""
+    return f"{base}/api/v1/ivr/plivo/dial/{dial_pid}/{kind}?" + urlencode({"sig": _sig(dial_pid, "dial", kind, 0)})
+
+
+def dial_sig_ok(dial_pid: str, kind: str, sig: str) -> bool:
+    return sig_ok(dial_pid, "dial", kind, 0, sig)
+
+
+def why_not_connected(status: str, cause: str = "", code: str = "") -> str:
+    """The phone network's result, in words a person understands."""
+    c = (cause or "").lower()
+    st = (status or "").lower()
+    if st == "busy" or "busy" in c:
+        return "The line was busy. Try again in a little while."
+    if st in ("no-answer", "timeout") or "no answer" in c or "no_answer" in c:
+        return "Nobody picked up. The phone rang until it timed out."
+    if st in ("cancel", "canceled", "cancelled") or "originator cancel" in c:
+        return "The call was cancelled before anyone answered."
+    if any(k in c for k in ("unallocated", "number not found", "invalid number", "no route", "not in service")):
+        return "That number doesn't exist or isn't in service. Check the digits and the country code."
+    if "reject" in c or "declin" in c:
+        return "The person declined the call (or the phone blocked it)."
+    if any(k in c for k in ("out of order", "unreachable", "subscriber absent", "not registered", "switched off")):
+        return "The phone is switched off or out of coverage."
+    if "blacklist" in c or "dnd" in c or "do not disturb" in c:
+        return "The number is on a do-not-disturb list, so the network blocked the call."
+    if "caller id" in c or "not authorized" in c or "unauthor" in c:
+        return "Your phone provider didn't allow this call. Check the number you call from, and that your provider account can call this country."
+    if "insufficient" in c or "balance" in c:
+        return "Your phone provider account is out of credit."
+    return f"The phone network couldn't connect the call{f' ({cause})' if cause else ''}."
 
 
 async def caller_number(session, ws: ProductWorkspaceModel, ivr: ProductIvrModel, prefer: str | None = None):
@@ -284,14 +318,14 @@ async def caller_number(session, ws: ProductWorkspaceModel, ivr: ProductIvrModel
     return (rows[0][1], rows[0][0]) if rows else (None, None)
 
 
-async def dial_out(config, from_number: str, to_number: str, answer_url: str) -> None:
-    """Place a call with Plivo that asks `answer_url` what to do when answered (a seam for tests)."""
+async def dial_out(config, from_number: str, to_number: str, answer_url: str, extra: dict | None = None) -> None:
+    """Place a call with Plivo that asks `answer_url` what to do when answered (a seam for tests). `extra` adds Plivo options (ring and hangup reports, ring time)."""
     from api.services.telephony.factory import get_telephony_provider_by_id
 
     provider = await get_telephony_provider_by_id(config.id, config.organization_id)
     if not getattr(provider, "from_numbers", None):
         provider.from_numbers = [from_number]
-    await provider.initiate_call(to_number=to_number, webhook_url=answer_url, workflow_run_id=None, from_number=from_number)
+    await provider.initiate_call(to_number=to_number, webhook_url=answer_url, workflow_run_id=None, from_number=from_number, **(extra or {}))
 
 
 async def ab_pick(session, ivr: ProductIvrModel) -> ProductIvrModel:
