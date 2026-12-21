@@ -269,3 +269,22 @@ async def test_utm_tags_are_saved_once_for_a_new_account_and_shown_to_the_owner_
     ok = {"Authorization": "Bearer " + "t" * 32}
     row = (await client.get("/admin/signups", headers=ok)).json()[0]
     assert (row["utm_source"], row["utm_medium"], row["utm_campaign"]) == ("reddit", "paid", "launch")
+
+
+async def test_support_bot_finds_a_customer_by_verified_whatsapp_number_and_is_token_guarded(client):
+    from api.db.product_models import ProductUserProfileModel
+
+    h = await person(client)
+    async with client.session_factory() as s:
+        p = (await s.execute(select(ProductUserProfileModel))).scalars().first()
+        p.verified_phone = "919876543210"
+        await s.commit()
+    assert (await client.get("/support-bot/customer?phone=9876543210")).status_code == 404  # no token set
+    client.mp.setenv("PLATFORM_SUPPORT_TOKEN", "s" * 32)
+    assert (await client.get("/support-bot/customer?phone=9876543210", headers={"Authorization": "Bearer " + "t" * 32})).status_code == 401
+    ok = {"Authorization": "Bearer " + "s" * 32}
+    d = (await client.get("/support-bot/customer?phone=%2B91%2098765%2043210", headers=ok)).json()
+    assert d["found"] and "wallet" in d and "payments" in d and "numbers" in d and d["customer"]["email"].count("•") >= 1 and "@" in d["customer"]["email"]
+    assert not {"password_hash", "totp_secret", "key_hash", "otp_hash"} & set(str(d).replace("'", " ").split())
+    assert (await client.get("/support-bot/customer?phone=9000000000", headers=ok)).json()["found"] is False
+    assert (await client.get("/support-bot/customer?phone=12", headers=ok)).status_code == 422
