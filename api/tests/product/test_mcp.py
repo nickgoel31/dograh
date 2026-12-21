@@ -213,3 +213,42 @@ async def test_a_connector_can_talk_to_the_mounted_server_with_the_token_in_the_
                 assert not out.get("isError") and "Mira" in json.dumps(out), (url, out)
             bad = await http.post("/api/v1/swarvo-mcp/", json=call, headers=hdr)
             assert bad.status_code == 401 and "resource_metadata" in bad.headers["www-authenticate"]  # no token: told to sign in, which starts the Connect flow
+
+
+async def test_tts_tools_make_a_clip_and_a_read_only_token_cannot(client, held, monkeypatch):
+    from api.product import swarvo_api
+
+    from api.db import product_models
+
+    async def fake(session, *a):
+        return b"RIFF" + b"\x00" * 4800 + b"WAVE"
+
+    async def balance(org):
+        return 100.0
+
+    async def take(org, amount, description, key):
+        return None
+
+    monkeypatch.setattr(swarvo_api, "synthesize", fake)
+    monkeypatch.setattr(swarvo_api, "seconds_of", lambda audio: 2.0)
+    monkeypatch.setattr(swarvo_api, "balance_of", balance)
+    monkeypatch.setattr(swarvo_api, "take_money", take)
+    monkeypatch.setenv("PRODUCT_VOICE_ENGINES", "inworld,swarvo")
+    async with client.session_factory() as s:
+        s.add(product_models.ProductPlatformSettingModel(key="swarvo_tts", value={"everyone": True, "workspaces": []}))
+        await s.commit()
+    _, tok = await signup(client, "tts@x.com")
+    held.token = (await make_token(client, tok))["token"]
+    voices = await use("tts_voices")
+    assert len(voices["languages"]) == 12 and voices["voices"]
+    async with Client(ms.mcp) as c:
+        res = await c.call_tool("generate_speech", {"text": "Hello there", "voice": voices["voices"][0]["name"], "language": "ta"})
+    kinds = [b.type for b in res.content]
+    assert "audio" in kinds and "text" in kinds
+    with pytest.raises(ToolError, match="characters per clip"):
+        await use("generate_speech", text="a" * 700)
+    assert "endpoint" in await use("stream_speech")
+    assert "your_rate" in await use("tts_pricing")
+    held.token = (await make_token(client, tok, access="read", name="RO"))["token"]
+    with pytest.raises(ToolError, match="read-only"):
+        await use("generate_speech", text="Hi")

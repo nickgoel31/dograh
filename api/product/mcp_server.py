@@ -143,8 +143,8 @@ def _message(r: httpx.Response) -> str:
     return str(d or r.text[:300])
 
 
-async def _call(method: str, path: str, *, json: Any = None, params: dict | None = None, environment: str = "live") -> Any:
-    """Run one product API request as the token's creator."""
+async def _send(method: str, path: str, *, json: Any = None, params: dict | None = None, environment: str = "live") -> httpx.Response:
+    """Run one product API request as the token's creator and give back the raw response (errors become ToolErrors)."""
     p = await authenticate(_raw_token())
     method = method.upper()
     if method not in ("GET", "POST", "PUT", "PATCH", "DELETE"):
@@ -167,6 +167,11 @@ async def _call(method: str, path: str, *, json: Any = None, params: dict | None
         r = await c.request(method, f"{API_PREFIX}/product{path}", json=json, params=clean, headers=headers)
     if r.status_code >= 400:
         raise ToolError(f"{_message(r)} (HTTP {r.status_code})")
+    return r
+
+
+async def _call(method: str, path: str, *, json: Any = None, params: dict | None = None, environment: str = "live") -> Any:
+    r = await _send(method, path, json=json, params=params, environment=environment)
     if r.status_code == 204 or not r.content:
         return {"ok": True}
     ct = r.headers.get("content-type", "")
@@ -366,6 +371,60 @@ async def list_voices(provider: str | None = None, language: str | None = None, 
 async def listening_options() -> Any:
     """What agents with separate-speech voices (Falcon, Swarvo) can listen with, and whether each is set up."""
     return await _call("GET", "/voices/listening")
+
+
+# ============================================================ text to speech (the Swarvo API)
+MCP_MAX_CHARS = 600  # a clip made through chat costs real money: keep each one short
+
+
+@mcp.tool(annotations=_READ)
+async def tts_voices() -> Any:
+    """The Swarvo text-to-speech voices (recommended ones first), the 12 languages (code and name), the price per minute of audio and the longest text allowed.
+    Use these exact voice names and language codes with generate_speech."""
+    return await _call("GET", "/swarvo-api/tts/voices")
+
+
+@mcp.tool(annotations=_READ)
+async def tts_pricing() -> Any:
+    """What a minute of generated speech costs this workspace (price steps, any running offer) and the minutes used this month. About 400 characters make a minute of speech."""
+    return await _call("GET", "/swarvo-api/pricing")
+
+
+@mcp.tool(annotations=_READ)
+async def tts_usage(days: int = 30) -> Any:
+    """Text-to-speech use: requests, characters, minutes and money per day, by voice and by key."""
+    return await _call("GET", "/swarvo-api/usage", params={"days": min(max(days, 1), 365)})
+
+
+@mcp.tool(annotations=_WRITE)
+async def generate_speech(text: str, voice: str = "Ahana", language: str = "hi", mode: Literal["chat", "read"] = "chat", speed: float = 1.0) -> Any:
+    """Turn text into a spoken audio clip (WAV) with a Swarvo voice. This SPENDS wallet credit (about 400 characters per minute of audio), so only do it when the person asked
+    for a clip. Use tts_voices for voice names and language codes (hi, en, bn, ta, te, mr, gu, kn, ml, pa, or, as). mode "chat" adds natural pauses and fillers, "read" reads the text plainly.
+    speed 0.7 to 1.5. Text is limited to 600 characters here; for longer text use the API. Returns the audio and what it cost."""
+    if len(text) > MCP_MAX_CHARS:
+        raise ToolError(f"Keep it to {MCP_MAX_CHARS} characters per clip here (this is {len(text)}). Split the text, or use the API for long audio.")
+    r = await _send("POST", "/swarvo-api/tts", json={"text": text, "voice": voice, "lang": language, "mode": mode, "speed": speed})
+    from fastmcp.utilities.types import Audio
+
+    note = f"Made {r.headers.get('x-audio-seconds', '?')} seconds of audio in {voice} ({language}). Cost: ₹{r.headers.get('x-cost', '0')}."
+    return [note, Audio(data=r.content, format="wav")]
+
+
+@mcp.tool(annotations=_READ)
+async def stream_speech(voice: str = "Ahana", language: str = "hi") -> Any:
+    """How to stream speech live (audio starts in well under a second) from your own app or voice agent. An MCP chat can't play live audio, so this does not make a clip:
+    it returns the streaming address, the audio format and ready-to-run code. To make a clip in this chat, use generate_speech."""
+    base = _SITE + "/api/v1/public"
+    return {
+        "endpoint": f"POST {base}/tts/stream",
+        "auth": "Authorization: Bearer <your sk_tts_ key>. Create one with api_request: POST /swarvo-api/keys",
+        "body": {"text": "...", "voice": voice, "lang": language, "mode": "chat", "speed": 1.0},
+        "audio": "raw 16-bit mono PCM at 24000 Hz, sent as it is generated (Content-Type audio/L16; rate=24000)",
+        "billing": "charged for the audio actually sent",
+        "openai_compatible": f"POST {base}/audio/speech (response_format wav or pcm). Point the OpenAI SDK's base_url at {base}",
+        "curl": f"curl -N -X POST {base}/tts/stream -H 'Authorization: Bearer $KEY' -H 'Content-Type: application/json' -d '{{\"text\":\"Hello\",\"voice\":\"{voice}\",\"lang\":\"{language}\"}}' | ffplay -f s16le -ar 24000 -",
+        "docs": f"{_SITE}/swarvo-api/docs",
+    }
 
 
 # ============================================================ conversations
