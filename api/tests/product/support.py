@@ -410,6 +410,9 @@ async def make_client(monkeypatch, seed_profiles=True):
     app.include_router(verify_router.router)
     app.include_router(admin_router.router)
     app.include_router(public_info_router.router)
+    from api.product import platform_admin_router
+
+    app.include_router(platform_admin_router.router)
     app.include_router(setup_router.router)
     from api.product import oauth_router
 

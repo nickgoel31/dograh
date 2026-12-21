@@ -243,3 +243,18 @@ async def test_welcome_email_when_the_api_is_chosen_and_one_usage_email_after_a_
     assert len(box.sent) == 2 and "70 characters" in box.sent[1][1] and "/billing" in box.sent[1][2]
     await client.post("/product/swarvo-api/tts", json=short, headers=h)
     assert len(box.sent) == 2  # and never again
+
+
+async def test_platform_lists_need_the_token_and_show_usage_and_signups(client):
+    h = await person(client)
+    await client.post("/product/swarvo-api/tts", json={**SAY, "text": "a" * 50}, headers=h)
+    assert (await client.get("/admin/usage")).status_code == 404  # no token set: the address does not exist
+    client.mp.setenv("PLATFORM_ADMIN_TOKEN", "t" * 32)
+    assert (await client.get("/admin/usage")).status_code == 401
+    assert (await client.get("/admin/usage", headers={"Authorization": "Bearer wrong"})).status_code == 401
+    ok = {"Authorization": "Bearer " + "t" * 32}
+    rows = (await client.get("/admin/usage", headers=ok)).json()
+    assert len(rows) == 1 and rows[0]["characters_total"] == 50 and rows[0]["characters_yesterday"] == 0 and rows[0]["topup_url"].endswith("/billing") and "@" in rows[0]["email"]
+    new = (await client.get("/admin/signups", headers=ok)).json()
+    assert len(new) == 1 and new[0]["email"] == rows[0]["email"] and new[0]["source"] == "app" and new[0]["company"]
+    assert (await client.get("/admin/signups?since=2999-01-01T00:00:00Z", headers=ok)).json() == []
