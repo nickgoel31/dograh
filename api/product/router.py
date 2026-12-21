@@ -66,7 +66,8 @@ def _ws_out(w, role: str) -> WorkspaceOut:
     from api.product.subaccounts import products_of
 
     sub = w.parent_workspace_id is not None
-    return WorkspaceOut(id=w.public_id, name=w.name, role=role, sub_account=sub, sees_wallet=not sub or bool(w.show_wallet), sees_pricing=not sub or bool(w.show_pricing), products=products_of(w))
+    return WorkspaceOut(id=w.public_id, name=w.name, role=role, sub_account=sub, sees_wallet=not sub or bool(w.show_wallet), sees_pricing=not sub or bool(w.show_pricing), products=products_of(w),
+                        support_email=w.contact_email, support_phone=w.contact_phone)
 
 
 async def _me(session: AsyncSession, user: UserModel, workspace_id: str | None, env: str) -> MeOut:

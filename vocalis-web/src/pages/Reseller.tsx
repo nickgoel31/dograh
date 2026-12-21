@@ -5,7 +5,7 @@ import { Badge, Button, Card, Dialog, Field, Input } from '@/components/ui'
 import { EmptyState, PageHeader, StatCard, TableSkeleton } from '@/components/shared'
 import { useMe } from '@/lib/useMe'
 import { ApiError } from '@/lib/api/http'
-import { resellerApi, type PayAccount, type PayProvider, type Reseller, type ResellerForm, type Slab } from '@/lib/api/reseller'
+import { resellerApi, type PayAccount, type PayProvider, type Reseller, type ResellerCustomer, type ResellerForm, type Slab } from '@/lib/api/reseller'
 import { money } from '@/lib/utils'
 import { BRAND } from '@/config/brand'
 import { CompanyOnboarding, SitePreview } from '@/components/CompanyOnboarding'
@@ -147,11 +147,49 @@ function WalletAdjust({ id, name, onClose }: { id: string; name: string; onClose
   )
 }
 
+function ManageCustomer({ c, onClose, onWallet }: { c: ResellerCustomer; onClose: () => void; onWallet: () => void }) {
+  const qc = useQueryClient()
+  const [products, setProducts] = React.useState<string[]>(c.products ?? ['voice', 'ivr'])
+  const [paused, setPaused] = React.useState(!!c.paused)
+  const [name, setName] = React.useState(c.name)
+  const [email, setEmail] = React.useState(c.contact_email ?? '')
+  const [phone, setPhone] = React.useState(c.contact_phone ?? '')
+  const [busy, setBusy] = React.useState(false)
+  const toggle = (id: string) => setProducts((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]))
+  const go = async () => {
+    if (!products.length) return toast.error('Give the customer at least one product.')
+    setBusy(true)
+    try { await resellerApi.manage(c.id, { products, paused, name: name.trim(), contact_email: email.trim(), contact_phone: phone.trim() }); toast.success('Saved'); qc.invalidateQueries({ queryKey: ['reseller-customers'] }); onClose() } catch (e) { say(e) } finally { setBusy(false) }
+  }
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()} title={`Manage ${c.name}`} description="What this customer can use, how to reach them, and whether their calls are on.">
+      <div className="space-y-4">
+        <Field label="Name"><Input value={name} onChange={(e) => setName(e.target.value)} /></Field>
+        <div>
+          <div className="mb-1.5 text-sm font-medium">Products they can use</div>
+          <div className="grid gap-2 sm:grid-cols-2">{[['voice', 'Voice Agents'], ['ivr', 'IVR']].map(([id, label]) => (
+            <label key={id} className="flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-sm"><input type="checkbox" checked={products.includes(id)} onChange={() => toggle(id)} />{label}</label>))}</div>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Their support email"><Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} /></Field>
+          <Field label="Their support number"><Input value={phone} onChange={(e) => setPhone(e.target.value)} /></Field>
+        </div>
+        <label className="flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-sm"><input type="checkbox" checked={paused} onChange={(e) => setPaused(e.target.checked)} />Pause this customer (no calls go out or come in)</label>
+        <div className="flex items-center justify-between gap-2">
+          <Button variant="secondary" onClick={() => { onClose(); onWallet() }}>Adjust wallet and minutes</Button>
+          <div className="flex gap-2"><Button variant="ghost" onClick={onClose}>Cancel</Button><Button variant="primary" onClick={go} disabled={busy}>{busy ? 'Saving…' : 'Save'}</Button></div>
+        </div>
+      </div>
+    </Dialog>
+  )
+}
+
 function Customers() {
   const qc = useQueryClient()
   const q = useQuery({ queryKey: ['reseller-customers'], queryFn: resellerApi.customers })
   const [rates, setRates] = React.useState<Record<string, string>>({})
   const [adjust, setAdjust] = React.useState<{ id: string; name: string } | null>(null)
+  const [manage, setManage] = React.useState<ResellerCustomer | null>(null)
   const save = async (id: string) => {
     const v = Number(rates[id])
     if (!(v >= 0)) return toast.error('Enter a price per minute.')
@@ -172,12 +210,13 @@ function Customers() {
             <thead><tr className="border-b text-left text-xs uppercase tracking-wider text-soft"><th className="p-3">Customer</th><th className="p-3 text-right">Minutes</th><th className="p-3 text-right">Billed</th><th className="p-3 text-right">You keep</th><th className="p-3 text-right">Wallet</th><th className="p-3">Price / min</th><th className="p-3" /></tr></thead>
             <tbody>{d.customers.map((c) => (
               <tr key={c.id} className="border-b last:border-0">
-                <td className="p-3 font-medium">{c.name}{(c.contact_email || c.contact_phone) && <div className="text-xs font-normal text-soft">{[c.contact_email, c.contact_phone].filter(Boolean).join(" · ")}</div>}</td><td className="p-3 text-right">{c.minutes}</td><td className="p-3 text-right">{money(c.revenue)}</td><td className="p-3 text-right">{money(c.margin)}</td><td className="p-3 text-right">{money(c.balance)}</td>
+                <td className="p-3 font-medium">{c.name}{c.paused && <span className="ml-2 text-xs font-normal text-bad">paused</span>}{(c.contact_email || c.contact_phone) && <div className="text-xs font-normal text-soft">{[c.contact_email, c.contact_phone].filter(Boolean).join(" · ")}</div>}</td><td className="p-3 text-right">{c.minutes}</td><td className="p-3 text-right">{money(c.revenue)}</td><td className="p-3 text-right">{money(c.margin)}</td><td className="p-3 text-right">{money(c.balance)}</td>
                 <td className="p-3"><div className="flex items-center gap-2"><Input className="h-8 w-20" type="number" min={0} step="0.1" value={rates[c.id] ?? String(c.rate ?? '')} onChange={(e) => setRates((x) => ({ ...x, [c.id]: e.target.value }))} />{rates[c.id] != null && <Button size="sm" onClick={() => save(c.id)}>Save</Button>}</div></td>
-                <td className="p-3 text-right"><Button size="sm" variant="secondary" onClick={() => setAdjust({ id: c.id, name: c.name })}>Adjust wallet</Button></td>
+                <td className="p-3 text-right"><div className="flex justify-end gap-2"><Button size="sm" variant="secondary" onClick={() => setManage(c)}>Manage</Button><Button size="sm" variant="ghost" onClick={() => setAdjust({ id: c.id, name: c.name })}>Adjust wallet</Button></div></td>
               </tr>))}</tbody>
           </table>)}
       </Card>
+      {manage && <ManageCustomer c={manage} onClose={() => setManage(null)} onWallet={() => setAdjust({ id: manage.id, name: manage.name })} />}
       {adjust && <WalletAdjust id={adjust.id} name={adjust.name} onClose={() => setAdjust(null)} />}
     </div>
   )

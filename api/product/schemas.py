@@ -32,6 +32,8 @@ class WorkspaceOut(BaseModel):
     sees_wallet: bool = True  # false for a sub-account that may not see the wallet and billing
     sees_pricing: bool = True  # false for a sub-account that may not see prices per call or per minute
     products: list[str] = ["voice", "chat", "ivr", "api"]  # what this workspace may use; a sub-account can be given fewer
+    support_email: str | None = None  # who to contact for help, set by the main account or company that runs this workspace
+    support_phone: str | None = None
 
 
 class BrandingOut(BaseModel):

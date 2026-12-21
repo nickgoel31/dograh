@@ -1,8 +1,11 @@
 import * as React from 'react'
+import { createPortal } from 'react-dom'
 import { Phone, X } from '@/components/icons'
 import { ivrApi, type IvrDial } from '@/lib/api/ivr'
 import { cn } from '@/lib/utils'
 
+/** The server sends times without a zone: they are UTC, so say so, or the browser reads them as local time and the timer sits at zero. */
+const ms = (t?: string | null) => (t ? new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(t) ? t : t + 'Z').getTime() : NaN)
 const clock = (s: number) => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`
 const STEPS = [['calling', 'Dialing'], ['ringing', 'Ringing'], ['answered', 'Connected'], ['ended', 'Ended']] as const
 const LEVEL: Record<IvrDial['status'], number> = { calling: 0, ringing: 1, answered: 2, ended: 3, no_answer: 3, busy: 3, failed: 3, cancelled: 3 }
@@ -32,10 +35,11 @@ export function DialPopup({ dialId, onClose, onAgain, onUpdate }: { dialId: stri
   const status = d?.status ?? 'calling'
   const bad = ['no_answer', 'busy', 'failed', 'cancelled'].includes(status)
   const level = LEVEL[status]
-  const talk = d?.answered_at ? Math.max(0, Math.floor(((d.done && d.ended_at ? new Date(d.ended_at).getTime() : now) - new Date(d.answered_at).getTime()) / 1000)) : 0
-  const wait = d?.started_at ? Math.max(0, Math.floor((now - new Date(d.started_at).getTime()) / 1000)) : 0
-  return (
-    <div role="status" aria-live="polite" className="fixed bottom-5 right-24 z-50 w-[320px] rounded-2xl border bg-surface p-4 shadow-2xl">
+  const from = ms(d?.answered_at) || (status === 'answered' ? ms(d?.started_at) : NaN)
+  const talk = Number.isFinite(from) ? Math.max(0, Math.floor(((d?.done && d.ended_at ? ms(d.ended_at) : now) - from) / 1000)) : 0
+  const wait = Number.isFinite(ms(d?.started_at)) ? Math.max(0, Math.floor((now - ms(d?.started_at)) / 1000)) : 0
+  return createPortal(
+    <div role="status" aria-live="polite" className="fixed bottom-5 right-5 z-[60] w-[320px] rounded-2xl border bg-surface p-4 shadow-2xl">
       <div className="flex items-start justify-between gap-2">
         <div className="flex items-center gap-2.5">
           <span className={cn('grid h-9 w-9 place-items-center rounded-full', bad ? 'bg-bad/10 text-bad' : status === 'ended' ? 'bg-muted text-soft' : status === 'answered' ? 'bg-ok/10 text-ok' : 'bg-accent-soft text-accent')}>
@@ -63,6 +67,7 @@ export function DialPopup({ dialId, onClose, onAgain, onUpdate }: { dialId: stri
         {err && <div className="mt-1 text-xs text-warn">{err}</div>}
       </div>
       {d?.done && <button type="button" className="mt-3 w-full rounded-lg border py-1.5 text-[13px] font-medium hover:bg-muted" onClick={() => onAgain(d.number)}>{bad ? 'Try again' : 'Call again'}</button>}
-    </div>
+    </div>,
+    document.body,
   )
 }

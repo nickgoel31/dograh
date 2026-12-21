@@ -52,7 +52,7 @@ PRODUCT_NAMES = {"voice": "Voice Agents", "chat": "Chat Agents", "ivr": "Swarvo 
 
 def products_of(ws: ProductWorkspaceModel) -> list[str]:
     """The products this workspace may use. A main account has all of them; a sub-account the ones it was given (none given: all)."""
-    chosen = [p for p in (ws.products or []) if p in PRODUCTS] if ws.parent_workspace_id is not None else []
+    chosen = [p for p in (ws.products or []) if p in PRODUCTS] if (ws.parent_workspace_id is not None or ws.reseller_workspace_id is not None) else []
     return chosen or list(PRODUCTS)
 
 

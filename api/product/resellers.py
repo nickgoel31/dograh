@@ -315,7 +315,8 @@ async def earnings(session, r: ProductResellerModel, period: str | None = None) 
         rows.append({"id": w.public_id, "name": w.name, "calls": len(entries), "minutes": minutes, "revenue": revenue, "cost": cost, "margin": round(revenue - cost, 2),
                      "rate": float(s.voice_rate) if s is not None and s.voice_rate is not None else (float(org.billing_rate) if org is not None and org.billing_rate else None),
                      "balance": round(float(org.balance or 0.0), 2) if org is not None else 0.0, "joined": w.created_at.isoformat() if w.created_at else None,
-                     "contact_email": w.contact_email, "contact_phone": w.contact_phone})
+                     "contact_email": w.contact_email, "contact_phone": w.contact_phone,
+                     "products": [p for p in (w.products or []) if p in ("voice", "ivr")] or ["voice", "ivr"], "paused": bool(w.suspended)})
         tot["calls"] += len(entries); tot["minutes"] += minutes; tot["revenue"] += revenue; tot["cost"] += cost
     return {"period": period, "wholesale_rate": wholesale, "customers": rows,
             "totals": {"calls": tot["calls"], "minutes": round(tot["minutes"], 2), "revenue": round(tot["revenue"], 2), "cost": round(tot["cost"], 2), "margin": round(tot["revenue"] - tot["cost"], 2)}}

@@ -154,6 +154,41 @@ async def customer_rate(public_id: str, body: RateIn, ctx: Ctx = Depends(require
     return {"id": public_id, "rate": body.rate}
 
 
+class ManageIn(BaseModel):
+    products: list[str] | None = None  # voice, ivr
+    paused: bool | None = None
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    contact_email: str | None = Field(default=None, max_length=254)
+    contact_phone: str | None = Field(default=None, max_length=24)
+
+
+@router.put("/reseller/customers/{public_id}")
+async def manage_customer(public_id: str, body: ManageIn, ctx: Ctx = Depends(require(Perm.BILLING_MANAGE))):
+    """A company manages one of its own customers: which products they get (voice agents, IVR), pausing their calls, their name and their contacts."""
+    from api.product import subaccounts as sa
+
+    r = await _mine(ctx)
+    ws = await rs.customer_of(ctx.session, r, public_id)
+    if ws is None:
+        raise product_error(404, "no_customer", "That customer isn't on your site.")
+    if body.products is not None:
+        picked = [p for p in ("voice", "ivr") if p in set(body.products)]
+        if not picked:
+            raise product_error(400, "no_products", "Give the customer at least one product.")
+        ws.products = None if len(picked) == 2 else picked
+    if body.paused is not None:
+        await sa.set_paused(ctx.session, ws, body.paused)
+    if body.name is not None:
+        ws.name = body.name.strip()
+    if body.contact_email is not None:
+        ws.contact_email = body.contact_email.strip() or None
+    if body.contact_phone is not None:
+        ws.contact_phone = body.contact_phone.strip() or None
+    await audit.record(ctx.session, ctx.workspace.id, ctx.user.id, "reseller.customer_manage", public_id, body.model_dump(exclude_none=True))
+    await ctx.session.commit()
+    return {"id": public_id, "products": sa.products_of(ws) if ws.products else ["voice", "ivr"], "paused": bool(ws.suspended)}
+
+
 @router.post("/reseller/customers/{public_id}/wallet")
 async def customer_wallet(public_id: str, body: WalletIn, ctx: Ctx = Depends(require(Perm.BILLING_MANAGE)), wallet: WalletGateway = Depends(get_wallet)):
     """A company adds or removes money or free minutes in one of its own customer's wallets (a gift, a refund, a correction)."""

@@ -2713,6 +2713,8 @@ export interface components {
             /** Sees Pricing */
             products?: ("voice" | "chat" | "ivr" | "api")[];
             sees_pricing?: boolean;
+            support_email?: string | null;
+            support_phone?: string | null;
             /** Id */
             id: string;
             /** Name */

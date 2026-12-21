@@ -12,7 +12,7 @@ export type ResellerForm = {
   support_phone: string | null; tagline: string | null; default_rate: number | null; custom_domain: string | null
   voice_slabs?: Slab[]; ivr_slabs?: Slab[]
 }
-export type ResellerCustomer = { id: string; name: string; calls: number; minutes: number; revenue: number; cost: number; margin: number; rate: number | null; balance: number; joined: string | null; contact_email?: string | null; contact_phone?: string | null }
+export type ResellerCustomer = { id: string; name: string; calls: number; minutes: number; revenue: number; cost: number; margin: number; rate: number | null; balance: number; joined: string | null; contact_email?: string | null; contact_phone?: string | null; products?: string[]; paused?: boolean }
 export type ResellerSheet = { period: string; wholesale_rate: number; customers: ResellerCustomer[]; totals: { calls: number; minutes: number; revenue: number; cost: number; margin: number } }
 export type SiteBrand = {
   reseller: boolean; name: string; logo?: string | null; primary?: string | null; accent?: string | null; support_email?: string | null; support_phone?: string | null
@@ -36,6 +36,7 @@ export const resellerApi = {
   usePayment: (provider: string) => http<PayState>(`/reseller/payments/${provider}/activate`, { method: 'POST' }),
   pausePayment: (provider: string) => http<PayState>(`/reseller/payments/${provider}/pause`, { method: 'POST' }),
   removePayment: (provider: string) => http<PayState>(`/reseller/payments/${provider}`, { method: 'DELETE' }),
+  manage: (id: string, b: Partial<{ products: string[]; paused: boolean; name: string; contact_email: string; contact_phone: string }>) => http<{ id: string; products: string[]; paused: boolean }>(`/reseller/customers/${id}`, { method: 'PUT', json: b }),
   adjustWallet: (id: string, b: { money?: number; minutes?: number; note: string }) => http<{ balance: number; minutes: number }>(`/reseller/customers/${id}/wallet`, { method: 'POST', json: b }),
   setRate: (id: string, rate: number) => http<{ id: string; rate: number }>(`/reseller/customers/${id}/rate`, { method: 'PUT', json: { rate } }),
 }

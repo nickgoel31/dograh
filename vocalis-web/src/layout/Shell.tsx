@@ -6,6 +6,7 @@ import { AnimatePresence, motion } from 'framer-motion'
 import { Volume2,
   AlertCircle, AlertTriangle, CheckCircle2, Coins, Globe, Info, Key, Loader2, Mail, BarChart3, BookOpen, Bell, Bot, ChevronDown, ChevronRight, Code2, CreditCard, FlaskConical, HelpCircle, Home, Megaphone, Menu as MenuIcon,
   GitBranch, MessageCircle, Mic2, Moon, Plus, Users, Wallet, PanelLeftClose, PanelLeftOpen, Phone, PhoneCall, Plug, Search, Settings, Sparkles, Sun, Check, ChevronsUpDown, Zap,
+  Building2,
 } from '@/components/icons'
 import { Toaster, toast } from 'sonner'
 import { SupportChat } from '@/components/SupportChat'
@@ -211,7 +212,7 @@ function SidebarBody({ collapsed, close }: { collapsed: boolean; close?: () => v
             </div>
           )
         })}
-        <div className="mt-auto pt-4">{(me?.is_admin ? [{ to: '/admin', label: 'Admin', icon: Key }, ...bottomNav] : bottomNav).map((n) => <NavItem key={n.to} {...n} collapsed={collapsed} onClick={close} />)}</div>
+        <div className="mt-auto pt-4">{[...(me?.is_admin ? [{ to: '/admin', label: 'Admin', icon: Key }] : []), ...(me?.reseller && !sees.sub ? [{ to: '/company', label: 'Your company', icon: Building2 }] : []), ...bottomNav].map((n) => <NavItem key={n.to} {...n} collapsed={collapsed} onClick={close} />)}</div>
       </nav>
       {!collapsed && <BalanceCard />}
       {!collapsed && (
@@ -261,6 +262,20 @@ const alerts = [
 ]
 
 /** For a sub-account: the minutes its monthly limit still leaves. Hidden when no limit is set. */
+/** The number (and email) to call for help: the company's on its own site, or the one the main account set for this sub-account. */
+function SupportChip() {
+  const me = useMe().data
+  const phone = me?.current_workspace?.support_phone || (me?.branding?.reseller ? me.branding.support_phone : null)
+  const email = me?.current_workspace?.support_email || (me?.branding?.reseller ? me.branding.support_email : null)
+  if (!phone && !email) return null
+  return (
+    <a href={phone ? `tel:${phone.replace(/\s/g, '')}` : `mailto:${email}`} title={[phone, email].filter(Boolean).join(' · ')} aria-label="Support contact"
+      className="hidden h-10 items-center gap-2 rounded-full border bg-surface px-3.5 transition hover:bg-muted md:flex">
+      <span className="flex flex-col items-start leading-none"><span className="num text-[13.5px] font-semibold">{phone ?? email}</span><span className="mt-[3px] text-[11px] text-soft">Support</span></span>
+    </a>
+  )
+}
+
 function AllowanceChip() {
   const sees = useSees()
   const q = useMyUsage(!USE_MOCKS && sees.sub)
@@ -317,6 +332,7 @@ function Topbar({ openNav }: { openNav: () => void }) {
         <Search size={14} />Search<kbd className="ml-8 rounded-md border bg-surface px-1.5 py-0.5 text-[11px] font-medium">⌘K</kbd>
       </button>
       <Button variant="ghost" size="icon" className="sm:hidden" onClick={() => set({ palette: true })} aria-label="Search"><Search size={18} /></Button>
+      <SupportChip />
       <AllowanceChip />
       <WalletChip />
       <Menu>
