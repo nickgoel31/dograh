@@ -107,6 +107,8 @@ async def workspaces(q: str | None = Query(default=None, max_length=80), limit: 
     for org_id, address in (await session.execute(select(TelephonyPhoneNumberModel.organization_id, TelephonyPhoneNumberModel.address).where(
             TelephonyPhoneNumberModel.organization_id.in_([w.live_org_id for w in rows])).order_by(TelephonyPhoneNumberModel.id))).all() if rows else []:
         nums.setdefault(org_id, []).append(address)
+    parent_ids = {x for w in rows for x in (w.parent_workspace_id, w.reseller_workspace_id) if x}
+    parents = await _parent_names(session, parent_ids)
     out = []
     for w in rows:
         try:
@@ -116,8 +118,31 @@ async def workspaces(q: str | None = Query(default=None, max_length=80), limit: 
         s = settings.get(w.id)
         out.append({"id": w.public_id, "name": w.name, "owner": emails.get(w.owner_user_id), "created": w.created_at, "balance": bal, "agents": agents.get(w.id, 0),
                     "calls": calls.get(w.live_org_id, 0), "phone_verified": bool(s and s.phone_verified_at), "bonus": bool(s and s.signup_bonus_at),
-                    "adopted": w.adopted, "child": w.parent_workspace_id is not None, "numbers": nums.get(w.live_org_id, [])[:6]})
+                    "adopted": w.adopted, "child": w.parent_workspace_id is not None, "numbers": nums.get(w.live_org_id, [])[:6],
+                    "company_customer": w.reseller_workspace_id is not None, "origin": _origin(w, parents)})
     return {"total": total or 0, "workspaces": out, "currency": config.CURRENCY}
+
+
+async def _parent_names(session, ids: set[int]) -> dict[int, str]:
+    """Names to show for the accounts others belong to: a company's brand name, otherwise the account's own name."""
+    if not ids:
+        return {}
+    from api.db.product_models import ProductResellerModel
+
+    names = {p.id: p.name for p in (await session.scalars(select(ProductWorkspaceModel).where(ProductWorkspaceModel.id.in_(ids)))).all()}
+    for wid, brand in (await session.execute(select(ProductResellerModel.workspace_id, ProductResellerModel.brand_name).where(ProductResellerModel.workspace_id.in_(ids)))).all():
+        if brand:
+            names[wid] = brand
+    return names
+
+
+def _origin(w: ProductWorkspaceModel, parents: dict[int, str]) -> dict | None:
+    """Where an account came from, for the owner's list: a company's customer (signed up on that company's own site) or a sub-account of another account."""
+    if w.reseller_workspace_id is not None:
+        return {"kind": "company", "label": f"Company customer of {parents.get(w.reseller_workspace_id, 'a company')}", "parent": parents.get(w.reseller_workspace_id)}
+    if w.parent_workspace_id is not None:
+        return {"kind": "sub", "label": f"Sub-account of {parents.get(w.parent_workspace_id, 'another account')}", "parent": parents.get(w.parent_workspace_id)}
+    return None
 
 
 async def _workspace(session, public_id: str) -> ProductWorkspaceModel:
@@ -153,6 +178,9 @@ async def workspace_detail(public_id: str, base=Depends(require_admin), wallet: 
         "swarvo_tts": ws.public_id in await swarvo_access.workspace_ids_with_access(session),
         "voice_pulse": s.voice_pulse if s.voice_pulse in (30, 60) else 60, "ivr_pulse": s.ivr_pulse if s.ivr_pulse in (30, 60) else None,
         "account": await _account(session, ws, s),
+        "origin": _origin(ws, await _parent_names(session, {i for i in (ws.parent_workspace_id, ws.reseller_workspace_id) if i})),
+        "contact": {"email": ws.contact_email, "phone": ws.contact_phone},
+        "quiet": ws.parent_workspace_id is not None or ws.reseller_workspace_id is not None,
     }
 
 

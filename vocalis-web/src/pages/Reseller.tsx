@@ -9,6 +9,7 @@ import { resellerApi, type PayAccount, type PayProvider, type Reseller, type Res
 import { money } from '@/lib/utils'
 import { BRAND } from '@/config/brand'
 import { CompanyOnboarding, SitePreview } from '@/components/CompanyOnboarding'
+import { ReceivePanel } from '@/components/ManualPay'
 
 const say = (e: unknown) => toast.error(e instanceof Error ? e.message : 'Something went wrong. Please try again.')
 const slugOf = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30)
@@ -171,7 +172,7 @@ function Customers() {
             <thead><tr className="border-b text-left text-xs uppercase tracking-wider text-soft"><th className="p-3">Customer</th><th className="p-3 text-right">Minutes</th><th className="p-3 text-right">Billed</th><th className="p-3 text-right">You keep</th><th className="p-3 text-right">Wallet</th><th className="p-3">Price / min</th><th className="p-3" /></tr></thead>
             <tbody>{d.customers.map((c) => (
               <tr key={c.id} className="border-b last:border-0">
-                <td className="p-3 font-medium">{c.name}</td><td className="p-3 text-right">{c.minutes}</td><td className="p-3 text-right">{money(c.revenue)}</td><td className="p-3 text-right">{money(c.margin)}</td><td className="p-3 text-right">{money(c.balance)}</td>
+                <td className="p-3 font-medium">{c.name}{(c.contact_email || c.contact_phone) && <div className="text-xs font-normal text-soft">{[c.contact_email, c.contact_phone].filter(Boolean).join(" · ")}</div>}</td><td className="p-3 text-right">{c.minutes}</td><td className="p-3 text-right">{money(c.revenue)}</td><td className="p-3 text-right">{money(c.margin)}</td><td className="p-3 text-right">{money(c.balance)}</td>
                 <td className="p-3"><div className="flex items-center gap-2"><Input className="h-8 w-20" type="number" min={0} step="0.1" value={rates[c.id] ?? String(c.rate ?? '')} onChange={(e) => setRates((x) => ({ ...x, [c.id]: e.target.value }))} />{rates[c.id] != null && <Button size="sm" onClick={() => save(c.id)}>Save</Button>}</div></td>
                 <td className="p-3 text-right"><Button size="sm" variant="secondary" onClick={() => setAdjust({ id: c.id, name: c.name })}>Adjust wallet</Button></td>
               </tr>))}</tbody>
@@ -223,6 +224,7 @@ function Payments() {
   const live = q.data.saved.find((s) => s.active)
   return (
     <div className="max-w-2xl space-y-4">
+      <ReceivePanel who="customers" />
       <Card className="p-4 text-sm">
         <p><b>Your customers pay you directly.</b> Connect your own payment account. When a customer adds money, it goes straight to your bank account through your gateway. We add the balance to their wallet only after the gateway confirms the payment.</p>
         <p className="mt-2 text-soft">{live ? <>Customers pay through <b>{live.label}</b>.</> : 'Nothing is switched on yet, so your customers cannot add money. Connect one account below and click "Use this".'}</p>

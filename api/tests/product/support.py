@@ -31,6 +31,8 @@ TABLES = [
     product_models.ProductIvrModel.__table__,
     product_models.ProductIvrCallModel.__table__,
     product_models.ProductIvrDialModel.__table__,
+    product_models.ProductManualPayModel.__table__,
+    product_models.ProductPayClaimModel.__table__,
     product_models.ProductIvrAudioModel.__table__,
     product_models.ProductIvrSpeechModel.__table__,
     product_models.ProductIvrCampaignModel.__table__,

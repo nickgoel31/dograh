@@ -102,6 +102,10 @@ async def phone_start(body: PhoneStart, request: Request, base=Depends(get_user_
     async def taken(phone: str) -> bool:
         return bool(await session.scalar(select(ProductUserProfileModel.user_id).where(ProductUserProfileModel.verified_phone == phone, ProductUserProfileModel.user_id != user.id)))
 
+    from api.product import quiet
+
+    if await quiet.is_quiet_user(session, user.id):
+        raise product_error(400, "not_needed", "This account doesn't need a number check.")
     try:
         await pv.start(session, _Salt(user.id), p, body.phone, sender, taken=taken, change=True)  # a verified number can be replaced by proving a new one
     except pv.VerifyError as e:

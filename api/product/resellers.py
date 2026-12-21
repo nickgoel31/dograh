@@ -108,6 +108,24 @@ async def reseller_of(session, ws: ProductWorkspaceModel | None) -> ProductResel
     return await session.get(ProductResellerModel, ws.reseller_workspace_id) if ws.reseller_workspace_id else None
 
 
+async def support_for(session, ws: ProductWorkspaceModel | None) -> dict | None:
+    """For a company's customer: where its requests for help must go (the company's own support email, else the company owner's email) and its number.
+    None for everyone else (they write to the platform)."""
+    if ws is None or ws.reseller_workspace_id is None:
+        return None
+    r = await session.get(ProductResellerModel, ws.reseller_workspace_id)
+    if r is None:
+        return None
+    email = r.support_email
+    if not email:
+        from api.db.models import UserModel
+
+        owner_ws = await session.get(ProductWorkspaceModel, r.workspace_id)
+        owner = await session.get(UserModel, owner_ws.owner_user_id) if owner_ws else None
+        email = owner.email if owner else None
+    return {"brand": r.brand_name, "email": email, "phone": r.support_phone}
+
+
 async def may_sign_in(session, user, site: ProductResellerModel | None) -> bool:
     """Accounts stay on their own site. A reseller's customer signs in only on that reseller's site, a platform account only on the platform's own site,
     and a reseller's own team on the platform site or their own reseller's site. So the same password on another site never opens an account."""
@@ -296,7 +314,8 @@ async def earnings(session, r: ProductResellerModel, period: str | None = None) 
         org = await session.get(OrganizationModel, w.live_org_id)
         rows.append({"id": w.public_id, "name": w.name, "calls": len(entries), "minutes": minutes, "revenue": revenue, "cost": cost, "margin": round(revenue - cost, 2),
                      "rate": float(s.voice_rate) if s is not None and s.voice_rate is not None else (float(org.billing_rate) if org is not None and org.billing_rate else None),
-                     "balance": round(float(org.balance or 0.0), 2) if org is not None else 0.0, "joined": w.created_at.isoformat() if w.created_at else None})
+                     "balance": round(float(org.balance or 0.0), 2) if org is not None else 0.0, "joined": w.created_at.isoformat() if w.created_at else None,
+                     "contact_email": w.contact_email, "contact_phone": w.contact_phone})
         tot["calls"] += len(entries); tot["minutes"] += minutes; tot["revenue"] += revenue; tot["cost"] += cost
     return {"period": period, "wholesale_rate": wholesale, "customers": rows,
             "totals": {"calls": tot["calls"], "minutes": round(tot["minutes"], 2), "revenue": round(tot["revenue"], 2), "cost": round(tot["cost"], 2), "margin": round(tot["revenue"] - tot["cost"], 2)}}

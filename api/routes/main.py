@@ -52,6 +52,7 @@ from api.product.followups_router import router as product_followups_router
 from api.product.subaccounts_router import router as product_subaccounts_router
 from api.product.reseller_pay_router import router as product_reseller_pay_router
 from api.product.reseller_router import router as product_reseller_router
+from api.product.manual_pay_router import router as product_manual_pay_router
 from api.product.ivr_campaigns_router import router as product_ivr_campaigns_router
 from api.product.ivr_router import public as ivr_callbacks_router
 from api.product.ivr_router import router as product_ivr_router
@@ -106,6 +107,7 @@ router.include_router(product_embed_router)
 router.include_router(product_followups_router)
 router.include_router(product_subaccounts_router)
 router.include_router(product_reseller_router)
+router.include_router(product_manual_pay_router)
 router.include_router(product_reseller_pay_router)
 router.include_router(ivr_callbacks_router)
 router.include_router(product_support_router)

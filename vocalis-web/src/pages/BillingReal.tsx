@@ -12,6 +12,7 @@ import { API_URL } from '@/lib/api/env'
 import { useUI } from '@/store/ui'
 import { cn } from '@/lib/utils'
 import type { components } from '@/lib/api/schema'
+import { PayCard } from '@/components/ManualPay'
 
 type Summary = components['schemas']['SummaryOut']
 type Invoice = components['schemas']['InvoiceOut']
@@ -214,6 +215,7 @@ export default function RealBilling() {
   return (
     <>
       <PageHeader title="Billing & Usage" subtitle="Add money, see what you spent, and download invoices." />
+      <PayCard />
       {s.limit_state !== 'ok' && (
         <div className="mb-5 flex items-center gap-3 rounded-2xl border border-warn/40 bg-warn/10 p-4 text-sm text-warn" role="alert">
           <AlertTriangle size={17} className="shrink-0" />

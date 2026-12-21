@@ -339,15 +339,31 @@ const SECTION_ICON: Record<string, LucideIcon> = {
 }
 const SUGGESTIONS = ['Put my agent live', 'Get a phone number', 'Add money', 'Call a list of people', 'Choose a voice']
 
+/** On a company's site, the way to reach the company: its own email and number, nothing of ours. */
+function ContactStrip({ name, email, phone }: { name: string; email: string | null; phone: string | null }) {
+  if (!email && !phone) return null
+  return (
+    <div className="-mt-4 mb-6 flex flex-wrap items-center gap-x-6 gap-y-1 rounded-xl border bg-surface px-4 py-3 text-[13px]">
+      <span className="font-medium">Contact {name}</span>
+      {phone && <a href={`tel:${phone.replace(/\s/g, '')}`} className="text-accent hover:underline">📞 {phone}</a>}
+      {email && <a href={`mailto:${email}`} className="text-accent hover:underline">✉️ {email}</a>}
+    </div>
+  )
+}
+
 export function HelpReal() {
-  const brandName = useBrandIdentity().name
+  const ident = useBrandIdentity()
+  const brandName = ident.name
+  const company = ident.reseller
+  // on a company's site every article speaks of the company, never of us
+  const brandify = React.useCallback((a: Article): Article => (company ? { ...a, title: a.title.replace(/Swarvo( AI)?/g, brandName), body: a.body.replace(/Swarvo( AI)?/g, brandName) } : a), [company, brandName])
   const [q, setQ] = React.useState('')
   const [dq, setDq] = React.useState('')
   const [section, setSection] = React.useState<string | null>(null)
   const [open, setOpen] = React.useState<Article | null>(null)
   React.useEffect(() => { const t = setTimeout(() => setDq(q), 250); return () => clearTimeout(t) }, [q])
-  const all = useQuery({ queryKey: ['help', ''], queryFn: () => P.articles('') })
-  const found = useQuery({ queryKey: ['help', dq], queryFn: () => P.articles(dq), enabled: !!dq.trim() })
+  const all = useQuery({ queryKey: ['help', ''], queryFn: () => P.articles(''), select: (d: Article[]) => d.map(brandify) })
+  const found = useQuery({ queryKey: ['help', dq], queryFn: () => P.articles(dq), enabled: !!dq.trim(), select: (d: Article[]) => d.map(brandify) })
   const status = useQuery({ queryKey: ['help-status'], queryFn: P.status })
   const [tab, setTab] = React.useState<'ask' | 'write'>('ask')
   const [question, setQuestion] = React.useState('')
@@ -368,7 +384,7 @@ export function HelpReal() {
         <div className="mt-4 flex flex-wrap gap-2">{SUGGESTIONS.map((x) => <button key={x} onClick={() => { setQ(x); setSection(null) }} className="rounded-full bg-white/15 px-3 py-1 text-[13px] hover:bg-white/25">{x}</button>)}</div>
       </div>
 
-      <div className="-mt-4 mb-6 flex flex-wrap gap-2 text-[13px]">{[['status', 'Platform status'], ['changelog', 'What is new'], ['security', 'Security'], ['api-reference', 'API reference']].map(([k, l]) => <a key={k} href={`${BASE}/${k}`} target="_blank" rel="noreferrer" className="rounded-full border px-3 py-1.5 text-soft transition hover:bg-muted hover:text-ink">{l} ↗</a>)}</div>
+      {company ? <ContactStrip name={brandName} email={ident.email} phone={ident.phone} /> : <div className="-mt-4 mb-6 flex flex-wrap gap-2 text-[13px]">{[['status', 'Platform status'], ['changelog', 'What is new'], ['security', 'Security'], ['api-reference', 'API reference']].map(([k, l]) => <a key={k} href={`${BASE}/${k}`} target="_blank" rel="noreferrer" className="rounded-full border px-3 py-1.5 text-soft transition hover:bg-muted hover:text-ink">{l} ↗</a>)}</div>}
       <div className="grid gap-8 lg:grid-cols-[1fr_340px]">
         <div>
           {!searching && !section && (
@@ -391,8 +407,8 @@ export function HelpReal() {
             </>
           )}
           <div className="mt-8 flex flex-wrap items-center gap-2 text-sm text-soft">
-            {status.data && (bad.length ? <Badge tone="red"><AlertTriangle size={12} />Something is down</Badge> : <Badge tone="green"><CheckCircle2 size={12} />All systems working</Badge>)}
-            {status.data?.filter((x) => x.state !== 'ok').map((x) => <span key={x.name}>{x.name}: {x.detail}</span>)}
+            {!company && status.data && (bad.length ? <Badge tone="red"><AlertTriangle size={12} />Something is down</Badge> : <Badge tone="green"><CheckCircle2 size={12} />All systems working</Badge>)}
+            {!company && status.data?.filter((x) => x.state !== 'ok').map((x) => <span key={x.name}>{x.name}: {x.detail}</span>)}
           </div>
         </div>
 

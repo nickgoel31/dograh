@@ -164,7 +164,7 @@ async def signup(
     site = await resellers.find_by_host(session, request.headers.get("x-forwarded-host") or request.headers.get("host"))
     if site is not None:  # signed up on a reseller's own site: this customer belongs to them
         await resellers.attach_customer(session, ws, site)
-    if mailer.enabled:
+    if mailer.enabled and site is None:  # a company's own customer hears from the company, never from us
         from api.product.account_router import send_verification
 
         await send_verification(session, mailer, user)

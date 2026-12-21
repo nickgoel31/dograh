@@ -9,7 +9,7 @@ from sqlalchemy import select, text
 
 from api.db.models import ModelProfileModel
 from api.db.product_models import ProductSupportMessageModel
-from api.product import audit
+from api.product import audit, emailer, resellers
 from api.product.deps import Ctx, get_ctx, get_session
 from api.product.help_content import ARTICLES
 from api.product.llm_gateway import LLMGateway, get_llm
@@ -89,10 +89,17 @@ async def status(session=Depends(get_session)):
 
 
 @router.post("/contact")
-async def contact(body: ContactBody, ctx: Ctx = Depends(get_ctx)):
+async def contact(body: ContactBody, ctx: Ctx = Depends(get_ctx), mailer: emailer.Mailer = Depends(emailer.get_mailer)):
     ctx.session.add(ProductSupportMessageModel(workspace_id=ctx.workspace.id, user_id=ctx.user.id, subject=body.subject.strip(), body=body.body.strip()))
     await audit.record(ctx.session, ctx.workspace.id, ctx.user.id, "support.message", body.subject.strip()[:100])
     await ctx.session.commit()
+    company = await resellers.support_for(ctx.session, ctx.workspace)
+    if company is not None:  # a company's customer writes to the company, and never hears the platform's name
+        sent = False
+        if company["email"]:
+            sent = await mailer.send(company["email"], f"Message from {ctx.user.email}: {body.subject.strip()[:80]}", f"From: {ctx.user.email}\nWorkspace: {ctx.workspace.name}\n\n{body.body.strip()}")
+        call = f" You can also call {company['phone']}." if company["phone"] else ""
+        return {"ok": True, "message": f"Thanks, your message is with the {company['brand']} team. They'll reply to {ctx.user.email}.{call}" if sent or not company["phone"] else f"Thanks, we saved your message.{call}"}
     return {"ok": True, "message": f"Thanks, your message is with the {os.getenv('PRODUCT_NAME', 'support')} team. We'll reply to {ctx.user.email}."}
 
 

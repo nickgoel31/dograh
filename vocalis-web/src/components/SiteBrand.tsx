@@ -16,7 +16,7 @@ export function useBrandIdentity() {
   const site = useSiteBrand()
   const mine = useCachedMe().data?.branding
   const reseller = !!(mine?.reseller || site.reseller)
-  return { reseller, name: mine?.name || site.name || BRAND, logo: mine?.logo || (site.reseller ? site.logo ?? null : null) }
+  return { reseller, name: mine?.name || site.name || BRAND, logo: mine?.logo || (site.reseller ? site.logo ?? null : null), email: (mine?.support_email || (site.reseller ? site.support_email : null)) ?? null, phone: (mine?.support_phone || (site.reseller ? site.support_phone : null)) ?? null }
 }
 
 export function BrandName() {

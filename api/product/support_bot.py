@@ -254,7 +254,10 @@ async def create_ticket(ctx: Ctx, mailer, *, topic: str, summary: str, transcrip
     ref, email, ws, name = ticket_ref(row.id), ctx.user.email, ctx.workspace.name, await first_name(ctx)
     await ctx.session.commit()
     # There is no live team: a request is only as good as the email that tells someone about it. Send it to the team, and confirm to the customer.
-    sent_to_team = await _email(mailer, support_recipient(), f"Support request {ref}: {summary[:70]}",
+    from api.product import resellers
+
+    company = await resellers.support_for(ctx.session, ctx.workspace)  # a company's customer's request goes to the company, not to us
+    sent_to_team = await _email(mailer, (support_recipient() if company is None else (company.get("email") or "")), f"Support request {ref}: {summary[:70]}",
                                 f"Reply to this customer at {email}.\n\nFrom: {name} <{email}>, workspace \"{ws}\"\nTopic: {topic}\nReference: {ref}\n\n{body}")
     await _email(mailer, email, f"We received your request {ref}",
                  f"Hi {name},\n\nThanks for writing in. Our team has your request {ref} and will reply to this email address.\n\nWhat you told us:\n{summary}\n\n"

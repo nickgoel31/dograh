@@ -1087,3 +1087,38 @@ class ProductIvrDialModel(Base):
     answered_at = Column(DateTime(timezone=True), nullable=True)
     ended_at = Column(DateTime(timezone=True), nullable=True)
     seconds = Column(Integer, nullable=False, default=0)
+
+
+class ProductManualPayModel(Base):
+    """How an account that sells to others (a company, or a main account with sub-accounts) wants to be paid by hand: a UPI id and/or a QR picture.
+    Nothing moves through us: the customer pays the company directly and sends proof; the company then credits the customer."""
+
+    __tablename__ = "product_manual_pay"
+
+    workspace_id = Column(Integer, ForeignKey("product_workspaces.id", ondelete="CASCADE"), primary_key=True)
+    upi_id = Column(String(80), nullable=True)
+    payee_name = Column(String(80), nullable=True)
+    qr_image = Column(Text, nullable=True)  # a small picture as a data: URL
+    note = Column(String(300), nullable=True)
+    enabled = Column(Boolean, nullable=False, default=True)
+    updated_at = Column(DateTime(timezone=True), default=_now, onupdate=_now)
+
+
+class ProductPayClaimModel(Base):
+    """A customer's "I paid" message with a payment screenshot, waiting for the company (or main account) to check and credit."""
+
+    __tablename__ = "product_pay_claims"
+
+    id = Column(Integer, primary_key=True)
+    public_id = Column(String(32), nullable=False, unique=True)
+    workspace_id = Column(Integer, ForeignKey("product_workspaces.id", ondelete="CASCADE"), nullable=False, index=True)  # who paid
+    to_workspace_id = Column(Integer, ForeignKey("product_workspaces.id", ondelete="CASCADE"), nullable=False, index=True)  # who received the money
+    amount = Column(Float, nullable=False)
+    reference = Column(String(60), nullable=True)  # the UPI transaction id
+    screenshot = Column(Text, nullable=True)  # a data: URL
+    status = Column(String(10), nullable=False, default="pending")  # pending | credited | rejected
+    decided_amount = Column(Float, nullable=True)
+    decision_note = Column(String(200), nullable=True)
+    created_by = Column(Integer, nullable=True)
+    created_at = Column(DateTime(timezone=True), default=_now)
+    decided_at = Column(DateTime(timezone=True), nullable=True)

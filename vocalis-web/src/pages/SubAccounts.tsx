@@ -13,6 +13,7 @@ import { ProductPicker, SignIns } from '@/components/SubAccountAccess'
 import { Link } from 'react-router-dom'
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '@/components/ui'
 import { useData } from '@/store/data'
+import { ReceivePanel } from '@/components/ManualPay'
 
 const say = (e: unknown) => toast.error(e instanceof Error ? e.message : 'Something went wrong. Please try again.')
 const num = (s: string) => (s.trim() === '' ? null : Number(s))
@@ -169,6 +170,7 @@ export function SubAccountsPage() {
               </div>
             </Card>))}
         </div>)}
+      {!isChild && <div className="mt-8"><ReceivePanel who="sub-accounts" /></div>}
       {mins && <MinutesDialog s={mins} onClose={() => setMins(null)} onSaved={refresh} />}
       {edit && <Editor s={edit === 'new' ? null : edit} onClose={() => setEdit(null)} onSaved={refresh} />}
     </>

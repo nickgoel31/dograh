@@ -8,7 +8,7 @@ from sqlalchemy import select
 
 from api.db import db_client, models, product_models
 from api.db.models import UserModel
-from api.product import config, public_info_router, reseller_router, subaccounts_router
+from api.product import config, manual_pay_router, public_info_router, reseller_router, subaccounts_router
 from api.services.billing import wallet_service
 from api.tests.product.support import bearer, make_client, signup
 
@@ -22,6 +22,7 @@ async def client(monkeypatch):
         app = c._transport.app  # type: ignore[attr-defined]
         app.include_router(reseller_router.router)
         app.include_router(subaccounts_router.router)
+        app.include_router(manual_pay_router.router)
         app.include_router(public_info_router.router)
 
         @contextlib.asynccontextmanager
@@ -266,3 +267,76 @@ async def test_a_company_adds_and_removes_money_and_minutes_for_its_own_customer
     # someone else's account is not theirs to touch
     h2, pub2, *_ = await _workspace(client, "other@acme.com")
     assert (await client.post(f"/product/reseller/customers/{pub2}/wallet", json={"money": 5, "note": "sneaky"}, headers=_as(h, pub))).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_a_companys_customers_get_no_email_and_no_whatsapp_code_from_us(client):
+    from api.product import quiet
+
+    h, pub, pid, org, admin = await _live_reseller(client)
+    client.mailer.sent.clear()
+    r = await client.post("/product/auth/signup", json={"email": "cust2@shop.com", "password": "password123", "name": "Cy"}, headers=SITE)
+    assert r.status_code == 200 and client.mailer.sent == []  # no verification, no welcome
+    assert r.json()["branding"]["support_email"] == "help@acme.com"
+    async with client.session_factory() as s:
+        uid = (await s.execute(select(UserModel.id).where(UserModel.email == "cust2@shop.com"))).scalar_one()
+        assert await quiet.is_quiet_user(s, uid) is True  # the real mailer refuses every other email to them too (reset, receipts, alerts)
+        owner = (await s.execute(select(UserModel.id).where(UserModel.email == "owner@twjlabs.com"))).scalar_one()
+        assert await quiet.is_quiet_user(s, owner) is False  # a self-serve account still hears from us
+    plain = await client.post("/product/auth/signup", json={"email": "direct2@shop.com", "password": "password123", "name": "Di"})
+    assert plain.status_code == 200 and client.mailer.sent  # the main site is unchanged
+    cust_h = {"Authorization": "Bearer " + (await client.post("/product/auth/login", json={"email": "cust2@shop.com", "password": "password123"}, headers=SITE)).json().get("token", "")}
+    started = await client.post("/product/verify/start", json={"phone": "+919800000009"}, headers={**cust_h, **SITE})
+    assert started.status_code in (400, 401, 403)  # never a WhatsApp code
+
+
+@pytest.mark.asyncio
+async def test_a_companys_customer_writes_to_the_company_and_the_admin_list_shows_where_they_came_from(client):
+    h, pub, pid, org, admin = await _live_reseller(client)
+    r = await client.post("/product/auth/signup", json={"email": "cust3@shop.com", "password": "password123", "name": "Cy"}, headers=SITE)
+    ch = {"Authorization": "Bearer " + (await client.post("/product/auth/login", json={"email": "cust3@shop.com", "password": "password123"}, headers=SITE)).json().get("token", "")}
+    from api.product import emailer
+
+    sent = []
+
+    async def fake_send(self, to, subject, text, html=None):
+        sent.append((to, subject, text))
+        return True
+
+    client.mailer.enabled = True
+    client.mailer.sent.clear()
+    cookies = r.cookies
+    res = await client.post("/product/help/contact", json={"subject": "Help me", "body": "My agent will not answer"}, cookies=cookies, headers=SITE)
+    assert res.status_code == 200 and "Acme Voice" in res.json()["message"] and "swarvo" not in res.json()["message"].lower()
+    assert client.mailer.sent and client.mailer.sent[-1][0] == "help@acme.com"  # to the company, not to the platform
+    lst = (await client.get("/product/admin/workspaces?q=cust3", headers=admin)).json()["workspaces"][0]
+    assert lst["company_customer"] is True and "Acme" in lst["origin"]["label"]
+
+
+@pytest.mark.asyncio
+async def test_a_customer_pays_the_company_by_upi_and_the_company_credits_the_wallet(client):
+    h, pub, pid, org, admin = await _live_reseller(client)
+    co = _as(h, pub)
+    assert (await client.get("/product/manual-pay/mine", headers=co)).json()["upi_id"] is None
+    assert (await client.put("/product/manual-pay/mine", json={"upi_id": "not a upi"}, headers=co)).status_code == 400
+    ok = await client.put("/product/manual-pay/mine", json={"upi_id": "acme@paytm", "payee_name": "Acme Voice", "note": "Send a screenshot after paying"}, headers=co)
+    assert ok.status_code == 200 and ok.json()["upi_id"] == "acme@paytm"
+
+    r = await client.post("/product/auth/signup", json={"email": "payer@shop.com", "password": "password123", "name": "Pay"}, headers=SITE)
+    cookies = r.cookies
+    who = await client.get("/product/manual-pay/payee", cookies=cookies, headers=SITE)
+    assert who.json()["available"] is True and who.json()["upi_id"] == "acme@paytm" and who.json()["to"] == "Acme Voice"
+    assert (await client.post("/product/manual-pay/claims", json={"amount": 500}, cookies=cookies, headers=SITE)).status_code == 400  # needs proof
+    sent = await client.post("/product/manual-pay/claims", json={"amount": 500, "reference": "UTR123456"}, cookies=cookies, headers=SITE)
+    assert sent.status_code == 201
+    cid = sent.json()["id"]
+
+    box = (await client.get("/product/manual-pay/inbox", headers=co)).json()["claims"]
+    assert [c["id"] for c in box] == [cid] and box[0]["status"] == "pending"
+    done = await client.post(f"/product/manual-pay/inbox/{cid}/credit", json={}, headers=co)
+    assert done.status_code == 200 and done.json()["status"] == "credited" and done.json()["credited"] == 500
+    assert (await client.post(f"/product/manual-pay/inbox/{cid}/credit", json={}, headers=co)).status_code == 409  # never twice
+    mine = (await client.get("/product/manual-pay/claims", cookies=cookies, headers=SITE)).json()["claims"]
+    assert mine[0]["status"] == "credited"
+    plain = bearer((await signup(client, "alone@shop.com"))[1])
+    assert (await client.get("/product/manual-pay/payee", headers=plain)).json()["available"] is False  # a normal account has no one to pay by hand

@@ -58,8 +58,25 @@ const dot = (u: number | null) => (u === null ? 'bg-line' : u >= 99.9 ? 'bg-ok' 
 const STATE: Record<string, { label: string; cls: string }> = { operational: { label: 'Operational', cls: 'text-ok' }, outage: { label: 'Not working', cls: 'text-bad' }, unknown: { label: 'No recent check', cls: 'text-soft' } }
 
 function StatusView() {
+  const ident = useBrandIdentity()
   const q = useQuery({ queryKey: ['public-status'], queryFn: () => get<StatusData>('/status'), refetchInterval: 60000 })
   const d = q.data
+  if (ident.reseller) { // a company's site shows the company and how to reach it, never our platform's parts
+    return (
+      <>
+        <H1 sub={`How to reach ${ident.name}.`}>Status</H1>
+        <Card className="rounded-2xl p-6 shadow-none">
+          <div className="text-lg font-semibold">{ident.name}</div>
+          <p className="mt-1 text-soft">If something isn't working, contact us and we'll help right away.</p>
+          <div className="mt-4 space-y-1.5 text-[15px]">
+            {ident.phone && <div>Phone: <a className="text-accent hover:underline" href={`tel:${ident.phone.replace(/\s/g, '')}`}>{ident.phone}</a></div>}
+            {ident.email && <div>Email: <a className="text-accent hover:underline" href={`mailto:${ident.email}`}>{ident.email}</a></div>}
+            {!ident.phone && !ident.email && <div className="text-soft">Please use the Help page in your account to write to us.</div>}
+          </div>
+        </Card>
+      </>
+    )
+  }
   const banner = !d || d.overall === 'unknown' ? { t: q.isError ? 'We could not load the status' : 'Checking…', cls: 'bg-muted text-ink' } : d.overall === 'operational' ? { t: 'All systems operational', cls: 'bg-ok/15 text-ok' } : { t: 'Some systems are having problems', cls: 'bg-bad/15 text-bad' }
   return (
     <>

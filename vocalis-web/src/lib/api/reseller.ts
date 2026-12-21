@@ -12,7 +12,7 @@ export type ResellerForm = {
   support_phone: string | null; tagline: string | null; default_rate: number | null; custom_domain: string | null
   voice_slabs?: Slab[]; ivr_slabs?: Slab[]
 }
-export type ResellerCustomer = { id: string; name: string; calls: number; minutes: number; revenue: number; cost: number; margin: number; rate: number | null; balance: number; joined: string | null }
+export type ResellerCustomer = { id: string; name: string; calls: number; minutes: number; revenue: number; cost: number; margin: number; rate: number | null; balance: number; joined: string | null; contact_email?: string | null; contact_phone?: string | null }
 export type ResellerSheet = { period: string; wholesale_rate: number; customers: ResellerCustomer[]; totals: { calls: number; minutes: number; revenue: number; cost: number; margin: number } }
 export type SiteBrand = {
   reseller: boolean; name: string; logo?: string | null; primary?: string | null; accent?: string | null; support_email?: string | null; support_phone?: string | null

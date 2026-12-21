@@ -48,6 +48,10 @@ class SmtpMailer:
         if not self.enabled:
             return False
         try:
+            from api.product import quiet
+
+            if await quiet.is_quiet_email(to):  # a sub-account's or a company customer's people hear from their own company, not from us
+                return False
             await asyncio.to_thread(self._send, to, subject, text, html)
             return True
         except Exception:  # noqa: BLE001 - a mail problem must never break the request that triggered it
@@ -76,6 +80,10 @@ class ResendMailer:
         if not self.enabled:
             return False
         try:
+            from api.product import quiet
+
+            if await quiet.is_quiet_email(to):
+                return False
             status = await self._post({"from": self.sender, "to": [to], "subject": subject, "text": text, **({"html": html} if html else {})})
             return 200 <= status < 300
         except Exception:  # noqa: BLE001 - a mail problem must never break the request that triggered it

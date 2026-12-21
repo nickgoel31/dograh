@@ -46,6 +46,10 @@ async def status(ctx: Ctx = Depends(get_ctx)):
 
 @router.post("/start", response_model=StatusOut)
 async def start(body: StartIn, ctx: Ctx = Depends(get_ctx), sender: pv.OtpSender = Depends(pv.get_sender)):
+    from api.product import quiet
+
+    if quiet.workspace_is_quiet(ctx.workspace):  # sub-accounts and a company's customers are never asked for a WhatsApp check
+        raise product_error(400, "not_needed", "This account doesn't need a number check.")
     s = await bl.get_settings(ctx.session, ctx.workspace)
     try:
         await pv.start(ctx.session, ctx.workspace, s, body.phone, sender)

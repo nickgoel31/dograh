@@ -96,7 +96,7 @@ export const productOf = (path: string): 'voice' | 'chat' | 'api' | 'ivr' | null
   return null
 }
 const bottom = [{ to: '/settings', label: 'Settings', icon: Settings }, { to: '/help', label: 'Help', icon: HelpCircle }]
-/** On a company's own site the customer only has Voice Agents and IVR, with no Swarvo name anywhere and no Help page of ours. */
+/** On a company's own site the customer only has Voice Agents and IVR, with no Swarvo name anywhere. Help shows the company's name and contacts. */
 const COMPANY_PRODUCTS = ['voice', 'ivr']
 const companyLabel = (label: string) => label.replace(/^Swarvo /, '')
 const demoWorkspaces = ['Sunrise Dental', 'GlowUp Salon']
@@ -175,7 +175,7 @@ function SidebarBody({ collapsed, close }: { collapsed: boolean; close?: () => v
   const named = (x: (typeof PLATFORMS)[number]) => (company ? { ...x, label: companyLabel(x.label) } : x)
   const platforms = PLATFORMS.filter((x) => allowed.includes(x.id)).map(named)
   const here = named(PLATFORMS.find((x) => x.id === platform && allowed.includes(x.id)) ?? PLATFORMS.find((x) => allowed.includes(x.id)) ?? PLATFORMS[0])
-  const bottomNav = company ? bottom.filter((n) => n.to !== '/help') : bottom
+  const bottomNav = bottom // a company's customers get Help too, in the company's own name (see HelpReal)
   const advancedOnly = new Set(['/developers', '/testing']) // shown only in Advanced view
   const deviceHides = new Set(['/numbers', '/campaigns', '/contacts', '/live', '/testing', '/developers']) // a Swarvo Pixel's account has no phone lines to manage
   const sees = useSees()
