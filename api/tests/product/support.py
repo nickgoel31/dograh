@@ -413,9 +413,9 @@ async def make_client(monkeypatch, seed_profiles=True):
     from api.product import platform_admin_router
 
     app.include_router(platform_admin_router.router)
-    from api.product import support_bot_router
+    from api.product import support_lookup_router
 
-    app.include_router(support_bot_router.router)
+    app.include_router(support_lookup_router.router)
     app.include_router(setup_router.router)
     from api.product import oauth_router
 

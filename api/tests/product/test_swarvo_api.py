@@ -288,3 +288,14 @@ async def test_support_bot_finds_a_customer_by_verified_whatsapp_number_and_is_t
     assert not {"password_hash", "totp_secret", "key_hash", "otp_hash"} & set(str(d).replace("'", " ").split())
     assert (await client.get("/support-bot/customer?phone=9000000000", headers=ok)).json()["found"] is False
     assert (await client.get("/support-bot/customer?phone=12", headers=ok)).status_code == 422
+
+
+async def test_support_bot_email_lookup_gives_only_basic_facts(client):
+    await person(client, "Dana@Example.com")
+    client.mp.setenv("PLATFORM_SUPPORT_TOKEN", "s" * 32)
+    assert (await client.get("/support-bot/account?email=dana@example.com")).status_code == 401  # no token sent
+    ok = {"Authorization": "Bearer " + "s" * 32}
+    d = (await client.get("/support-bot/account?email=DANA@example.com", headers=ok)).json()
+    assert d["exists"] and "dana" not in d["email"] and "@example.com" in d["email"]
+    assert not {"payments", "invoices", "numbers", "wallet", "text_to_speech"} & set(d)
+    assert (await client.get("/support-bot/account?email=nobody@example.com", headers=ok)).json()["exists"] is False
