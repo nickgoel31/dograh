@@ -136,6 +136,7 @@ class ProductUserProfileModel(Base):
     otp_sends_today = Column(Integer, nullable=False, default=0)
     timezone = Column(String(64), nullable=True)  # e.g. Asia/Kolkata
     home_product = Column(String(12), nullable=True)  # "api": the app opens on the Swarvo API for this person
+    signup_attribution = Column(JSON, nullable=True)  # which ad or page brought them: {"source","medium","campaign","content","term","landing","referrer"}
 
 
 class ProductBillingSettingsModel(Base):

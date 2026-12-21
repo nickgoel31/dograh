@@ -1,6 +1,7 @@
 import uuid
 
 from fastapi import APIRouter, Depends, Request, Response
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -98,6 +99,34 @@ async def _me(session: AsyncSession, user: UserModel, workspace_id: str | None, 
         home_product=home,
         device=await pixels.is_device_account(session, user.id),
     )
+
+
+class AttributionBody(BaseModel):
+    source: str | None = Field(default=None, max_length=80)
+    medium: str | None = Field(default=None, max_length=80)
+    campaign: str | None = Field(default=None, max_length=120)
+    content: str | None = Field(default=None, max_length=120)
+    term: str | None = Field(default=None, max_length=120)
+    landing: str | None = Field(default=None, max_length=300)
+    referrer: str | None = Field(default=None, max_length=300)
+
+
+@router.post("/auth/attribution")
+async def save_attribution(body: AttributionBody, who: tuple = Depends(get_user_only)):
+    """Remember which ad or page brought this new account (utm tags from the page they arrived on). First touch wins; only for accounts made in the last 3 days."""
+    from datetime import UTC, datetime, timedelta
+
+    session, user = who
+    created = user.created_at.replace(tzinfo=UTC) if user.created_at and user.created_at.tzinfo is None else user.created_at
+    profile = await session.get(ProductUserProfileModel, user.id)
+    if profile is None or profile.signup_attribution or (created and created < datetime.now(UTC) - timedelta(days=3)):
+        return {"saved": False}
+    data = {k: (v.strip().lower() if k in ("source", "medium") else v.strip()) for k, v in body.model_dump().items() if v and v.strip()}
+    if not data:
+        return {"saved": False}
+    profile.signup_attribution = data
+    await session.commit()
+    return {"saved": True}
 
 
 @router.post("/auth/signup", response_model=MeOut)

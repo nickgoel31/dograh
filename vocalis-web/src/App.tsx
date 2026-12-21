@@ -1,3 +1,4 @@
+import { sendAttribution } from '@/lib/attribution'
 import * as React from 'react'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { QueryClientProvider, useQueryClient } from '@tanstack/react-query'
@@ -80,6 +81,7 @@ function Gate({ children }: { children: React.ReactNode }) {
   }, [error, set])
   const setAgents = useData((s) => s.setAgents)
   const signedIn = !!data
+  React.useEffect(() => { if (signedIn && !USE_MOCKS) void sendAttribution() }, [signedIn])
   const mode = useUI((s) => s.mode)
   // Load this workspace's agents whenever the user, workspace or mode changes.
   React.useEffect(() => {

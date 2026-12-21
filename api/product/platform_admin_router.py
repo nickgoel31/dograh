@@ -36,15 +36,21 @@ async def platform_token(authorization: str | None = Header(default=None)) -> No
         raise product_error(401, "bad_token", "That token isn't valid.")
 
 
-async def _names(session: AsyncSession, user_ids: set[int]) -> dict[int, tuple[str, str]]:
-    """user id -> (email, name)"""
-    out: dict[int, tuple[str, str]] = {}
+def _utm(profile) -> dict:
+    """Which ad brought them (saved at sign-up from the page's utm tags); empty strings when unknown."""
+    a = (profile.signup_attribution if profile else None) or {}
+    return {"utm_source": a.get("source", ""), "utm_medium": a.get("medium", ""), "utm_campaign": a.get("campaign", "")}
+
+
+async def _names(session: AsyncSession, user_ids: set[int]) -> dict[int, tuple[str, str, dict]]:
+    """user id -> (email, name, utm tags)"""
+    out: dict[int, tuple[str, str, dict]] = {}
     for uid in user_ids:
         user = await session.get(UserModel, uid)
         if user is None or not getattr(user, "email", None):
             continue
         profile = await session.get(ProductUserProfileModel, uid)
-        out[uid] = (user.email, (profile.display_name if profile and profile.display_name else "") or user.email.split("@")[0])
+        out[uid] = (user.email, (profile.display_name if profile and profile.display_name else "") or user.email.split("@")[0], _utm(profile))
     return out
 
 
@@ -64,7 +70,7 @@ async def usage(session: AsyncSession = Depends(get_session)):
         who = people.get(ws.owner_user_id) if ws else None
         if who:
             out.append({"email": who[0], "name": who[1], "company": ws.name, "characters_total": int(total or 0), "characters_yesterday": int(y or 0),
-                        "minutes_total": round((total or 0) / CHARS_PER_MINUTE), "topup_url": topup})
+                        "minutes_total": round((total or 0) / CHARS_PER_MINUTE), "topup_url": topup, **who[2]})
     return sorted(out, key=lambda r: -r["characters_total"])
 
 
@@ -82,5 +88,5 @@ async def signups(since: datetime | None = Query(default=None), session: AsyncSe
             continue
         profile = await session.get(ProductUserProfileModel, w.owner_user_id)
         source = "company" if w.reseller_workspace_id is not None else "swarvo-api" if profile and profile.home_product == "api" else "app"
-        out.append({"email": who[0], "name": who[1], "company": w.name, "source": source, "created_at": w.created_at.isoformat() if w.created_at else None})
+        out.append({"email": who[0], "name": who[1], "company": w.name, "source": source, "created_at": w.created_at.isoformat() if w.created_at else None, **_utm(profile)})
     return out

@@ -258,3 +258,14 @@ async def test_platform_lists_need_the_token_and_show_usage_and_signups(client):
     new = (await client.get("/admin/signups", headers=ok)).json()
     assert len(new) == 1 and new[0]["email"] == rows[0]["email"] and new[0]["source"] == "app" and new[0]["company"]
     assert (await client.get("/admin/signups?since=2999-01-01T00:00:00Z", headers=ok)).json() == []
+
+
+async def test_utm_tags_are_saved_once_for_a_new_account_and_shown_to_the_owner_lists(client):
+    h = await person(client)
+    tags = {"source": "Reddit", "medium": "paid", "campaign": "launch", "landing": "api.swarvoai.com/"}
+    assert (await client.post("/product/auth/attribution", json=tags, headers=h)).json() == {"saved": True}
+    assert (await client.post("/product/auth/attribution", json={"source": "google"}, headers=h)).json() == {"saved": False}  # first touch wins
+    client.mp.setenv("PLATFORM_ADMIN_TOKEN", "t" * 32)
+    ok = {"Authorization": "Bearer " + "t" * 32}
+    row = (await client.get("/admin/signups", headers=ok)).json()[0]
+    assert (row["utm_source"], row["utm_medium"], row["utm_campaign"]) == ("reddit", "paid", "launch")
