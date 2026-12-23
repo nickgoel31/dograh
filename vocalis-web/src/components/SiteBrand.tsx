@@ -8,6 +8,8 @@ import { cn } from '@/lib/utils'
 /** The look of the site being visited, known before anyone signs in: a reseller's own name, logo and colours on its web address. */
 export function useSiteBrand(): SiteBrand & { name: string } {
   const q = useQuery({ queryKey: ['site-brand'], queryFn: resellerApi.brand, staleTime: Infinity, retry: false })
+  // While a company's site is still finding out whose it is, it shows no name and no logo of ours.
+  if (q.isPending && !/(^|\.)swarvoai\.com$|^localhost$|^[0-9.]+$/.test(location.hostname)) return { reseller: true, name: '', powered_by: false, tagline: '' }
   return q.data ?? { reseller: false, name: BRAND, powered_by: false, tagline: TAGLINE }
 }
 
@@ -16,7 +18,7 @@ export function useBrandIdentity() {
   const site = useSiteBrand()
   const mine = useCachedMe().data?.branding
   const reseller = !!(mine?.reseller || site.reseller)
-  return { reseller, name: mine?.name || site.name || BRAND, logo: mine?.logo || (site.reseller ? site.logo ?? null : null), email: (mine?.support_email || (site.reseller ? site.support_email : null)) ?? null, phone: (mine?.support_phone || (site.reseller ? site.support_phone : null)) ?? null }
+  return { reseller, name: mine?.name || site.name || (site.reseller ? '' : BRAND), logo: mine?.logo || (site.reseller ? site.logo ?? null : null), email: (mine?.support_email || (site.reseller ? site.support_email : null)) ?? null, phone: (mine?.support_phone || (site.reseller ? site.support_phone : null)) ?? null }
 }
 
 export function BrandName() {
@@ -50,7 +52,7 @@ function hsl(hex?: string | null): string | null {
 export function SiteBrandApplier() {
   const b = useSiteBrand()
   React.useEffect(() => {
-    if (!b.reseller) return
+    if (!b.reseller || !b.name) return
     const root = document.documentElement
     const c = hsl(b.primary)
     if (c) { root.style.setProperty('--accent', c); root.style.setProperty('--accent-soft', c.replace(/\d+%$/, '94%')) }
@@ -65,6 +67,7 @@ export function SiteBrandApplier() {
     document.head.appendChild(link)
     const initial = (b.name || '?').trim()[0]?.toUpperCase() ?? '?'
     link.href = b.logo || `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="${b.primary || '#2563eb'}"/><text x="32" y="44" font-size="34" font-family="Arial" font-weight="700" text-anchor="middle" fill="#fff">${initial.replace(/[<>&"]/g, '')}</text></svg>`)}`
+    try { localStorage.setItem('site-tab', JSON.stringify({ name: b.name, icon: link.href })) } catch { /* private browsing */ }
   }, [b.reseller, b.primary, b.accent, b.name, b.logo])
   return null
 }

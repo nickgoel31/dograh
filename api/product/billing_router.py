@@ -8,7 +8,8 @@ from fastapi import APIRouter, Depends, Header, Query, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
-from api.db.product_models import ProductAgentModel, ProductInvoiceModel, ProductPaymentModel, ProductWorkspaceModel
+from api.db.product_models import (ProductAgentModel, ProductChatMessageModel, ProductChatSessionModel, ProductInvoiceModel, ProductPaymentModel, ProductTtsUsageModel,
+                                   ProductWorkspaceModel)
 from api.product import billing as bl
 from api.product import reseller_pay
 from api.product import config, emailer, pricing, rates
@@ -225,20 +226,41 @@ async def usage(days: int = Query(default=30, ge=1, le=365), ctx: Ctx = Depends(
     rows = (await ctx.session.scalars(select(ProductAgentModel).where(ProductAgentModel.workspace_id == ctx.workspace.id))).all()
     agents = {a.live_workflow_id: a for a in rows if a.live_workflow_id}
     agents.update({a.test_workflow_id: a for a in rows if a.test_workflow_id})  # practice calls run on the private test copy
+    # Voice agents and IVR come from the calls; text to speech and chat keep their own records.
+    items = [{"at": e["at"], "product": "ivr" if e.get("ivr") else "voice", "minutes": e["minutes"], "value": e["value"]} for e in entries]
+    for t in (await ctx.session.scalars(select(ProductTtsUsageModel).where(
+            ProductTtsUsageModel.workspace_id == ctx.workspace.id, ProductTtsUsageModel.created_at >= since, ProductTtsUsageModel.created_at < end))).all():
+        items.append({"at": t.created_at, "product": "tts", "minutes": float(t.seconds or 0) / 60, "value": float(t.cost or 0)})
+    for at, charge in (await ctx.session.execute(select(ProductChatMessageModel.created_at, ProductChatMessageModel.charge)
+            .join(ProductChatSessionModel, ProductChatMessageModel.session_id == ProductChatSessionModel.id)
+            .where(ProductChatSessionModel.workspace_id == ctx.workspace.id, ProductChatMessageModel.charge > 0,
+                   ProductChatMessageModel.created_at >= since, ProductChatMessageModel.created_at < end))).all():
+        items.append({"at": at, "product": "chat", "minutes": 0.0, "value": float(charge or 0)})
+
     by_day: dict[str, dict] = {}
     by_agent: dict[str, dict] = {}
+    by_product = {k: {"product": k, "count": 0, "minutes": 0.0, "value": 0.0} for k in ("voice", "ivr", "tts", "chat")}
     practice = {"minutes": 0.0, "value": 0.0}
+    for i in items:
+        day = i["at"].strftime("%Y-%m-%d")
+        d = by_day.setdefault(day, {"day": day, "minutes": 0.0, "value": 0.0, **{f"{k}_{m}": 0.0 for k in by_product for m in ("minutes", "value")}})
+        for m in ("minutes", "value"):
+            d[m] += i[m]
+            d[f"{i['product']}_{m}"] += i[m]
+            by_product[i["product"]][m] += i[m]
+        by_product[i["product"]]["count"] += 1
     for e in entries:
-        d = by_day.setdefault(e["at"].strftime("%Y-%m-%d"), {"day": e["at"].strftime("%Y-%m-%d"), "minutes": 0.0, "value": 0.0})
-        d["minutes"] += e["minutes"]; d["value"] += e["value"]
+        if e.get("ivr"):
+            continue  # an IVR menu isn't an agent
         if e.get("practice"):
             practice["minutes"] += e["minutes"]; practice["value"] += e["value"]
         a = agents.get(runs.get(e["run_id"]))
         key = a.public_id if a else "other"
         g = by_agent.setdefault(key, {"agent_id": a.public_id if a else None, "name": a.name if a else "Other", "minutes": 0.0, "value": 0.0})
         g["minutes"] += e["minutes"]; g["value"] += e["value"]
-    rnd = lambda rows: [{**r, "minutes": round(r["minutes"], 2), "value": round(r["value"], 2)} for r in rows]
-    return {"currency": config.CURRENCY, "by_day": rnd(sorted(by_day.values(), key=lambda r: r["day"])), "by_agent": rnd(by_agent.values()), "practice": rnd([practice])[0]}
+    rnd = lambda rows: [{k: round(v, 2) if isinstance(v, float) else v for k, v in r.items()} for r in rows]
+    return {"currency": config.CURRENCY, "by_day": rnd(sorted(by_day.values(), key=lambda r: r["day"])), "by_agent": rnd(by_agent.values()),
+            "by_product": rnd(by_product.values()), "practice": rnd([practice])[0]}
 
 
 @router.patch("/settings", response_model=SettingsOut, dependencies=[Depends(wallet_visible)])

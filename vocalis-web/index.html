@@ -3,11 +3,22 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <link rel="icon" type="image/x-icon" href="%BASE_URL%logo-icon.ico" />
-    <link rel="shortcut icon" href="%BASE_URL%logo-icon.ico" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&family=Sora:wght@500;600&display=swap" rel="stylesheet" />
-    <title>Swarvo AI</title>
+    <title></title>
+    <!-- Runs before anything is painted: our name and icon only on our own addresses. A company's site shows what it showed last time, else nothing. -->
+    <script>
+      (function () {
+        var own = /(^|\.)swarvoai\.com$|^localhost$|^[0-9.]+$/.test(location.hostname)
+        var saved = {}
+        try { saved = JSON.parse(localStorage.getItem('site-tab') || '{}') } catch (e) {}
+        var link = document.createElement('link')
+        link.rel = 'icon'
+        link.href = own ? '%BASE_URL%logo-icon.ico' : saved.icon || 'data:,'
+        document.head.appendChild(link)
+        document.title = own ? 'Swarvo AI' : saved.name || ''
+      })()
+    </script>
   </head>
   <body>
     <div id="root"></div>

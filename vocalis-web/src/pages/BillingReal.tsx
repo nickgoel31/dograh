@@ -11,13 +11,14 @@ import { http } from '@/lib/api/http'
 import { API_URL } from '@/lib/api/env'
 import { useUI } from '@/store/ui'
 import { useMe } from '@/lib/useMe'
+import { PRODUCT_INFO, ProductUsage, type Product, type ProductRow } from '@/components/ProductUsage'
 import { cn } from '@/lib/utils'
 import type { components } from '@/lib/api/schema'
 import { PayCard } from '@/components/ManualPay'
 
 type Summary = components['schemas']['SummaryOut']
 type Invoice = components['schemas']['InvoiceOut']
-type Usage = { currency: string; by_day: { day: string; minutes: number; value: number }[]; by_agent: { name: string; minutes: number; value: number }[]; practice?: { minutes: number; value: number } }
+type Usage = { by_product?: ProductRow[]; currency: string; by_day: ({ day: string; minutes: number; value: number } & Record<string, string | number>)[]; by_agent: { name: string; minutes: number; value: number }[]; practice?: { minutes: number; value: number } }
 type Payment = { order_id: string; amount: number; tax?: number; currency: string; status: string; at: string | null }
 type HostedTopup = components['schemas']['TopupOut'] & { redirect_url?: string | null; form?: { action: string; fields: Record<string, string> } | null }
 /** A reseller's customers pay on the reseller's own gateway: send the browser there (a link, or a small form for gateways that need one). */
@@ -138,6 +139,7 @@ export default function RealBilling() {
   const onCompanySite = !!useMe().data?.branding?.reseller
   const workspaceId = useUI((s) => s.workspaceId)
   const [days, setDays] = React.useState(30)
+  const [product, setProduct] = React.useState<Product>('all')
   const sum = useQuery({ queryKey: ['billing', 'summary', mode], queryFn: () => http<Summary>('/billing/summary'), retry: false })
   const usage = useQuery({ queryKey: ['billing', 'usage', days], queryFn: () => http<Usage>(`/billing/usage?days=${days}`), retry: false })
   const inv = useQuery({ queryKey: ['billing', 'invoices'], queryFn: () => http<Invoice[]>('/billing/invoices'), retry: false })
@@ -197,8 +199,10 @@ export default function RealBilling() {
   }
 
   const u = usage.data
-  const totalMin = u?.by_day.reduce((a, d) => a + d.minutes, 0) ?? 0
-  const totalVal = u?.by_day.reduce((a, d) => a + d.value, 0) ?? 0
+  const chart = (u?.by_day ?? []).map((d) => (product === 'all' ? d : { day: d.day, minutes: Number(d[`${product}_minutes`] ?? 0), value: Number(d[`${product}_value`] ?? 0) }))
+  const totalMin = chart.reduce((a, d) => a + d.minutes, 0)
+  const totalVal = chart.reduce((a, d) => a + d.value, 0)
+  const voiceVal = u?.by_agent.reduce((a, d) => a + d.value, 0) ?? 0
   const limitPct = s.spend_limit ? Math.min(100, Math.round((s.month_usage_value / s.spend_limit) * 100)) : 0
   const canPay = s.payments_enabled && !s.free_mode
   const gstRate = s.gst_rate ?? 0 // prices exclude GST: it is added on top of what goes into the wallet
@@ -248,21 +252,21 @@ export default function RealBilling() {
           <div className="pointer-events-none absolute -bottom-24 -right-4 h-56 w-56 rounded-full bg-[#7c3aed]/20 blur-3xl" aria-hidden />
           <div className="relative flex items-center justify-between gap-3">
             <span className="text-sm text-soft">Available balance</span>
-            <span className="num rounded-full border bg-surface px-3 py-1 text-xs font-medium">{fmt(s.price_per_min, s.currency)} / min</span>
+            <span className="num rounded-full border bg-surface px-3 py-1 text-xs font-medium">AI voice agents: {fmt(s.price_per_min, s.currency)} / min</span>
           </div>
           <div className="relative mt-4"><Money value={s.balance} currency={s.currency} className="text-[46px] font-semibold leading-none tracking-tight sm:text-[56px]" /></div>
           <p className="relative mt-3 text-[14px] text-soft">
-            {s.minutes_available > 0 ? <><b className="num text-ink">{Math.floor(s.minutes_available).toLocaleString('en-IN')}</b> minutes left to use</> : s.low_balance ? 'Running low. Add money to keep taking calls.' : `About ${Math.floor(s.balance / s.price_per_min)} minutes of calls`}
+            {s.minutes_available > 0 ? <><b className="num text-ink">{Math.floor(s.minutes_available).toLocaleString('en-IN')}</b> AI voice agent minutes left (estimate)</> : s.low_balance ? 'Running low. Add money to keep taking calls.' : `About ${Math.floor(s.balance / s.price_per_min)} minutes of AI voice agent calls (estimate)`}
           </p>
 
-          <div className="relative mt-auto pt-8">
+          {!onCompanySite && <div className="relative mt-auto pt-8">
             <div className="flex items-center justify-between text-xs text-soft">
-              <span>{nxt ? 'Next price drop' : 'Best self-serve price'}</span>
+              <span>{nxt ? 'Next price drop for AI voice agents' : 'Best self-serve price for AI voice agents'}</span>
               <span className="num">{nxt ? `${fmt(cur.rate, s.currency)} → ${fmt(nxt.rate, s.currency)} / min` : `${fmt(cur.rate, s.currency)} / min`}</span>
             </div>
             <div className="mt-2 h-2 overflow-hidden rounded-full bg-muted"><div className="h-full rounded-full bg-[linear-gradient(90deg,#22d3ee,#6366f1,#8b5cf6)] transition-all duration-700" style={{ width: `${Math.max(4, Math.round(climb * 100))}%` }} /></div>
             <p className="mt-2 text-[13px] text-soft">{nxt ? <>Add <b className="num text-ink">{fmt(toNext, s.currency)}</b> more to pay <b className="num text-ink">{fmt(nxt.rate, s.currency)}</b> a minute.</> : "You're on our lowest self-serve price."}</p>
-          </div>
+          </div>}
         </Panel>
 
         {/* ---------- add money ---------- */}
@@ -284,7 +288,7 @@ export default function RealBilling() {
           {amt >= 100 && gstRate > 0 && <p className="num mt-2 text-center text-xs text-soft">{fmt(amt, s.currency)} to your wallet + {gstRate}% GST {fmt(gstOn, s.currency)}</p>}
           {amt >= 100 && (
             <p className="mt-3 text-[13px] text-soft">
-              Your wallet will hold about <b className="num text-ink">{afterMin.toLocaleString('en-IN')} minutes</b> at <b className="num text-ink">{fmt(afterRow.rate, s.currency)}</b> / min.
+              Estimate for AI voice agents: your wallet will hold about <b className="num text-ink">{afterMin.toLocaleString('en-IN')} minutes</b> at <b className="num text-ink">{fmt(afterRow.rate, s.currency)}</b> / min.
               {unlocks && <span className="ml-1.5 inline-flex items-center gap-1 rounded-full bg-ok/10 px-2 py-0.5 text-[11px] font-semibold text-ok"><Zap size={10} />Price drops</span>}
             </p>)}
           {!s.payments_enabled && <p className="mt-3 text-xs text-soft">Online payments are being switched on. They will appear here shortly.</p>}
@@ -293,38 +297,40 @@ export default function RealBilling() {
       </div>
 
       {/* ---------- how pricing works, tucked away ---------- */}
-      <details className="group mt-4 rounded-2xl border bg-surface">
-        <summary className="flex cursor-pointer list-none items-center justify-between px-6 py-4 text-sm font-medium"><span>How pricing works</span><span className="text-xs font-normal text-soft group-open:hidden">Show price steps</span></summary>
+      {!onCompanySite && <details className="group mt-4 rounded-2xl border bg-surface">
+        <summary className="flex cursor-pointer list-none items-center justify-between px-6 py-4 text-sm font-medium"><span>How AI voice agent pricing works</span><span className="text-xs font-normal text-soft group-open:hidden">Show price steps</span></summary>
         <div className="border-t px-6 pb-6 pt-5">
           <p className="max-w-2xl text-[13px] leading-relaxed text-soft">One price covers the AI, the voice, the phone line, recordings and analytics. The more money your wallet holds, the lower your price per minute, and a price you have reached is kept. Calls are billed per minute, rounded up (61 seconds is 2 minutes), and a call that never connects is free. Practice calls cost the same. Phone number rent is billed separately.</p>
           <div className="mt-4 max-w-xl"><Ladder rows={rows} curIdx={curIdx} currency={s.currency} /></div>
           <p className="mt-2.5 text-xs text-soft">More than {s.contact_sales_above.toLocaleString('en-IN')} minutes in your wallet? Talk to us for enterprise pricing.</p>
+          <p className="mt-1.5 text-xs text-soft">These prices and minute counts are for AI voice agents only, and the minutes are estimates. IVR, text to speech and chat have their own prices.</p>
         </div>
-      </details>
+      </details>}
 
       {/* ---------- usage ---------- */}
-      <div className="mt-8 grid gap-4 sm:grid-cols-3">
-        <Stat label="Spent this month" value={fmt(s.month_usage_value, s.currency)} hint={s.spend_limit ? `${limitPct}% of your ${fmt(s.spend_limit, s.currency, 0)} limit` : 'No monthly limit set'} />
-        <Stat label="Minutes this month" value={s.month_minutes} hint="Calls answered or made" />
-        <Stat label="Average per minute" value={s.month_minutes ? fmt(s.month_usage_value / s.month_minutes, s.currency) : '—'} hint="Matches your price when everything is included" />
+      <div className="mt-8 flex flex-wrap items-end justify-between gap-3">
+        <div><h3 className="text-[17px] font-semibold">Usage by product</h3>
+          <p className="num mt-0.5 text-[13px] text-soft">Spent on calls this month: {fmt(s.month_usage_value, s.currency)}{s.spend_limit ? ` (${limitPct}% of your ${fmt(s.spend_limit, s.currency, 0)} limit)` : ''}. Cards show the last {days} days; choose one to see only that.</p></div>
+        <div className="flex gap-2">{[7, 30, 90].map((d) => <Chip key={d} active={days === d} onClick={() => setDays(d)}>{d} days</Chip>)}</div>
       </div>
-      {!!u?.practice?.minutes && <p className="mt-3 text-[13px] text-soft">Practice calls from your browser are included: {u.practice.minutes} min, {fmt(u.practice.value, s.currency)} in the last {days} days. They are billed like real calls.</p>}
+      <div className="mt-3"><ProductUsage rows={u?.by_product ?? []} show={onCompanySite ? ['voice', 'ivr'] : ['voice', 'ivr', 'tts', 'chat']} selected={product} onSelect={setProduct} money={(n) => fmt(n, s.currency)} /></div>
+      {!!u?.practice?.minutes && (product === 'all' || product === 'voice') && <p className="mt-3 text-[13px] text-soft">AI voice agents include practice calls from your browser: {u.practice.minutes} min, {fmt(u.practice.value, s.currency)}. They are billed like real calls.</p>}
 
-      <div className="mt-4 grid gap-4 xl:grid-cols-[1.6fr_1fr]">
+      <div className={cn('mt-4 grid gap-4', (product === 'all' || product === 'voice') && 'xl:grid-cols-[1.6fr_1fr]')}>
         <Panel className="p-5 sm:p-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div><h3 className="text-[15px] font-semibold">Spend over time</h3><p className="num mt-0.5 text-[13px] text-soft">{fmt(totalVal, s.currency)} across {Math.round(totalMin * 10) / 10} minutes</p></div>
-            <div className="flex gap-2">{[7, 30, 90].map((d) => <Chip key={d} active={days === d} onClick={() => setDays(d)}>{d} days</Chip>)}</div>
+            <div><h3 className="text-[15px] font-semibold">Spend over time{product === 'all' ? '' : `: ${PRODUCT_INFO[product].label}`}</h3><p className="num mt-0.5 text-[13px] text-soft">{fmt(totalVal, s.currency)} across {Math.round(totalMin * 10) / 10} minutes</p></div>
           </div>
-          {u && u.by_day.length > 0 ? (
-            <div className="mt-5 h-64"><ResponsiveContainer><AreaChart data={u.by_day} margin={{ top: 6, right: 4, left: -8, bottom: 0 }}><defs><linearGradient id="spend" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="hsl(var(--accent))" stopOpacity={0.3} /><stop offset="80%" stopColor="hsl(var(--accent))" stopOpacity={0} /></linearGradient></defs>
+          {chart.length > 0 ? (
+            <div className="mt-5 h-64"><ResponsiveContainer><AreaChart data={chart} margin={{ top: 6, right: 4, left: -8, bottom: 0 }}><defs><linearGradient id="spend" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="hsl(var(--accent))" stopOpacity={0.3} /><stop offset="80%" stopColor="hsl(var(--accent))" stopOpacity={0} /></linearGradient></defs>
               <CartesianGrid vertical={false} strokeDasharray="3 5" strokeOpacity={0.16} /><XAxis dataKey="day" tickFormatter={(d: string) => d.slice(5)} fontSize={11} tickLine={false} axisLine={false} tickMargin={8} /><YAxis fontSize={11} width={48} tickLine={false} axisLine={false} />
               <RTooltip cursor={{ stroke: 'hsl(var(--accent))', strokeOpacity: 0.3, strokeDasharray: '4 4' }} content={<SpendTip currency={s.currency} />} /><Area dataKey="value" name="Spend" type="monotone" stroke="hsl(var(--accent))" strokeWidth={2} fill="url(#spend)" /></AreaChart></ResponsiveContainer></div>
-          ) : <Empty icon={Gauge} text="No calls in this period yet. Spending will show up here." />}
+          ) : <Empty icon={Gauge} text="Nothing used in this period yet. Spending will show up here." />}
         </Panel>
+        {(product === 'all' || product === 'voice') && (
         <Panel className="p-5 sm:p-6">
-          <h3 className="text-[15px] font-semibold">By agent</h3>
-          {u && u.by_agent.length > 0 ? <div className="mt-5 space-y-4">{u.by_agent.map((a) => { const pct = totalVal ? Math.round((a.value / totalVal) * 100) : 0
+          <h3 className="text-[15px] font-semibold">By voice agent</h3>
+          {u && u.by_agent.length > 0 ? <div className="mt-5 space-y-4">{u.by_agent.map((a) => { const pct = voiceVal ? Math.round((a.value / voiceVal) * 100) : 0
             return <div key={a.name}>
               <div className="flex items-center gap-3">
                 <AgentAvatar id={a.name} className="h-8 w-8" />
@@ -334,6 +340,7 @@ export default function RealBilling() {
               <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted"><div className="h-full rounded-full bg-accent/70 transition-all duration-700" style={{ width: `${Math.max(pct, 3)}%` }} /></div></div> })}</div>
             : <Empty icon={Sparkles} text="Nothing yet. Your busiest agents will rank here." />}
         </Panel>
+        )}
       </div>
 
       {/* ---------- everything else, one tab at a time ---------- */}
