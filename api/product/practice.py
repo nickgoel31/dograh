@@ -10,8 +10,9 @@ from sqlalchemy import select
 from api.db.models import OrganizationModel, WorkflowModel, WorkflowRunModel
 from api.db.product_models import ProductPracticeChargeModel, ProductWorkspaceModel
 from api.product import conversations as conv
-from api.product import pricing, rates
+from api.product import billing, pricing, rates
 from api.services.billing import voice_discount
+from api.services.billing.wallet_service import wholesale_price
 
 
 log = logging.getLogger(__name__)
@@ -22,7 +23,8 @@ async def charge_practice_calls(session, wallet, now: datetime | None = None, li
     charged = 0
     for ws in (await session.scalars(select(ProductWorkspaceModel).where(ProductWorkspaceModel.adopted.is_(False)))).all():
         live = await session.get(OrganizationModel, ws.live_org_id)
-        if live is None or not live.wallet_enabled:
+        # A reseller's sub-account on a shared wallet has none of its own, but its practice calls are still paid for.
+        if live is None or not (live.wallet_enabled or (live.wallet_org_id and ws.reseller_workspace_id)):
             continue
         done = select(ProductPracticeChargeModel.run_id).where(ProductPracticeChargeModel.workspace_id == ws.id)
         runs = (await session.scalars(
@@ -40,6 +42,13 @@ async def charge_practice_calls(session, wallet, now: datetime | None = None, li
             except Exception as e:  # noqa: BLE001 - one call that can't be charged must not stop the others or the scheduled job; it is tried again next time
                 log.warning("practice call %s could not be charged: %s", r.id, e)
                 continue
+            company = await billing.company_org(session, ws)
+            if company is not None and minutes:  # the reseller pays the platform for its customers' practice calls too
+                try:
+                    price = float(wholesale_price(company) or 0.0)
+                    await wallet.charge(company.id, minutes, price, f"Wholesale, practice call #{r.id}", f"practice-w:{r.id}")
+                except Exception as e:  # noqa: BLE001 - the customer is already billed
+                    log.warning("wholesale for practice call %s could not be charged: %s", r.id, e)
             session.add(ProductPracticeChargeModel(run_id=r.id, workspace_id=ws.id, minutes=minutes, amount=amount))
             await session.flush()
             charged += 1

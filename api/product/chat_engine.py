@@ -243,6 +243,8 @@ async def billed(session, ws) -> bool:
 
 
 async def can_afford(session, wallet, ws, price: float) -> bool:
+    if await billing.company_dry(session, ws):
+        return False
     if not await billed(session, ws):
         return True
     try:
@@ -251,10 +253,18 @@ async def can_afford(session, wallet, ws, price: float) -> bool:
         return True
 
 
+async def _debit(session, wallet, ws, m: ProductChatMessageModel, amount: float) -> None:
+    """The customer's wallet, and for a reseller's customer the reseller's too: it pays the platform for the reply."""
+    await wallet.credit(ws.live_org_id, -amount, f"Chat reply #{m.id}", f"chatmsg:{m.id}")
+    company = await billing.company_org(session, ws)
+    if company is not None:
+        await wallet.credit(company.id, -amount, f"Wholesale, chat reply #{m.id}", f"chatmsg-w:{m.id}")
+
+
 async def take_payment(session, wallet, ws, m: ProductChatMessageModel, amount: float) -> None:
     m.charge, m.settled = amount, False
     try:
-        await wallet.credit(ws.live_org_id, -amount, f"Chat reply #{m.id}", f"chatmsg:{m.id}")
+        await _debit(session, wallet, ws, m, amount)
         m.settled = True
     except Exception:  # noqa: BLE001 - kept as unpaid and taken on the next scheduled run
         log.warning("chat reply %s could not be charged yet", m.id, exc_info=True)
@@ -270,7 +280,7 @@ async def settle_pending(session, wallet, limit: int = 200) -> int:
         if ws is None:
             continue
         try:
-            await wallet.credit(ws.live_org_id, -float(m.charge), f"Chat reply #{m.id}", f"chatmsg:{m.id}")
+            await _debit(session, wallet, ws, m, float(m.charge))
             m.settled = True
             n += 1
         except Exception:  # noqa: BLE001

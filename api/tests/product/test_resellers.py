@@ -11,7 +11,7 @@ from sqlalchemy import select
 
 from api.db import db_client, models, product_models
 from api.db.models import UserModel
-from api.product import config, manual_pay_router, public_info_router, reseller_router, subaccounts, subaccounts_router
+from api.product import config, manual_pay_router, public_info_router, reseller_router, resellers, subaccounts, subaccounts_router
 from api.services.billing import wallet_service
 from api.tests.product.support import bearer, make_client, signup
 
@@ -473,3 +473,43 @@ async def test_a_company_customers_sub_account_is_charged_to_the_company_too(cli
         assert (await s.get(models.OrganizationModel, org)).balance == pytest.approx(96)  # and the company pays wholesale
     rows = (await client.get("/product/reseller", headers=_as(h, pub))).json()
     assert rows["customers"] == 1  # a sub-account is not a second customer
+
+
+@pytest.mark.asyncio
+async def test_nothing_runs_for_a_companys_customers_once_the_company_has_no_money(client):
+    from api.product import billing as bl
+
+    h, pub, pid, org, admin = await _live_reseller(client)
+    me = (await client.post("/product/auth/signup", json={"email": "cust@shop.com", "password": "password123", "name": "Cy"}, headers=SITE)).json()
+    async with client.session_factory() as s:
+        cust = (await s.execute(select(PW).where(PW.public_id == me["current_workspace"]["id"]))).scalar_one()
+        await bl.ensure_billing(s, client.wallet, cust)
+        corg = await s.get(models.OrganizationModel, cust.live_org_id)
+        boss = await s.get(models.OrganizationModel, org)
+        corg.balance, boss.balance, boss.allow_overdraft = 500.0, 50.0, False
+        await s.commit()
+        assert not await bl.limit_reached(s, cust.live_org_id)
+        boss.balance = 0.0
+        await s.commit()
+        assert await bl.company_dry(s, cust) and await bl.limit_reached(s, cust.live_org_id)  # the customer's own 500 doesn't help
+        live = corg.id
+    assert not (await wallet_service.check_can_start_call(live)).allowed
+
+
+@pytest.mark.asyncio
+async def test_the_company_is_told_to_recharge_when_its_customer_pays_more_than_it_covers(client):
+    from api.product import billing as bl
+
+    h, pub, pid, org, admin = await _live_reseller(client)  # wholesale 4, customers pay 6
+    me = (await client.post("/product/auth/signup", json={"email": "cust@shop.com", "password": "password123", "name": "Cy"}, headers=SITE)).json()
+    async with client.session_factory() as s:
+        cust = (await s.execute(select(PW).where(PW.public_id == me["current_workspace"]["id"]))).scalar_one()
+        await bl.ensure_billing(s, client.wallet, cust)
+        corg = await s.get(models.OrganizationModel, cust.live_org_id)
+        boss = await s.get(models.OrganizationModel, org)
+        corg.balance, boss.balance = 1000.0, 100.0
+        await s.commit()
+        assert await resellers.warn_if_short(s, cust)
+        assert not await resellers.warn_if_short(s, cust)  # said once for the same amounts
+        note = (await s.execute(select(product_models.ProductNotificationModel).where(product_models.ProductNotificationModel.kind == "company_low_balance"))).scalar_one()
+        assert note.workspace_id == pid and "Add at least ₹567" in note.body  # 1000/6 minutes at 4 is 667, less the 100 it has

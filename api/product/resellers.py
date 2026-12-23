@@ -7,6 +7,7 @@ its own wallet (the wallet engine already does this for any organization with a 
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 
@@ -17,7 +18,10 @@ from api.db.product_models import ProductBillingSettingsModel, ProductMembership
 from api.product import billing as bl
 from api.product import config
 from api.product.errors import product_error
+from api.product.notifications import notify
 from api.services.billing.wallet_service import step_price, wholesale_price
+
+log = logging.getLogger(__name__)
 
 RESERVED = {"app", "old", "api", "www", "admin", "mail", "docs", "status", "help", "support", "billing", "static", "cdn", "dev", "test", "staging", "swarvo", "vocalis"}
 _SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{1,28}[a-z0-9]$")
@@ -338,6 +342,36 @@ async def set_customer_rate(session, r: ProductResellerModel, ws: ProductWorkspa
     if org is not None and rate is not None:
         org.billing_rate = rate
     await session.flush()
+
+
+async def warn_if_short(session, ws: ProductWorkspaceModel) -> bool:
+    """After a company's customer gets money: tell the company when its own wallet can't cover what all its customers now hold.
+    Their calls stop once the company's wallet is empty. Never raises (a top-up must not fail over a warning). Commits."""
+    if ws.reseller_workspace_id is None:
+        return False
+    try:
+        r = await session.get(ProductResellerModel, ws.reseller_workspace_id)
+        company = await session.get(ProductWorkspaceModel, ws.reseller_workspace_id)
+        boss = await session.get(OrganizationModel, company.live_org_id, populate_existing=True)
+        price = await wholesale_rate(session, r)
+        held = need = 0.0
+        for w in await customers(session, r):
+            org = await session.get(OrganizationModel, w.live_org_id, populate_existing=True)
+            balance, rate = max(float(org.balance or 0.0), 0.0), float(org.billing_rate or r.default_rate or 0.0)
+            if rate > 0:
+                held += balance
+                need += balance / rate * price
+        have = float(boss.balance or 0.0)
+        if need <= have + 0.005 or boss.allow_overdraft:
+            return False
+        new = await notify(session, company.id, "company_low_balance", "Recharge your wallet: your customers have more credit than it covers",
+                           f"Your customers hold ₹{held:,.0f} of calling credit. Those minutes will cost you about ₹{need:,.0f}, but your wallet has ₹{max(have, 0):,.0f}. "
+                           f"Add at least ₹{need - max(have, 0):,.0f}, or their calls will stop when your wallet is empty.", "/billing", f"short:{round(need)}:{round(have)}")
+        await session.commit()
+        return new
+    except Exception:  # noqa: BLE001
+        log.warning("could not check the reseller's balance for workspace %s", ws.id, exc_info=True)
+        return False
 
 
 async def earnings(session, r: ProductResellerModel, period: str | None = None) -> dict:

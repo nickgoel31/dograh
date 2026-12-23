@@ -212,11 +212,27 @@ async def month_value(session: AsyncSession, ws: ProductWorkspaceModel, now: dat
     return sum(e["value"] for e in await usage_entries(session, ws.live_org_id, start, end))
 
 
+async def company_org(session: AsyncSession, ws: ProductWorkspaceModel) -> OrganizationModel | None:
+    """For a reseller's customer (or its sub-account): the reseller's own wallet, which pays the platform for everything used here."""
+    if ws.reseller_workspace_id is None:
+        return None
+    company = await session.get(ProductWorkspaceModel, ws.reseller_workspace_id)
+    return await session.get(OrganizationModel, company.live_org_id) if company is not None else None
+
+
+async def company_dry(session: AsyncSession, ws: ProductWorkspaceModel) -> bool:
+    """The reseller has no money left with the platform, so nothing runs for its customers, whatever their own wallets hold."""
+    org = await company_org(session, ws)
+    return org is not None and not org.allow_overdraft and float(org.balance or 0.0) <= 0
+
+
 async def limit_reached(session: AsyncSession, live_org_id: int) -> bool:
-    """For the inbound gate: has this workspace used up its monthly spend limit?"""
+    """The gate for calls and chats: has the monthly spend limit been used up, or has the reseller run out of money?"""
     ws = await session.scalar(select(ProductWorkspaceModel).where(ProductWorkspaceModel.live_org_id == live_org_id))
     if ws is None:
         return False
+    if await company_dry(session, ws):
+        return True
     s = await session.get(ProductBillingSettingsModel, ws.id)
     return bool(s and s.spend_limit) and limit_state(s.spend_limit, await month_value(session, ws)) == "limit"
 

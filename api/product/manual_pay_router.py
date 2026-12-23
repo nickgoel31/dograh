@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from api.db.product_models import ProductManualPayModel, ProductPayClaimModel, ProductResellerModel, ProductWorkspaceModel
-from api.product import audit
+from api.product import audit, resellers
 from api.product.deps import Ctx, get_ctx, require
 from api.product.errors import product_error
 from api.product.ids import new_public_id
@@ -192,6 +192,7 @@ async def credit(public_id: str, body: DecideIn, ctx: Ctx = Depends(require(Perm
     c.status, c.decided_amount, c.decision_note, c.decided_at = "credited", amount, (body.note or "").strip() or None, datetime.now(UTC)
     await audit.record(ctx.session, ctx.workspace.id, ctx.user.id, "manualpay.credit", c.public_id, {"amount": amount})
     await ctx.session.commit()
+    await resellers.warn_if_short(ctx.session, payer)
     return _claim_out(c, payer.name, with_image=False)
 
 

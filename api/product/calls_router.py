@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from api.db.models import OrganizationModel, UserModel
 from api.product.payments import WalletGateway, get_wallet
 from api.db.product_models import ProductAgentModel
-from api.product import config, models_config
+from api.product import billing, config, models_config
 from api.product.deps import Ctx, get_ctx, get_session
 from api.product.gateway import PlatformGateway, get_gateway
 from api.product.roles import Perm, can
@@ -103,6 +103,8 @@ async def _authorize(
         return "agent_not_found"
     if not await models_config.ensure_org_profiles(session, view.workspace.test_org_id):
         return "calls_not_set_up"
+    if await billing.company_dry(session, view.workspace):
+        return "calls_paused"
     live = await session.get(OrganizationModel, view.workspace.live_org_id)
     if wallet is not None and live is not None and live.wallet_enabled and not view.workspace.adopted:  # practice calls are charged like real ones
         w = await wallet.summary(live.id)

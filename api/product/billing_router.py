@@ -299,6 +299,9 @@ async def _settle(session, wallet: WalletGateway, pay: ProductPaymentModel, paym
     await session.commit()
     await rates.sync_org_rate(session, ws)  # a bigger wallet can unlock a cheaper slab straight away
     await session.commit()
+    from api.product import resellers
+
+    await resellers.warn_if_short(session, ws)  # a reseller's customer paid: does the reseller's own wallet cover it?
     try:  # the money is already in: a problem here only delays the invoice (the Billing page and the daily job make it)
         await bl.issue_missing_invoices(session, ws)
         await session.commit()

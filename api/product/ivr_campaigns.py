@@ -107,8 +107,12 @@ async def _run(session, camp: Campaign, base: str, now: datetime, dial) -> int:
     if ivr is None or ws is None or ivr.status != "live":
         await session.commit()  # the menu is not live: wait, nothing is dialled
         return 0
+    from api.product import billing
     from api.product.ids import encode_id
 
+    if await billing.company_dry(session, ws):  # the reseller is out of money: wait, nothing is dialled
+        await session.commit()
+        return 0
     cfg, num = await ivr_mod.caller_number(session, ws, ivr, prefer=encode_id("num", camp.number_id) if camp.number_id else None)
     if cfg is None:
         await session.commit()

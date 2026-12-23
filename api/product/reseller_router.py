@@ -275,6 +275,8 @@ async def customer_wallet(public_id: str, body: WalletIn, ctx: Ctx = Depends(req
         raise product_error(400, "not_enough_minutes", "That is more minutes than the customer has.")
     await audit.record(ctx.session, ctx.workspace.id, ctx.user.id, "reseller.customer_wallet", public_id, {"money": body.money, "minutes": body.minutes, "note": body.note})
     await ctx.session.commit()
+    if (body.money or 0) > 0:
+        await rs.warn_if_short(ctx.session, ws)
     now = await wallet.summary(org_id)
     return {"balance": float(now.get("balance", 0) or 0), "minutes": float(now.get("minutes_available", 0) or 0)}
 

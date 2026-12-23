@@ -343,7 +343,11 @@ async def ab_pick(session, ivr: ProductIvrModel) -> ProductIvrModel:
 async def begin(session, ivr: ProductIvrModel, *, org_id: int, number_id: int | None, config_id: int | None, call_uuid: str, from_number: str, to_number: str, base: str, test: bool = False, extra_vars: dict | None = None) -> str:
     """A call arrived on a number that points at this IVR (or a test call to the owner). Returns the XML for the first step."""
     s = settings_of(ivr)
-    if ivr.status != "live" and not test:  # a test call may try a menu that is still a draft
+    from api.product import billing
+
+    owner_ws = await session.get(ProductWorkspaceModel, ivr.workspace_id)
+    dry = owner_ws is not None and await billing.company_dry(session, owner_ws)  # the reseller has no money with the platform
+    if dry or (ivr.status != "live" and not test):  # a test call may try a menu that is still a draft
         return say_and_hangup(s["paused_message"], s)
     if not test:
         ivr = await ab_pick(session, ivr)
