@@ -7,8 +7,9 @@ import uuid
 
 from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 
+from api.db.models import OrganizationModel, UserModel
 from api.db.product_models import ProductResellerModel, ProductWorkspaceModel
 from api.product import audit
 from api.product import resellers as rs
@@ -72,6 +73,16 @@ class SwitchIn(BaseModel):
     clear_max: bool = False
     domain_ok: bool | None = None
     powered_by: bool | None = None
+
+
+class AdminNewIn(ApplyIn):
+    email: str = Field(min_length=3, max_length=200)  # the owner of the account that becomes a reseller
+    wholesale_rate: float = Field(gt=0, le=10000)
+    domain_ok: bool = False
+
+
+class AdminDetailsIn(ChangeIn):
+    wholesale_rate: float | None = Field(default=None, gt=0, le=10000)
 
 
 @router.get("/brand")
@@ -262,8 +273,52 @@ async def admin_list(base=Depends(require_admin)):
     for r in (await session.scalars(select(ProductResellerModel).order_by(ProductResellerModel.created_at.desc()))).all():
         ws = await session.get(ProductWorkspaceModel, r.workspace_id)
         out.append({"id": ws.public_id, "name": ws.name, "slug": r.slug, "brand_name": r.brand_name, "status": r.status, "address": rs.address_of(r), "custom_domain": r.custom_domain,
-                    "domain_ok": bool(r.domain_ok), "powered_by": bool(r.powered_by), "wholesale_rate": await rs.wholesale_rate(session, r), "customers": await rs.customer_count(session, r)})
+                    "domain_ok": bool(r.domain_ok), "powered_by": bool(r.powered_by), "logo_url": r.logo_url, "primary_color": r.primary_color, "accent_color": r.accent_color,
+                    "support_email": r.support_email, "support_phone": r.support_phone, "tagline": r.tagline, "default_rate": r.default_rate, "wholesale_rate": await rs.wholesale_rate(session, r), "customers": await rs.customer_count(session, r)})
     return out
+
+
+async def _set_wholesale(session, ws: ProductWorkspaceModel, rate: float) -> None:
+    (await session.get(OrganizationModel, ws.live_org_id)).wholesale_rate = rate
+    await session.flush()
+
+
+@router.post("/admin/resellers", status_code=201)
+async def admin_create(body: AdminNewIn, base=Depends(require_admin)):
+    """The platform owner turns an existing account into a reseller, filling in everything for them, and switches it on."""
+    session, admin = base
+    user = await session.scalar(select(UserModel).where(func.lower(UserModel.email) == body.email.strip().lower()).limit(1))
+    if user is None:
+        raise product_error(404, "no_account", "Nobody has signed up with that email. Ask them to create an account first.")
+    ws = await session.scalar(select(ProductWorkspaceModel).where(ProductWorkspaceModel.owner_user_id == user.id, ProductWorkspaceModel.parent_workspace_id.is_(None),
+                                                                  ProductWorkspaceModel.reseller_workspace_id.is_(None)).order_by(ProductWorkspaceModel.id).limit(1))
+    if ws is None:
+        raise product_error(400, "not_main_account", "That person has no main account of their own (they may be a customer of another reseller).")
+    await _set_wholesale(session, ws, body.wholesale_rate)
+    fields = body.model_dump(exclude={"email", "slug", "brand_name", "wholesale_rate", "domain_ok"})
+    r = await rs.create(session, ws, slug=body.slug, brand_name=body.brand_name, **fields)
+    await rs.approve(session, r, status="active", wholesale=body.wholesale_rate)
+    r.domain_ok = bool(body.domain_ok and r.custom_domain)
+    await audit.record(session, ws.id, admin.id, "admin.reseller_created", r.slug, {"by": admin.email})
+    await session.commit()
+    return {"id": ws.public_id, "status": r.status}
+
+
+@router.put("/admin/resellers/{public_id}/details")
+async def admin_details(public_id: str, body: AdminDetailsIn, base=Depends(require_admin)):
+    session, admin = base
+    ws = await session.scalar(select(ProductWorkspaceModel).where(ProductWorkspaceModel.public_id == public_id))
+    r = await session.get(ProductResellerModel, ws.id) if ws is not None else None
+    if r is None:
+        raise product_error(404, "not_reseller", "No such reseller.")
+    changes = body.model_dump(exclude_unset=True, by_alias=True)
+    wholesale = changes.pop("wholesale_rate", None)
+    if wholesale is not None:
+        await _set_wholesale(session, ws, wholesale)
+    await rs.update(session, r, **changes)
+    await audit.record(session, ws.id, admin.id, "admin.reseller_edited", r.slug, {"by": admin.email})
+    await session.commit()
+    return {"id": public_id}
 
 
 @router.put("/admin/resellers/{public_id}")

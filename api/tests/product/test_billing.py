@@ -103,7 +103,7 @@ async def test_topup_flow_is_verified_and_idempotent(client, monkeypatch):
     assert (await client.post("/product/billing/topups", json={"amount": 500}, headers=h)).json()["detail"]["code"] == "test_is_free"
     assert (await client.post("/product/billing/topups", json={"amount": 5}, headers=live)).json()["detail"]["code"] == "bad_amount"
     t = (await client.post("/product/billing/topups", json={"amount": 500}, headers=live)).json()
-    assert t["key"] == "key_x" and t["amount"] == 500
+    assert t["key"] == "key_x" and t["amount"] == 590  # 500 to the wallet plus 18% GST at the gateway
 
     bad = await client.post("/product/billing/topups/confirm", json={"order_id": t["order_id"], "payment_id": "p1", "signature": "forged"}, headers=live)
     assert bad.status_code == 400 and client.wallet.balance == 0

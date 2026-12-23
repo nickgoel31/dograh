@@ -182,7 +182,8 @@ class ProductPaymentModel(Base):
     provider = Column(String(16), nullable=False)
     order_id = Column(String(64), unique=True, nullable=False)
     payment_id = Column(String(64), nullable=True)
-    amount = Column(Float, nullable=False)
+    amount = Column(Float, nullable=False)  # what goes into the wallet (GST not included)
+    tax = Column(Float, nullable=False, default=0.0, server_default="0")  # GST charged on top; the gateway takes amount + tax
     currency = Column(String(8), nullable=False)
     status = Column(String(8), nullable=False, default="created")  # created | paid | canceled
     kind = Column(String(8), nullable=False, default="topup")  # topup | link (emailed payment link) | reseller (paid through the reseller's own gateway)

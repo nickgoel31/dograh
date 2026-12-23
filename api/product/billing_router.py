@@ -45,6 +45,7 @@ class SummaryOut(BaseModel):
     low_balance: bool
     settings: SettingsOut
     payments_enabled: bool
+    gst_rate: float = 0  # percent added on top of an online top-up
     slabs: list[dict] = []
     next_rate_at: int | None = None  # wallet minutes at which the next cheaper slab starts
     next_rate: float | None = None
@@ -201,7 +202,8 @@ async def summary(ctx: Ctx = Depends(require(Perm.BILLING_MANAGE)), wallet: Wall
         balance=float(w.get("balance", 0)), minutes_available=float(w.get("minutes_available", 0)),
         month_usage_value=value, month_minutes=round(sum(e["minutes"] for e in entries), 2), spend_limit=s.spend_limit,
         limit_state=bl.limit_state(s.spend_limit, value), low_balance=bool(w.get("low_balance")),
-        settings=_settings_out(s), payments_enabled=(await reseller_pay.has_gateway(ctx.session, ctx.workspace)) if ctx.workspace.reseller_workspace_id else get_payments() is not None,
+        settings=_settings_out(s), gst_rate=await bl.topup_gst_rate(ctx.session, ctx.workspace),
+        payments_enabled=(await reseller_pay.has_gateway(ctx.session, ctx.workspace)) if ctx.workspace.reseller_workspace_id else get_payments() is not None,
         slabs=[{"up_to": a, "rate": b} for a, b in pricing.slabs()], next_rate_at=(nxt[2] if nxt else None), next_rate=(nxt[1] if nxt else None), next_rate_balance=(nxt[0] if nxt else None), contact_sales_above=pricing.contact_sales_above(), voice_discounts=await _voice_discounts(ctx),
     )
 
@@ -273,15 +275,16 @@ async def start_topup(body: TopupBody, request: Request, ctx: Ctx = Depends(requ
             out = await reseller_pay.begin(ctx.session, ctx.workspace, {"email": ctx.user.email, "name": getattr(ctx.user, "name", None), "id": str(ctx.user.id)}, body.amount, f"{proto}://{host}")
         except PaymentError as e:
             raise product_error(502, "payment_start_failed", str(e))
-        return TopupOut(order_id=out["order_id"], key="", amount=body.amount, currency=config.CURRENCY, redirect_url=out["redirect_url"], form=out["form"])
+        return TopupOut(order_id=out["order_id"], key="", amount=out["total"], currency=config.CURRENCY, redirect_url=out["redirect_url"], form=out["form"])
     prov = _provider()
+    tax, total = await bl.with_gst(ctx.session, ctx.workspace, body.amount)
     try:
-        order = await prov.create_order(body.amount, config.CURRENCY, f"ws{ctx.workspace.id}-{int(datetime.now(UTC).timestamp())}")
+        order = await prov.create_order(total, config.CURRENCY, f"ws{ctx.workspace.id}-{int(datetime.now(UTC).timestamp())}")
     except PaymentError as e:
         raise product_error(502, "payment_start_failed", str(e))
-    ctx.session.add(ProductPaymentModel(workspace_id=ctx.workspace.id, provider=prov.name, order_id=order, amount=body.amount, currency=config.CURRENCY))
+    ctx.session.add(ProductPaymentModel(workspace_id=ctx.workspace.id, provider=prov.name, order_id=order, amount=body.amount, tax=tax, currency=config.CURRENCY))
     await ctx.session.commit()
-    return TopupOut(order_id=order, key=prov.public_key, amount=body.amount, currency=config.CURRENCY)
+    return TopupOut(order_id=order, key=prov.public_key, amount=total, currency=config.CURRENCY)
 
 
 async def _settle(session, wallet: WalletGateway, pay: ProductPaymentModel, payment_id: str | None) -> bool:
@@ -369,7 +372,7 @@ async def payments(ctx: Ctx = Depends(require(Perm.BILLING_MANAGE))):
             return "expired"
         return r.status
 
-    return [{"order_id": r.order_id, "amount": r.amount, "currency": r.currency, "status": shown(r), "at": r.created_at.isoformat() if r.created_at else None} for r in rows]
+    return [{"order_id": r.order_id, "amount": r.amount, "tax": r.tax or 0, "currency": r.currency, "status": shown(r), "at": r.created_at.isoformat() if r.created_at else None} for r in rows]
 
 
 def _may_show(ctx: Ctx, inv: ProductInvoiceModel) -> bool:

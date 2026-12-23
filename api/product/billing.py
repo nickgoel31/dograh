@@ -70,6 +70,20 @@ async def seller_for(session: AsyncSession, ws: ProductWorkspaceModel) -> dict |
     return {k: d.get(k) or "" for k in ("name", "address", "gstin", "state", "sac")}
 
 
+async def topup_gst_rate(session: AsyncSession, ws: ProductWorkspaceModel) -> float:
+    """The GST (percent) charged on top of an online top-up, matching what the invoice will add. A company without a GSTIN charges none."""
+    if ws.reseller_workspace_id is None:
+        return gst_rate()
+    sel = await seller_for(session, ws)
+    return gst_rate() if sel and sel.get("gstin") else 0.0
+
+
+async def with_gst(session: AsyncSession, ws: ProductWorkspaceModel, amount: float) -> tuple[float, float]:
+    """(tax, total to charge) for putting `amount` into the wallet."""
+    tax = round(amount * await topup_gst_rate(session, ws) / 100, 2)
+    return tax, round(amount + tax, 2)
+
+
 async def wholesale_entries(session: AsyncSession, org_id: int, start: datetime, end: datetime) -> list[dict]:
     """What a company paid the platform for its own customers' minutes."""
     rows = (await session.scalars(select(WalletLedgerModel).where(

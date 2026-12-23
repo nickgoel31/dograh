@@ -17,7 +17,7 @@ import { PayCard } from '@/components/ManualPay'
 type Summary = components['schemas']['SummaryOut']
 type Invoice = components['schemas']['InvoiceOut']
 type Usage = { currency: string; by_day: { day: string; minutes: number; value: number }[]; by_agent: { name: string; minutes: number; value: number }[]; practice?: { minutes: number; value: number } }
-type Payment = { order_id: string; amount: number; currency: string; status: string; at: string | null }
+type Payment = { order_id: string; amount: number; tax?: number; currency: string; status: string; at: string | null }
 type HostedTopup = components['schemas']['TopupOut'] & { redirect_url?: string | null; form?: { action: string; fields: Record<string, string> } | null }
 /** A reseller's customers pay on the reseller's own gateway: send the browser there (a link, or a small form for gateways that need one). */
 function goToGateway(t: HostedTopup): boolean {
@@ -199,6 +199,7 @@ export default function RealBilling() {
   const totalVal = u?.by_day.reduce((a, d) => a + d.value, 0) ?? 0
   const limitPct = s.spend_limit ? Math.min(100, Math.round((s.month_usage_value / s.spend_limit) * 100)) : 0
   const canPay = s.payments_enabled && !s.free_mode
+  const gstRate = s.gst_rate ?? 0 // prices exclude GST: it is added on top of what goes into the wallet
   const statusTone = (st: string) => (st === 'paid' || st === 'captured' ? 'green' : st === 'failed' ? 'red' : st === 'created' ? 'orange' : 'gray')
   const statusLabel = (st: string) => ({ created: 'waiting for payment', canceled: 'cancelled', expired: 'expired', paid: 'paid' } as Record<string, string>)[st] ?? st
 
@@ -211,6 +212,8 @@ export default function RealBilling() {
   const toNext = nxt ? Math.max(0, nxt.unlock - s.balance) : 0
   const climb = nxt ? Math.min(1, Math.max(0, (s.balance - cur.unlock) / (nxt.unlock - cur.unlock))) : 1
   const amt = Number(amount) || 0
+  const gstOn = Math.round(amt * gstRate) / 100
+  const payable = Math.round((amt + gstOn) * 100) / 100
   const bonusMin = Math.max(0, s.minutes_available - (s.price_per_min > 0 ? s.balance / s.price_per_min : 0)) // free / carried-over minutes
   const afterIdx = rowFor(s.balance + amt, rows)
   const afterRow = rows[afterIdx]
@@ -275,7 +278,8 @@ export default function RealBilling() {
               <Field label="GSTIN"><Input className="num uppercase" maxLength={15} value={prof.billing_gstin} onChange={(e) => setProf({ ...prof, billing_gstin: e.target.value.toUpperCase() })} /></Field>
               <div className="sm:col-span-2"><Field label="Business address"><Input value={prof.billing_address} onChange={(e) => setProf({ ...prof, billing_address: e.target.value })} /></Field></div>
             </div>)}
-          <Button variant="primary" size="lg" className="mt-3 w-full" disabled={!canPay || amt < 100} onClick={pay}>Add {amt >= 100 ? fmt(amt, s.currency, 0) : 'money'}</Button>
+          <Button variant="primary" size="lg" className="mt-3 w-full" disabled={!canPay || amt < 100} onClick={pay}>{amt >= 100 ? (gstRate ? `Pay ${fmt(payable, s.currency)}` : `Add ${fmt(amt, s.currency, 0)}`) : 'Add money'}</Button>
+          {amt >= 100 && gstRate > 0 && <p className="num mt-2 text-center text-xs text-soft">{fmt(amt, s.currency)} to your wallet + {gstRate}% GST {fmt(gstOn, s.currency)}</p>}
           {amt >= 100 && (
             <p className="mt-3 text-[13px] text-soft">
               Your wallet will hold about <b className="num text-ink">{afterMin.toLocaleString('en-IN')} minutes</b> at <b className="num text-ink">{fmt(afterRow.rate, s.currency)}</b> / min.
@@ -339,7 +343,7 @@ export default function RealBilling() {
             {pays.data && pays.data.length > 0 ? (
               <table className="w-full text-sm"><thead className="border-b"><tr>{['Date', 'Reference', 'Amount', 'Status'].map((h) => <th key={h} className={TH}>{h}</th>)}</tr></thead>
                 <tbody>{pays.data.map((p) => <tr key={p.order_id} className="border-b last:border-0 hover:bg-muted/30"><td className="px-5 py-3.5">{p.at ? new Date(p.at).toLocaleDateString() : '—'}</td><td className="px-5 py-3.5 font-mono text-xs text-soft">{p.order_id.slice(-10)}</td>
-                  <td className="num px-5 py-3.5 font-semibold">{fmt(p.amount, p.currency)}</td><td className="px-5 py-3.5"><Badge tone={statusTone(p.status)}><span className="h-1.5 w-1.5 rounded-full bg-current" />{statusLabel(p.status)}</Badge></td></tr>)}</tbody></table>
+                  <td className="num px-5 py-3.5 font-semibold">{fmt(p.amount, p.currency)}{!!p.tax && <span className="ml-1.5 text-xs font-normal text-soft">+ {fmt(p.tax, p.currency)} GST</span>}</td><td className="px-5 py-3.5"><Badge tone={statusTone(p.status)}><span className="h-1.5 w-1.5 rounded-full bg-current" />{statusLabel(p.status)}</Badge></td></tr>)}</tbody></table>
             ) : <Empty icon={Wallet} text="Money you add will be listed here." />}
           </Panel>
         </TabPanel>

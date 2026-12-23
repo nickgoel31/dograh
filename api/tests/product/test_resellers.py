@@ -1,8 +1,11 @@
 """Reseller accounts: a company runs its own AI voice business under its own name, colours and web address. Not a sub-account."""
 
+from types import SimpleNamespace
+
 import contextlib
 
 import pytest
+from fastapi import Depends
 import pytest_asyncio
 from sqlalchemy import select
 
@@ -369,3 +372,27 @@ async def test_a_companys_customers_are_invoiced_in_the_companys_name_and_the_co
         assert [i.seller["name"] for i in mine] == ["Acme Pvt Ltd"] and mine[0].total == 60  # no GSTIN, no GST
         company = await bl.issue_missing_invoices(s, await s.get(PW, pid))
         assert company[0].taxable == 40 and company[0].seller["name"] != "Acme Pvt Ltd"  # the platform bills the company its wholesale
+
+
+async def test_owner_adds_and_edits_a_reseller_for_an_existing_account(client, monkeypatch):
+    from api.product.admin_router import require_admin
+    from api.product.deps import get_session
+
+    _, tok = await signup(client, "partner@x.com")
+    app = client._transport.app
+
+    async def admin(session=Depends(get_session)):
+        return session, SimpleNamespace(id=None, email="owner@x.com")
+
+    app.dependency_overrides[require_admin] = admin
+    body = {"email": "Partner@x.com", "slug": "acme", "brand_name": "Acme", "custom_domain": "ai.acme.com", "wholesale_rate": 4, "default_rate": 6, "domain_ok": True}
+    r = await client.post("/product/admin/resellers", json={**body, "email": "nobody@x.com"})
+    assert r.status_code == 404
+    r = await client.post("/product/admin/resellers", json=body)
+    assert r.status_code == 201, r.text
+    mine = (await client.get("/product/reseller", headers=bearer(tok))).json()
+    assert mine["status"] == "active" and mine["brand_name"] == "Acme"
+    r2 = await client.put(f"/product/admin/resellers/{r.json()['id']}/details", json={"support_phone": "+911234567890"})
+    assert r2.status_code == 200, r2.text
+    row = (await client.get("/product/admin/resellers")).json()[0]
+    assert row["support_phone"] == "+911234567890" and row["domain_ok"] and row["wholesale_rate"] == 4

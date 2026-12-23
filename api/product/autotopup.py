@@ -47,11 +47,14 @@ async def send_links(session, wallet, mailer: emailer.Mailer, provider=None, now
         else:
             if not platform_ok:
                 continue
+            from api.product import billing as bl
+
+            tax, total = await bl.with_gst(session, ws, b.auto_topup_amount)
             try:
-                link_id, url = await prov.create_link(b.auto_topup_amount, config.CURRENCY, f"auto-{ws.id}-{int(now.timestamp())}", owner.email, f"Add money to your {config.PRODUCT_NAME} balance")
+                link_id, url = await prov.create_link(total, config.CURRENCY, f"auto-{ws.id}-{int(now.timestamp())}", owner.email, f"Add money to your {config.PRODUCT_NAME} balance")
             except PaymentError:
                 continue
-            session.add(ProductPaymentModel(workspace_id=ws.id, provider=prov.name, order_id=link_id, amount=b.auto_topup_amount, currency=config.CURRENCY, kind="link"))
+            session.add(ProductPaymentModel(workspace_id=ws.id, provider=prov.name, order_id=link_id, amount=b.auto_topup_amount, tax=tax, currency=config.CURRENCY, kind="link"))
         st.topup_link_at = now
         await mailer.send(owner.email, "Your balance is running low", f"Your balance is low. Add {config.CURRENCY} {b.auto_topup_amount:,.0f} in one tap: {url}",
                           emailer.wrap("Your balance is running low", f"<p>Your balance for <b>{ws.name}</b> is below your reminder level. Add <b>{config.CURRENCY} {b.auto_topup_amount:,.0f}</b> in one tap, so your agents keep answering.</p>", ("Add money", url)))

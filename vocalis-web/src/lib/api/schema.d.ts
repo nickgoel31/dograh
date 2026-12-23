@@ -2435,6 +2435,7 @@ export interface components {
             settings: components["schemas"]["SettingsOut"];
             /** Payments Enabled */
             payments_enabled: boolean;
+            gst_rate?: number;
             /**
              * Slabs
              * @default []

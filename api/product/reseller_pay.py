@@ -356,16 +356,19 @@ async def begin(session, ws: ProductWorkspaceModel, customer: dict, amount: floa
     row = await active_gateway(session, ws.reseller_workspace_id)
     if row is None:
         raise PaymentError("Your provider hasn't switched on online payments yet. Please contact them to add money.")
+    from api.product import billing as bl
+
+    tax, total = await bl.with_gst(session, ws, amount)
     ref = new_reference()
     try:
-        started = await _gateway(row).start(amount, ref, customer, f"{base_url.rstrip('/')}/api/v1/product/pay/return/{ref}")
+        started = await _gateway(row).start(total, ref, customer, f"{base_url.rstrip('/')}/api/v1/product/pay/return/{ref}")
     except (httpx.HTTPError, KeyError) as e:
         log.warning("Could not start a %s payment: %s", row.provider, e)
         raise PaymentError("We couldn't start the payment. Please try again in a moment.") from e
-    session.add(ProductPaymentModel(workspace_id=ws.id, provider=row.provider, order_id=ref, amount=amount, currency=config.CURRENCY, kind="reseller",
+    session.add(ProductPaymentModel(workspace_id=ws.id, provider=row.provider, order_id=ref, amount=amount, tax=tax, currency=config.CURRENCY, kind="reseller",
                                     via_workspace_id=row.workspace_id, provider_ref=started.provider_ref))
     await session.commit()
-    return {"order_id": ref, "redirect_url": started.redirect_url, "form": started.form}
+    return {"order_id": ref, "redirect_url": started.redirect_url, "form": started.form, "total": total}
 
 
 async def refresh(session, wallet, pay: ProductPaymentModel) -> str:
@@ -376,7 +379,7 @@ async def refresh(session, wallet, pay: ProductPaymentModel) -> str:
     if row is None:
         return "pending"
     try:
-        state = await _gateway(row).status(pay.order_id, pay.provider_ref, pay.amount)
+        state = await _gateway(row).status(pay.order_id, pay.provider_ref, round(pay.amount + (pay.tax or 0), 2))
     except Exception as e:  # noqa: BLE001  a gateway hiccup must never lose or invent a payment: it just stays pending
         log.warning("Could not check %s order %s: %s", pay.provider, pay.order_id, e)
         return "pending"
