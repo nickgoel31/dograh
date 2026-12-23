@@ -286,7 +286,7 @@ export default function RealBilling() {
               {unlocks && <span className="ml-1.5 inline-flex items-center gap-1 rounded-full bg-ok/10 px-2 py-0.5 text-[11px] font-semibold text-ok"><Zap size={10} />Price drops</span>}
             </p>)}
           {!s.payments_enabled && <p className="mt-3 text-xs text-soft">Online payments are being switched on. They will appear here shortly.</p>}
-          <p className="mt-auto flex items-center gap-1.5 pt-5 text-xs text-soft"><ShieldCheck size={13} />Pay by card, UPI or net banking. Your monthly invoice is made automatically and emailed to you.</p>
+          <p className="mt-auto flex items-center gap-1.5 pt-5 text-xs text-soft"><ShieldCheck size={13} />Pay by card, UPI or net banking. A GST invoice is made for every payment, under Invoices.</p>
         </Panel>
       </div>
 
@@ -352,9 +352,9 @@ export default function RealBilling() {
           <Panel>
             {inv.data && inv.data.length > 0 ? (
               <table className="w-full text-sm"><thead className="border-b"><tr>{['Invoice', 'Month', 'Minutes', 'Tax', 'Total', ''].map((h) => <th key={h} className={TH}>{h}</th>)}</tr></thead>
-                <tbody>{inv.data.map((i) => <tr key={i.number} className="border-b last:border-0 hover:bg-muted/30"><td className="px-5 py-3.5 font-medium">{i.number}</td><td className="px-5 py-3.5 text-soft">{i.period}</td><td className="num px-5 py-3.5">{i.minutes}</td><td className="num px-5 py-3.5 text-soft">{fmt(i.tax, s.currency)}</td><td className="num px-5 py-3.5 font-semibold">{fmt(i.total, s.currency)}</td>
+                <tbody>{inv.data.map((i) => <tr key={i.number} className="border-b last:border-0 hover:bg-muted/30"><td className="px-5 py-3.5 font-medium">{i.number}</td><td className="px-5 py-3.5 text-soft">{i.period}</td><td className="num px-5 py-3.5">{i.minutes || '—'}</td><td className="num px-5 py-3.5 text-soft">{fmt(i.tax, s.currency)}</td><td className="num px-5 py-3.5 font-semibold">{fmt(i.total, s.currency)}</td>
                   <td className="px-5 py-3.5 text-right"><Button size="sm" onClick={() => pdf(i.number)}><Download size={14} />PDF</Button></td></tr>)}</tbody></table>
-            ) : <Empty icon={ReceiptText} text="Your first invoice appears after your first full month of calls." />}
+            ) : <Empty icon={ReceiptText} text="Your invoice appears here as soon as you add money." />}
           </Panel>
         </TabPanel>
 

@@ -1,6 +1,7 @@
 """Billing & usage for the workspace. Money is always the Live organization's; Test mode is free and never touches it."""
 
 import json
+import logging
 from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, Header, Query, Request, Response
@@ -298,6 +299,12 @@ async def _settle(session, wallet: WalletGateway, pay: ProductPaymentModel, paym
     await session.commit()
     await rates.sync_org_rate(session, ws)  # a bigger wallet can unlock a cheaper slab straight away
     await session.commit()
+    try:  # the money is already in: a problem here only delays the invoice (the Billing page and the daily job make it)
+        await bl.issue_missing_invoices(session, ws)
+        await session.commit()
+    except Exception:  # noqa: BLE001
+        logging.getLogger(__name__).warning("could not invoice payment %s", pay.order_id, exc_info=True)
+        await session.rollback()
     return True
 
 
@@ -384,7 +391,7 @@ def _may_show(ctx: Ctx, inv: ProductInvoiceModel) -> bool:
 async def invoices(ctx: Ctx = Depends(require(Perm.BILLING_MANAGE))):
     await bl.issue_missing_invoices(ctx.session, ctx.workspace)
     await ctx.session.commit()
-    rows = (await ctx.session.scalars(select(ProductInvoiceModel).where(ProductInvoiceModel.workspace_id == ctx.workspace.id).order_by(ProductInvoiceModel.period.desc()))).all()
+    rows = (await ctx.session.scalars(select(ProductInvoiceModel).where(ProductInvoiceModel.workspace_id == ctx.workspace.id).order_by(ProductInvoiceModel.period.desc(), ProductInvoiceModel.id.desc()))).all()
     rows = [r for r in rows if _may_show(ctx, r)]
     return [InvoiceOut(number=r.number or "", period=r.period, minutes=r.minutes, taxable=r.taxable,
                        tax=round(r.total - r.taxable, 2), total=r.total, currency=r.currency) for r in rows]

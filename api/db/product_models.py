@@ -2,6 +2,7 @@
 
 from datetime import UTC, datetime
 
+from sqlalchemy import text
 from sqlalchemy import (
     JSON,
     Boolean,
@@ -195,7 +196,7 @@ class ProductPaymentModel(Base):
 
 
 class ProductInvoiceModel(Base):
-    """One immutable invoice per workspace per month."""
+    """An immutable invoice: one per online payment (order_id set). Months before that change have one per month of usage."""
 
     __tablename__ = "product_invoices"
 
@@ -211,8 +212,12 @@ class ProductInvoiceModel(Base):
     bill_to = Column(JSON, nullable=False)  # snapshot of the billing details at issue time
     seller = Column(JSON, nullable=True)  # snapshot of who issued it (empty on invoices made before this was stored: the platform)
     issued_at = Column(DateTime(timezone=True), default=_now)
+    order_id = Column(String(64), nullable=True)  # the payment this invoices; empty on a monthly usage invoice
 
-    __table_args__ = (UniqueConstraint("workspace_id", "period", name="uq_product_invoice_period"),)
+    __table_args__ = (
+        Index("uq_product_invoice_month", "workspace_id", "period", unique=True, postgresql_where=text("order_id IS NULL"), sqlite_where=text("order_id IS NULL")),
+        Index("uq_product_invoice_order", "order_id", unique=True),
+    )
 
 
 class ProductNotificationModel(Base):

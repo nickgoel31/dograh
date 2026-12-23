@@ -10,7 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.db.models import OrganizationModel, WalletLedgerModel
-from api.db.product_models import ProductBillingSettingsModel, ProductInvoiceModel, ProductIvrCallModel, ProductPracticeChargeModel, ProductWorkspaceModel, ProductResellerModel
+from api.db.product_models import ProductBillingSettingsModel, ProductInvoiceModel, ProductIvrCallModel, ProductPaymentModel, ProductPracticeChargeModel, ProductWorkspaceModel, ProductResellerModel
 from api.product import config, phone_verify
 from api.product.payments import WalletGateway
 
@@ -218,6 +218,45 @@ async def limit_reached(session: AsyncSession, live_org_id: int) -> bool:
 
 
 # ---------------- invoices ----------------
+PER_PAYMENT_FROM = "2026-12"  # from this month every payment has its own invoice; earlier months keep one invoice of their usage
+
+
+def split_tax(amount: float, rate: float, seller_state: str, customer_state: str | None) -> dict:
+    """CGST+SGST inside the seller's state, IGST outside it."""
+    if amount and seller_state and customer_state and seller_state == customer_state:
+        half = round(amount / 2, 2)
+        return {"rate": rate, "cgst": half, "sgst": round(amount - half, 2), "igst": 0.0}
+    return {"rate": rate, "cgst": 0.0, "sgst": 0.0, "igst": amount}
+
+
+async def _payment_invoices(session: AsyncSession, ws: ProductWorkspaceModel, s: ProductBillingSettingsModel, sel: dict) -> list[ProductInvoiceModel]:
+    """An invoice for every paid order that has none yet. Its total is always exactly what was paid."""
+    paid = (await session.scalars(select(ProductPaymentModel).where(
+        ProductPaymentModel.workspace_id == ws.id, ProductPaymentModel.status == "paid",
+        ProductPaymentModel.created_at >= month_bounds(PER_PAYMENT_FROM)[0]).order_by(ProductPaymentModel.id))).all()
+    have = set(await session.scalars(select(ProductInvoiceModel.order_id).where(ProductInvoiceModel.workspace_id == ws.id, ProductInvoiceModel.order_id.is_not(None))))
+    made = []
+    for p in paid:
+        if p.order_id in have:
+            continue
+        charges_gst = ws.reseller_workspace_id is None or bool(sel.get("gstin"))  # a company without a GSTIN may not charge GST
+        rate = gst_rate() if charges_gst or p.tax else 0.0
+        total = round(p.amount + (p.tax or 0), 2)
+        if p.tax:
+            taxable, amount = round(p.amount, 2), round(p.tax, 2)
+        else:  # paid before GST was added at checkout: what they paid includes it
+            taxable = round(total * 100 / (100 + rate), 2)
+            amount = round(total - taxable, 2)
+        inv = ProductInvoiceModel(
+            workspace_id=ws.id, order_id=p.order_id, period=current_period(p.created_at), minutes=0, taxable=taxable,
+            tax=split_tax(amount, rate, sel["state"], s.billing_state), total=total, currency=p.currency, seller=sel,
+            bill_to={"name": s.billing_name or ws.name, "gstin": s.billing_gstin, "state": s.billing_state, "address": s.billing_address},
+        )
+        session.add(inv)
+        made.append(inv)
+    return made
+
+
 def compute_tax(taxable: float, seller_state: str, customer_state: str | None) -> dict:
     rate = gst_rate()
     amount = round(taxable * rate / 100, 2)
@@ -228,19 +267,27 @@ def compute_tax(taxable: float, seller_state: str, customer_state: str | None) -
 
 
 async def issue_missing_invoices(session: AsyncSession, ws: ProductWorkspaceModel, now: datetime | None = None) -> list[ProductInvoiceModel]:
-    """Invoice every finished month that had charges and no invoice yet. Never rewrites an issued invoice. Returns the new ones. Caller commits."""
+    """Make every invoice that is due: one per payment, plus any month from before per-payment invoicing that had charges and no invoice.
+    Never rewrites an issued invoice. Returns the new ones. Caller commits."""
     now = now or datetime.now(UTC)
     made: list[ProductInvoiceModel] = []
+    s, sel = await get_settings(session, ws), await seller_for(session, ws)
+    if sel is None:  # a company that hasn't given its invoice details yet: its customers are invoiced once it does
+        return made
+    from api.product.notifications import notify
+
+    for inv in await _payment_invoices(session, ws, s, sel):
+        await session.flush()
+        inv.number = f"INV-{inv.period.replace('-', '')}-{inv.id:06d}"
+        made.append(inv)
+        await notify(session, ws.id, "invoice", "Your invoice is ready", f"{inv.number}: {inv.currency} {inv.total:,.2f}", "/billing", f"inv:{inv.order_id}")
     first = await session.scalar(select(WalletLedgerModel.created_at).where(
         WalletLedgerModel.organization_id == ws.live_org_id, WalletLedgerModel.entry_type.in_(("usage", "wholesale"))).order_by(WalletLedgerModel.id).limit(1))
     if first is None:
         return made
-    have = set(await session.scalars(select(ProductInvoiceModel.period).where(ProductInvoiceModel.workspace_id == ws.id)))
-    s, sel = await get_settings(session, ws), await seller_for(session, ws)
-    if sel is None:  # a company that hasn't given its invoice details yet: its customers' months are invoiced once it does
-        return made
+    have = set(await session.scalars(select(ProductInvoiceModel.period).where(ProductInvoiceModel.workspace_id == ws.id, ProductInvoiceModel.order_id.is_(None))))
     y, m = first.year, first.month
-    while f"{y:04d}-{m:02d}" < current_period(now):
+    while f"{y:04d}-{m:02d}" < min(current_period(now), PER_PAYMENT_FROM):
         period = f"{y:04d}-{m:02d}"
         if period not in have:
             start, end = month_bounds(period)
@@ -260,7 +307,6 @@ async def issue_missing_invoices(session: AsyncSession, ws: ProductWorkspaceMode
                 await session.flush()
                 inv.number = f"INV-{period.replace('-', '')}-{inv.id:06d}"
                 made.append(inv)
-                from api.product.notifications import notify
 
                 await notify(session, ws.id, "invoice", f"Your {period} invoice is ready", f"{inv.number}: {config.CURRENCY} {inv.total:,.2f}", "/billing", f"inv:{period}")
         y, m = (y + 1, 1) if m == 12 else (y, m + 1)
@@ -307,7 +353,7 @@ def invoice_pdf(inv: ProductInvoiceModel) -> bytes:
     line = lambda text, size=10, x=50, bold=False: (c.setFont("Helvetica-Bold" if bold else "Helvetica", size), c.drawString(x, y, str(text)))
     line("TAX INVOICE" if sel.get("gstin") else "INVOICE", 18, bold=True); y -= 26
     line(f"Invoice no: {inv.number}"); y -= 14
-    line(f"Date: {inv.issued_at.strftime('%d %b %Y') if inv.issued_at else ''}   Period: {inv.period}"); y -= 26
+    line(f"Date: {inv.issued_at.strftime('%d %b %Y') if inv.issued_at else ''}   {'Payment ref' if inv.order_id else 'Period'}: {inv.order_id or inv.period}"); y -= 26
     line("From", 9, bold=True); y -= 13
     for t in (sel["name"], sel["address"], f"GSTIN: {sel['gstin']}" if sel["gstin"] else "", f"State code: {sel['state']}" if sel["state"] else ""):
         if t: line(t); y -= 13
@@ -318,7 +364,7 @@ def invoice_pdf(inv: ProductInvoiceModel) -> bytes:
         if t: line(t); y -= 13
     y -= 18
     line("Description", 10, bold=True); line("SAC", 10, 300, True); line("Amount", 10, 450, True); y -= 14
-    line(f"Voice call minutes ({inv.minutes:g} min)"); line(sel["sac"], 10, 300); line(f"{inv.taxable:,.2f} {inv.currency}", 10, 450); y -= 24
+    line("Prepaid calling credit" if inv.order_id else f"Voice call minutes ({inv.minutes:g} min)"); line(sel["sac"], 10, 300); line(f"{inv.taxable:,.2f} {inv.currency}", 10, 450); y -= 24
     t = inv.tax or {}
     for label, key in (("CGST", "cgst"), ("SGST", "sgst"), ("IGST", "igst")):
         if t.get(key):

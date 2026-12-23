@@ -342,3 +342,40 @@ async def test_invoices_are_made_and_emailed_by_the_scheduled_job(client):
         assert await bl.issue_all(s, m, now=datetime(2026, 2, 1, tzinfo=UTC)) == 1
         assert await bl.issue_all(s, m, now=datetime(2026, 2, 2, tzinfo=UTC)) == 0  # never twice
     assert m.sent == [("auto@x.com", m.sent[0][1])] and "2026-01" in m.sent[0][1]
+
+
+async def test_every_payment_gets_its_own_invoice_matching_what_was_paid(client, monkeypatch):
+    import api.product.billing_router as br
+
+    monkeypatch.setattr(br, "get_payments", lambda: FakePay())
+    _, tok = await signup(client, "a@x.com")
+    live = {**bearer(tok), "X-Environment": "live"}
+    for amount in (1000, 500):
+        t = (await client.post("/product/billing/topups", json={"amount": amount}, headers=live)).json()
+        await client.post("/product/billing/topups/confirm", json={"order_id": t["order_id"], "payment_id": f"p{amount}", "signature": "good"}, headers=live)
+        monkeypatch.setattr(br, "get_payments", lambda: FakePay(order=f"order_{amount}_b"))
+    rows = (await client.get("/product/billing/invoices", headers=live)).json()
+    assert [(r["taxable"], r["tax"], r["total"]) for r in rows] == [(500, 90, 590), (1000, 180, 1180)]
+    assert (await client.get(f"/product/billing/invoices/{rows[0]['number']}/pdf", headers=live)).content[:4] == b"%PDF"
+
+
+async def test_every_payment_gets_its_own_invoice_matching_what_was_paid(client, monkeypatch):
+    import itertools
+
+    import api.product.billing_router as br
+
+    n = itertools.count()
+
+    class Pay(FakePay):
+        async def create_order(self, amount, currency, receipt):
+            return f"order_{next(n)}"
+
+    monkeypatch.setattr(br, "get_payments", lambda: Pay())
+    _, tok = await signup(client, "a@x.com")
+    live = {**bearer(tok), "X-Environment": "live"}
+    for amount in (1000, 500):
+        t = (await client.post("/product/billing/topups", json={"amount": amount}, headers=live)).json()
+        await client.post("/product/billing/topups/confirm", json={"order_id": t["order_id"], "payment_id": f"p{amount}", "signature": "good"}, headers=live)
+    rows = (await client.get("/product/billing/invoices", headers=live)).json()
+    assert [(r["taxable"], r["tax"], r["total"]) for r in rows] == [(500, 90, 590), (1000, 180, 1180)]
+    assert (await client.get(f"/product/billing/invoices/{rows[0]['number']}/pdf", headers=live)).content[:4] == b"%PDF"
