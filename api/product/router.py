@@ -211,6 +211,19 @@ async def login(
 
     if await security.sso_workspace(session, user.email or ""):
         raise product_error(403, "sso_required", "Your company signs in with Google. Use “Continue with Google” instead.")
+    from api.product import temp_password
+
+    temp = await temp_password.pending(session, user.id)
+    if temp is not None:  # nothing is signed in until they have a password of their own
+        if temp_password.expired(temp):
+            raise product_error(401, "temp_expired", "That temporary password has expired. Ask for a new one.")
+        if not body.new_password:
+            raise product_error(403, "password_change_required", "Choose a new password to continue.")
+        if body.new_password == body.password:
+            raise product_error(400, "same_password", "Choose a password that is different from the temporary one.")
+        user.password_hash = hash_password(body.new_password)
+        await temp_password.clear(session, user.id)
+        await session.commit()
     _set_session(response, user)
     if not await list_workspaces(session, user.id):  # an existing account that hasn't been brought over yet
         return SetupOut(user=UserOut(id=user_public_id(user.provider_id), email=user.email, name=await get_display_name(session, user.id)))

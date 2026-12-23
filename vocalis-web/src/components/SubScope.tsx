@@ -6,7 +6,7 @@ import { queryClient } from '@/lib/query'
 import { useData } from '@/store/data'
 import { useUI } from '@/store/ui'
 
-const freshStart = () => queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== 'me' }) // nothing from one account shows in the other
+const freshStart = () => queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== 'me' && q.queryKey[0] !== 'site-brand' }) // nothing from one account shows in the other
 
 /** Wraps an agent page opened from the main account with ?sub=<sub-account id>: every request on it goes to that sub-account,
  * while the sidebar and the rest of the app stay in the main account. Leaving the page puts everything back. */

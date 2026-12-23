@@ -12,6 +12,7 @@ class LoginBody(BaseModel):
     email: EmailStr
     password: str = Field(min_length=1, max_length=128)
     code: str | None = Field(default=None, max_length=8)  # six-digit code, when two-step sign-in is on
+    new_password: str | None = Field(default=None, min_length=8, max_length=128)  # replaces a temporary password
 
 
 class WorkspaceCreateBody(BaseModel):

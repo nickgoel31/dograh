@@ -6,7 +6,9 @@ import { EmptyState, PageHeader, StatCard, TableSkeleton } from '@/components/sh
 import { useMe } from '@/lib/useMe'
 import { ApiError } from '@/lib/api/http'
 import { resellerApi, type PayAccount, type PayProvider, type Reseller, type ResellerCustomer, type ResellerForm, type Slab } from '@/lib/api/reseller'
-import { money } from '@/lib/utils'
+import { cn, money } from '@/lib/utils'
+import { ArrowUpRight, BarChart3, Copy, CreditCard, Globe, Mail, Phone, Settings2, Users } from '@/components/icons'
+import { CompanyOverviewTab, type CompanyTab } from '@/components/company/Overview'
 import { BRAND } from '@/config/brand'
 import { CompanyOnboarding, SitePreview } from '@/components/CompanyOnboarding'
 import { ReceivePanel } from '@/components/ManualPay'
@@ -122,6 +124,33 @@ function Setup({ r, onDone }: { r: Reseller | null; onDone: () => void }) {
   )
 }
 
+/** A customer forgot their password: give them a temporary one. It is shown here once and kept nowhere. */
+function PasswordReset({ id }: { id: string }) {
+  const [given, setGiven] = React.useState<{ email: string; password: string; expires_at: string } | null>(null)
+  const [busy, setBusy] = React.useState(false)
+  const reset = async () => {
+    if (!window.confirm('Reset this customer\'s password? Their current password stops working straight away.')) return
+    setBusy(true)
+    try { setGiven(await resellerApi.resetPassword(id)) } catch (e) { say(e) } finally { setBusy(false) }
+  }
+  return (
+    <div className="rounded-xl border p-3">
+      <div className="text-sm font-medium">Forgot password</div>
+      {given ? (
+        <>
+          <p className="mt-1 text-[13px] text-soft">Send this to {given.email} now. You will not see it again.</p>
+          <div className="mt-2 flex items-center gap-2"><code className="num flex-1 select-all rounded-lg bg-muted px-3 py-2 text-base font-semibold">{given.password}</code>
+            <Button size="sm" variant="secondary" onClick={() => void navigator.clipboard.writeText(given.password).then(() => toast.success('Copied'))}><Copy size={14} />Copy</Button></div>
+          <p className="mt-2 text-xs text-soft">Works until {new Date(given.expires_at).toLocaleString()}. They must choose their own password when they sign in.</p>
+        </>
+      ) : (
+        <div className="mt-1 flex flex-wrap items-center justify-between gap-2"><p className="text-[13px] text-soft">Gives them a temporary password that lasts one day.</p>
+          <Button size="sm" variant="secondary" onClick={reset} disabled={busy}>{busy ? 'Resetting…' : 'Reset password'}</Button></div>
+      )}
+    </div>
+  )
+}
+
 /** Add or remove money or free minutes in one customer's wallet. */
 function WalletAdjust({ id, name, onClose }: { id: string; name: string; onClose: () => void }) {
   const qc = useQueryClient()
@@ -183,6 +212,7 @@ function ManageCustomer({ c, onClose, onWallet }: { c: ResellerCustomer; onClose
           <Field label="Their support number"><Input value={phone} onChange={(e) => setPhone(e.target.value)} /></Field>
         </div>
         <label className="flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-sm"><input type="checkbox" checked={paused} onChange={(e) => setPaused(e.target.checked)} />Pause this customer (no calls go out or come in)</label>
+        {!c.sub && <PasswordReset id={c.id} />}
         <div className="flex items-center justify-between gap-2">
           <Button variant="secondary" onClick={() => { onClose(); onWallet() }}>Adjust wallet and minutes</Button>
           <div className="flex gap-2"><Button variant="ghost" onClick={onClose}>Cancel</Button><Button variant="primary" onClick={go} disabled={busy}>{busy ? 'Saving…' : 'Save'}</Button></div>
@@ -203,22 +233,26 @@ function Customers() {
     if (!(v >= 0)) return toast.error('Enter a price per minute.')
     try { await resellerApi.setRate(id, v); toast.success('Price saved'); setRates((x) => { const { [id]: _g, ...rest } = x; return rest }); qc.invalidateQueries({ queryKey: ['reseller-customers'] }) } catch (e) { say(e) }
   }
+  const [find, setFind] = React.useState('')
   const d = q.data
+  const shown = (d?.customers ?? []).filter((c) => `${c.name} ${c.contact_email ?? ''} ${c.contact_phone ?? ''}`.toLowerCase().includes(find.trim().toLowerCase()))
   return (
     <div className="space-y-5">
       <div className="grid gap-4 sm:grid-cols-4">
         <StatCard label="Customers" value={d?.customers.length ?? 0} loading={q.isLoading} />
         <StatCard label="Minutes this month" value={Math.round(d?.totals.minutes ?? 0)} loading={q.isLoading} />
         <StatCard label="Billed to customers" value={money(d?.totals.revenue ?? 0)} loading={q.isLoading} />
-        <StatCard label="You keep" value={money(d?.totals.margin ?? 0)} hint={`Billed to customers minus what you pay ${BRAND} (₹${d?.wholesale_rate ?? 0} per minute).`} loading={q.isLoading} />
+        <StatCard label="You keep" value={money(d?.totals.margin ?? 0, 2)} hint={`Billed to customers minus what you pay ${BRAND} (₹${d?.wholesale_rate ?? 0} per minute).`} loading={q.isLoading} />
       </div>
+      <p className="text-[13px] text-soft">The figures here are for this calendar month.</p>
+      {!!d?.customers.length && <Input value={find} onChange={(e) => setFind(e.target.value)} placeholder="Search by name, email or phone" aria-label="Search customers" className="max-w-sm" />}
       <Card className="overflow-x-auto p-0">
         {q.isLoading ? <TableSkeleton rows={4} /> : !d?.customers.length ? <EmptyState emoji="🤝" title="No customers yet" text="When someone signs up on your web address, they show up here with their usage and your earnings." /> : (
           <table className="w-full text-sm">
-            <thead><tr className="border-b text-left text-xs uppercase tracking-wider text-soft"><th className="p-3">Customer</th><th className="p-3 text-right">Minutes</th><th className="p-3 text-right">Billed</th><th className="p-3 text-right">You keep</th><th className="p-3 text-right">Wallet</th><th className="p-3">Price / min</th><th className="p-3" /></tr></thead>
-            <tbody>{d.customers.map((c) => (
+            <thead><tr className="border-b text-left text-xs uppercase tracking-wider text-soft"><th className="p-3">Customer</th><th className="p-3">Can use</th><th className="p-3 text-right">Calls</th><th className="p-3 text-right">Minutes</th><th className="p-3 text-right">Billed</th><th className="p-3 text-right">Your cost</th><th className="p-3 text-right">You keep</th><th className="p-3 text-right">Wallet</th><th className="p-3">Price / min</th><th className="p-3" /></tr></thead>
+            <tbody>{shown.map((c) => (
               <tr key={c.id} className="border-b last:border-0">
-                <td className="p-3 font-medium">{c.name}{c.paused && <span className="ml-2 text-xs font-normal text-bad">paused</span>}{(c.contact_email || c.contact_phone) && <div className="text-xs font-normal text-soft">{[c.contact_email, c.contact_phone].filter(Boolean).join(" · ")}</div>}</td><td className="p-3 text-right">{c.minutes}</td><td className="p-3 text-right">{money(c.revenue)}</td><td className="p-3 text-right">{money(c.margin)}</td><td className="p-3 text-right">{money(c.balance)}</td>
+                <td className="p-3 font-medium">{c.name}{c.paused && <span className="ml-2 text-xs font-normal text-bad">paused</span>}{(c.contact_email || c.contact_phone) && <div className="text-xs font-normal text-soft">{[c.contact_email, c.contact_phone].filter(Boolean).join(" · ")}</div>}{c.joined && <div className="text-xs font-normal text-soft">Joined {new Date(c.joined).toLocaleDateString()}</div>}</td><td className="p-3 text-xs text-soft">{(c.products ?? ['voice', 'ivr']).map((x) => (x === 'ivr' ? 'IVR' : 'Voice')).join(' + ')}</td><td className="p-3 text-right">{c.calls}</td><td className="p-3 text-right">{c.minutes}</td><td className="p-3 text-right">{money(c.revenue, 2)}</td><td className="p-3 text-right text-soft">{money(c.cost, 2)}</td><td className="p-3 text-right">{money(c.margin, 2)}</td><td className="p-3 text-right">{money(c.balance)}</td>
                 <td className="p-3"><div className="flex items-center gap-2"><Input className="h-8 w-20" type="number" min={0} step="0.1" value={rates[c.id] ?? String(c.rate ?? '')} onChange={(e) => setRates((x) => ({ ...x, [c.id]: e.target.value }))} />{rates[c.id] != null && <Button size="sm" onClick={() => save(c.id)}>Save</Button>}</div></td>
                 <td className="p-3 text-right"><div className="flex justify-end gap-2"><Button size="sm" variant="secondary" onClick={() => setManage(c)}>Manage</Button><Button size="sm" variant="ghost" onClick={() => setAdjust({ id: c.id, name: c.name })}>Adjust wallet</Button></div></td>
               </tr>))}</tbody>
@@ -305,12 +339,42 @@ function Payments() {
   )
 }
 
+const TABS = [['overview', 'Overview', BarChart3], ['customers', 'Customers', Users], ['setup', 'Brand and prices', Settings2], ['payments', 'Payments', CreditCard]] as const
+
+/** Who the company is and where its site lives, shown above every tab. */
+function CompanyHeader({ r }: { r: Reseller }) {
+  const url = r.custom_domain ? `https://${r.custom_domain}` : null
+  const copy = () => { void navigator.clipboard.writeText(url!).then(() => toast.success('Link copied')) }
+  return (
+    <Card className="relative mb-6 overflow-hidden p-6">
+      <div className="pointer-events-none absolute -right-16 -top-24 h-64 w-64 rounded-full blur-3xl" style={{ background: r.primary_color || 'hsl(var(--accent))', opacity: 0.16 }} aria-hidden />
+      <div className="relative flex flex-wrap items-center gap-5">
+        {r.logo_url ? <img src={r.logo_url} alt="" className="h-16 w-16 rounded-2xl border bg-surface object-contain p-1.5" />
+          : <div className="grid h-16 w-16 place-items-center rounded-2xl text-2xl font-bold text-white" style={{ background: r.primary_color || '#2563eb' }}>{r.brand_name.trim()[0]?.toUpperCase()}</div>}
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="text-[28px] font-bold leading-tight tracking-[-0.03em]">{r.brand_name}</h1>
+            <Badge tone={r.status === 'active' ? 'green' : r.status === 'suspended' ? 'red' : 'orange'}>{r.status === 'active' ? 'Live' : r.status === 'suspended' ? 'Switched off' : 'Waiting for approval'}</Badge>
+          </div>
+          <p className="mt-1 text-sm text-soft">{r.tagline || `Your customers see your name, logo and colours, not ${BRAND}.`}</p>
+          <div className="mt-2.5 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-[13px] text-soft">
+            {url && <span className="flex items-center gap-1.5"><Globe size={13} />{r.custom_domain}<Badge tone={r.domain_ok ? 'green' : 'orange'}>{r.domain_ok ? 'Domain live' : 'Domain not live yet'}</Badge></span>}
+            {r.support_email && <span className="flex items-center gap-1.5"><Mail size={13} />{r.support_email}</span>}
+            {r.support_phone && <span className="flex items-center gap-1.5"><Phone size={13} />{r.support_phone}</span>}
+          </div>
+        </div>
+        {url && <div className="flex gap-2"><Button variant="secondary" onClick={copy}><Copy size={14} />Copy link</Button><a href={url} target="_blank" rel="noreferrer"><Button variant="primary">Visit your site<ArrowUpRight size={14} /></Button></a></div>}
+      </div>
+    </Card>
+  )
+}
+
 export function ResellerPage() {
   const me = useMe().data
   const qc = useQueryClient()
   const mine = me?.reseller
   const q = useQuery({ queryKey: ['reseller'], queryFn: resellerApi.get, enabled: !!mine, retry: false })
-  const [tab, setTab] = React.useState<'setup' | 'customers' | 'payments'>('setup')
+  const [tab, setTab] = React.useState<CompanyTab>('overview')
   const done = () => { qc.invalidateQueries({ queryKey: ['reseller'] }); qc.invalidateQueries({ queryKey: ['me'] }) }
   if (me?.current_workspace?.sub_account || (me?.branding?.reseller && !mine)) return <EmptyState emoji="🔒" title="Not available here" text="This is only for main accounts." />
   if (mine && q.isLoading) return <TableSkeleton rows={6} />
@@ -320,11 +384,18 @@ export function ResellerPage() {
   if (!mine) return <CompanyOnboarding onDone={done} />
   return (
     <div>
-      <PageHeader title={mine ? 'Your AI company' : 'Build your own AI voice company'} subtitle={mine ? `Your customers see your name, logo and colours, not ${BRAND}.` : `Set up your name, logo, colours, web address and prices in a few minutes. Your customers sign up on your site and you earn on every minute they use.`}
-        actions={r && <Badge tone={state === 'active' ? 'green' : state === 'suspended' ? 'red' : 'orange'}>{state === 'active' ? 'Live' : state === 'suspended' ? 'Switched off' : 'Waiting for approval'}</Badge>} />
+      {r ? <CompanyHeader r={r} /> : <PageHeader title="Your AI company" />}
       {state === 'pending' && <Card className="mb-5 border-amber-300/60 bg-amber-50/60 p-4 text-sm dark:bg-amber-950/20">Your company is created but not live yet. We check your business details first, then switch it on and tell you your wholesale price. Phone numbers also need KYC (company or GST, ID and address proof) before they can be used.</Card>}
-      {r && <div className="mb-5 flex gap-1 rounded-xl bg-muted p-1 text-sm sm:w-fit">{(['setup', 'customers', 'payments'] as const).map((t) => <button key={t} onClick={() => setTab(t)} className={`rounded-lg px-4 py-1.5 font-medium transition ${tab === t ? 'bg-surface shadow-sm' : 'text-soft'}`}>{t === 'setup' ? 'Brand and prices' : t === 'payments' ? 'Payments' : `Customers${r.customers ? ` (${r.customers})` : ''}`}</button>)}</div>}
-      {r && tab === 'customers' ? <Customers /> : r && tab === 'payments' ? <Payments /> : <Setup key={r?.slug ?? 'new'} r={r} onDone={done} />}
+      {r && (
+        <div className="mb-6 flex gap-1 overflow-x-auto rounded-2xl border bg-surface p-1.5 text-sm" role="tablist">
+          {TABS.map(([t, label, Icon]) => (
+            <button key={t} type="button" role="tab" aria-selected={tab === t} onClick={() => setTab(t)} className={cn('flex flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-xl px-4 py-2.5 font-medium transition', tab === t ? 'bg-accent-soft text-accent' : 'text-soft hover:text-ink')}>
+              <Icon size={15} />{label}{t === 'customers' && r.customers ? ` (${r.customers})` : ''}
+            </button>
+          ))}
+        </div>
+      )}
+      {r && tab === 'overview' ? <CompanyOverviewTab r={r} go={setTab} /> : r && tab === 'customers' ? <Customers /> : r && tab === 'payments' ? <Payments /> : <Setup key={r?.slug ?? 'new'} r={r} onDone={done} />}
     </div>
   )
 }

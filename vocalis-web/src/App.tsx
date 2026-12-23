@@ -106,7 +106,7 @@ function CacheReset() {
   const first = React.useRef(true)
   React.useEffect(() => {
     if (first.current) { first.current = false; return }
-    qc.removeQueries({ predicate: (q) => q.queryKey[0] !== 'me' })
+    qc.removeQueries({ predicate: (q) => q.queryKey[0] !== 'me' && q.queryKey[0] !== 'site-brand' }) // whose site this is doesn't change with the account
   }, [mode, workspaceId, qc])
   return null
 }

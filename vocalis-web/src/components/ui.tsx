@@ -11,7 +11,7 @@ import { cn } from '@/lib/utils'
 
 /* ---------- Button ---------- */
 const variants = {
-  primary: 'bg-ink text-surface hover:opacity-90',
+  primary: 'btn-primary bg-ink text-surface hover:opacity-90',
   secondary: 'bg-surface border border-line hover:bg-muted hover:border-soft/30',
   ghost: 'hover:bg-muted/80 text-soft hover:text-ink',
   danger: 'bg-bad text-white ring-1 ring-inset ring-white/15 hover:brightness-110',

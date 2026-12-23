@@ -50,6 +50,8 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: non
 
 /* Premium surfaces and helpers */
 .glass { background: hsl(var(--surface) / .72); backdrop-filter: saturate(170%) blur(16px); -webkit-backdrop-filter: saturate(170%) blur(16px); }
+/* A company's site paints its solid buttons in its own main colour. */
+html.brand-buttons .btn-primary { background-color: hsl(var(--accent)); color: hsl(var(--accent-fg)); }
 .brand-gradient { background-image: linear-gradient(135deg, hsl(var(--accent-2)) 0%, hsl(var(--accent)) 100%); }
 .brand-gradient-soft { background-image: linear-gradient(135deg, hsl(var(--accent-2) / .14), hsl(var(--accent) / .06)); }
 .gradient-text { background: linear-gradient(120deg, hsl(var(--accent-2)), hsl(var(--accent)) 55%, hsl(var(--ink))); -webkit-background-clip: text; background-clip: text; color: transparent; }

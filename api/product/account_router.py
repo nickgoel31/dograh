@@ -10,8 +10,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.db.models import UserModel
-from api.db.product_models import ProductAuthTokenModel, ProductUserProfileModel
-from api.product import emailer
+from api.db.product_models import ProductAuthTokenModel, ProductMembershipModel, ProductUserProfileModel, ProductWorkspaceModel
+from api.product import emailer, resellers, temp_password
 from api.product.deps import get_session, get_user_only
 from api.product.errors import product_error
 from api.product.router import _client_ip
@@ -64,19 +64,28 @@ async def send_verification(session: AsyncSession, mailer: emailer.Mailer, user:
                              emailer.wrap("Confirm your email", "<p>Press the button to confirm this email address.</p>", ("Confirm email", link)))
 
 
+async def _sub_account_only(session: AsyncSession, user_id: int) -> bool:
+    """True when every account this person can open is a sub-account."""
+    parents = (await session.scalars(select(ProductWorkspaceModel.parent_workspace_id).join(
+        ProductMembershipModel, ProductMembershipModel.workspace_id == ProductWorkspaceModel.id).where(ProductMembershipModel.user_id == user_id))).all()
+    return bool(parents) and all(p is not None for p in parents)
+
+
 @router.post("/forgot")
 async def forgot(body: ForgotBody, request: Request, session: AsyncSession = Depends(get_session), mailer: emailer.Mailer = Depends(emailer.get_mailer)):
     """Always answers the same, so nobody can find out which emails have accounts."""
     await rate_limit.enforce(f"pforgot:ip:{_client_ip(request)}", 10, 3600, "Too many attempts. Try again later.")
     await rate_limit.enforce(f"pforgot:{body.email.lower()}", 3, 3600, "Too many attempts. Try again later.")
     user = await session.scalar(select(UserModel).where(UserModel.email == body.email.lower()))
-    if user is not None and mailer.enabled:
+    site = await resellers.find_by_host(session, request.headers.get("x-forwarded-host") or request.headers.get("host"))
+    # A company's site and a sub-account's own sign-in are reset by the person who gave the account, never by an email from us.
+    if user is not None and mailer.enabled and site is None and not await _sub_account_only(session, user.id):
         token = await make_token(session, user.id, "reset", timedelta(hours=RESET_HOURS))
         link = f"{emailer.app_url()}/reset?token={token}"
         await session.commit()
         await mailer.send(user.email, "Reset your password", f"Reset your password: {link}\nThis link works once, for {RESET_HOURS} hour.",
                           emailer.wrap("Reset your password", f"<p>Press the button to choose a new password. The link works once and expires in {RESET_HOURS} hour. If you didn't ask for this, ignore this email.</p>", ("Choose a new password", link)))
-    return {"ok": True, "message": "If that email has an account, we've sent a link to reset the password."}
+    return {"ok": True, "message": "If that email has an account, we've sent a link to reset the password. Sub-account sign-ins get no link: ask your account admin."}
 
 
 @router.post("/reset")
@@ -86,9 +95,9 @@ async def reset(body: ResetBody, session: AsyncSession = Depends(get_session)):
         raise product_error(400, "link_expired", "That link has expired or was already used. Ask for a new one.")
     user = await session.get(UserModel, row.user_id)
     user.password_hash = hash_password(body.password)
+    await temp_password.clear(session, user.id)
     from sqlalchemy import select as _select
 
-    from api.db.product_models import ProductMembershipModel
     from api.product.notifications import notify
 
     for wid in (await session.scalars(_select(ProductMembershipModel.workspace_id).where(ProductMembershipModel.user_id == user.id))).all():

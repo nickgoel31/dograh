@@ -513,3 +513,104 @@ async def test_the_company_is_told_to_recharge_when_its_customer_pays_more_than_
         assert not await resellers.warn_if_short(s, cust)  # said once for the same amounts
         note = (await s.execute(select(product_models.ProductNotificationModel).where(product_models.ProductNotificationModel.kind == "company_low_balance"))).scalar_one()
         assert note.workspace_id == pid and "Add at least ₹567" in note.body  # 1000/6 minutes at 4 is 667, less the 100 it has
+
+
+async def test_the_company_page_shows_prices_costs_and_what_the_company_kept(client):
+    h, pub, _, _, _ = await _live_reseller(client)
+    h = _as(h, pub)
+    o = (await client.get("/product/reseller/overview?days=7", headers=h)).json()
+    assert len(o["by_day"]) == 7 and o["customers"]["total"] == 0 and o["totals"]["revenue"] == 0
+    assert o["pay"]["voice"]["rate"] > 0 and o["charge"]["voice"]["rate"] >= o["pay"]["voice"]["rate"]
+    assert o["pay"]["ivr"]["rate"] == 1.0 and o["charge"]["ivr"]["rate"] == 1.0
+    assert {p["product"] for p in o["by_product"]} == {"voice", "ivr"} and o["money_in"] == {"amount": 0, "count": 0, "waiting": 0}
+    assert (await client.get("/product/reseller/overview?days=400", headers=h)).status_code == 422
+
+
+async def test_profit_counts_voice_and_ivr_revenue_against_what_the_company_really_paid(client):
+    from datetime import UTC, datetime
+
+    h, pub, _, org, _ = await _live_reseller(client)
+    me = (await client.post("/product/auth/signup", json={"email": "cust@shop.com", "password": "password123", "name": "Cy"}, headers=SITE)).json()
+    async with client.session_factory() as s:
+        cust = (await s.execute(select(PW).where(PW.public_id == me["current_workspace"]["id"]))).scalar_one()
+        now = datetime.now(UTC)
+        menu = product_models.ProductIvrModel(workspace_id=cust.id, public_id="ivr_t2", name="Menu", status="live", flow={}, settings={})
+        s.add(menu)
+        await s.flush()
+        call = product_models.ProductIvrCallModel(ivr_id=menu.id, workspace_id=cust.id, org_id=cust.live_org_id, call_uuid="u-2", started_at=now, last_at=now,
+                                                  seconds=60, minutes=1.0, amount=3.0, billed=True)
+        s.add(call)
+        await s.flush()
+        s.add(models.WalletLedgerModel(organization_id=cust.live_org_id, entry_type="usage", billed_seconds=120, rate_snapshot=6.0, money_delta=-12.0, created_at=now))
+        s.add(models.WalletLedgerModel(organization_id=org, entry_type="wholesale", source_org_id=cust.live_org_id, billed_seconds=120, money_delta=-8.0, created_at=now))
+        s.add(models.WalletLedgerModel(organization_id=org, entry_type="adjustment", idempotency_key=f"ivrw:{call.id}", money_delta=-1.0, created_at=now))
+        await s.commit()
+    o = (await client.get("/product/reseller/overview?days=7", headers=_as(h, pub))).json()
+    assert o["totals"] == {"calls": 2, "minutes": 3.0, "revenue": 15.0, "cost": 9.0, "margin": 6.0}
+    assert [(p["product"], p["revenue"], p["cost"]) for p in o["by_product"]] == [("voice", 12.0, 8.0), ("ivr", 3.0, 1.0)]
+    assert o["by_day"][-1]["margin"] == 6.0 and o["top"][0]["margin"] == 6.0 and o["customers"]["active"] == 1
+    sheet = (await client.get("/product/reseller/customers", headers=_as(h, pub))).json()
+    assert sheet["totals"]["revenue"] == 15.0 and sheet["totals"]["cost"] == 9.0 and sheet["totals"]["margin"] == 6.0
+
+
+async def test_a_company_gives_its_customer_a_temporary_password_that_must_be_changed(client):
+    h, pub, _, _, _ = await _live_reseller(client)
+    me = (await client.post("/product/auth/signup", json={"email": "cust@shop.com", "password": "password123", "name": "Cy"}, headers=SITE)).json()
+    cust = me["current_workspace"]["id"]
+    out = await client.post(f"/product/reseller/customers/{cust}/reset-password", headers=_as(h, pub))
+    assert out.status_code == 200, out.text
+    temp = out.json()["password"]
+    client.cookies.clear()
+    login = lambda **kw: client.post("/product/auth/login", json={"email": "cust@shop.com", **kw}, headers=SITE)
+    assert (await login(password="password123")).status_code == 401  # the old one is gone
+    first = await login(password=temp)
+    assert first.status_code == 403 and first.json()["detail"]["code"] == "password_change_required" and not client.cookies
+    assert (await login(password=temp, new_password=temp)).json()["detail"]["code"] == "same_password"
+    assert (await login(password=temp, new_password="my-own-pass-9")).status_code == 200
+    client.cookies.clear()
+    assert (await login(password="my-own-pass-9")).status_code == 200
+    assert (await login(password=temp)).status_code == 401
+
+    async with client.session_factory() as s:  # nowhere is the temporary password kept
+        kept = (await s.execute(select(product_models.ProductAuthTokenModel))).scalars().all()
+        assert all(temp not in (k.token_hash or "") for k in kept)
+
+
+async def test_an_old_temporary_password_stops_working_and_others_cannot_be_reset(client):
+    from datetime import UTC, datetime, timedelta
+
+    h, pub, _, _, _ = await _live_reseller(client)
+    me = (await client.post("/product/auth/signup", json={"email": "cust@shop.com", "password": "password123", "name": "Cy"}, headers=SITE)).json()
+    cust = me["current_workspace"]["id"]
+    temp = (await client.post(f"/product/reseller/customers/{cust}/reset-password", headers=_as(h, pub))).json()["password"]
+    async with client.session_factory() as s:
+        row = (await s.execute(select(product_models.ProductAuthTokenModel).where(product_models.ProductAuthTokenModel.kind == "temppw"))).scalar_one()
+        row.expires_at = datetime.now(UTC) - timedelta(minutes=1)
+        await s.commit()
+    client.cookies.clear()
+    r = await client.post("/product/auth/login", json={"email": "cust@shop.com", "password": temp, "new_password": "my-own-pass-9"}, headers=SITE)
+    assert r.status_code == 401 and r.json()["detail"]["code"] == "temp_expired"
+    # someone who isn't this company's customer can't be touched
+    h2, pub2, _, _ = await _workspace(client, "stranger@x.com")
+    assert (await client.post(f"/product/reseller/customers/{pub2}/reset-password", headers=_as(h, pub))).status_code == 404
+    assert (await client.post(f"/product/reseller/customers/{cust}/reset-password", headers=_as(h2, pub2))).status_code == 404
+
+
+
+async def test_reset_is_only_for_a_customers_own_main_account(client):
+    h, pub, _, _, _ = await _live_reseller(client)
+    me = (await client.post("/product/auth/signup", json={"email": "cust@shop.com", "password": "password123", "name": "Cy"}, headers=SITE)).json()
+    cust = me["current_workspace"]["id"]
+    made = await client.post("/product/subaccounts", json={"name": "Branch"}, headers={"X-Workspace-Id": cust, **SITE})
+    client.cookies.clear()
+    assert made.status_code == 201, made.text
+    reset = lambda ws: client.post(f"/product/reseller/customers/{ws}/reset-password", headers=_as(h, pub))
+    assert (await reset(made.json()["id"])).json()["detail"]["code"] == "sub_account"
+    assert (await reset(cust)).status_code == 200  # having sub-accounts of their own doesn't stop the main account
+
+    async with client.session_factory() as s:  # the same person also belongs to an account that isn't this company's
+        user = (await s.execute(select(models.UserModel).where(models.UserModel.email == "cust@shop.com"))).scalar_one()
+        other = (await s.execute(select(product_models.ProductWorkspaceModel).where(product_models.ProductWorkspaceModel.reseller_workspace_id.is_(None)))).scalars().first()
+        s.add(product_models.ProductMembershipModel(workspace_id=other.id, user_id=user.id, role="member"))
+        await s.commit()
+    assert (await reset(cust)).json()["detail"]["code"] == "shared_account"

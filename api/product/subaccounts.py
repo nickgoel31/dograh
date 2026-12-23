@@ -275,6 +275,9 @@ async def set_login_password(session, ws: ProductWorkspaceModel, email: str, pas
     if not await _only_here(session, user.id, ws.id):
         raise product_error(400, "shared_account", "This person also uses other accounts, so only they can change their password.")
     user.password_hash = hash_password(password)
+    from api.product import temp_password
+
+    await temp_password.clear(session, user.id)
     await audit.record(session, ws.id, by_user_id, "sub_account.login_password", user.email)
 
 

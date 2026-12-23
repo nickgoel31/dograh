@@ -13,7 +13,7 @@ import re
 
 from sqlalchemy import func, select
 
-from api.db.models import OrganizationModel, WalletLedgerModel
+from api.db.models import OrganizationModel
 from api.db.product_models import ProductBillingSettingsModel, ProductMembershipModel, ProductResellerModel, ProductWorkspaceModel
 from api.product import billing as bl
 from api.product import config
@@ -352,17 +352,11 @@ async def warn_if_short(session, ws: ProductWorkspaceModel) -> bool:
     try:
         r = await session.get(ProductResellerModel, ws.reseller_workspace_id)
         company = await session.get(ProductWorkspaceModel, ws.reseller_workspace_id)
-        boss = await session.get(OrganizationModel, company.live_org_id, populate_existing=True)
-        price = await wholesale_rate(session, r)
-        held = need = 0.0
-        for w in await customers(session, r):
-            org = await session.get(OrganizationModel, w.live_org_id, populate_existing=True)
-            balance, rate = max(float(org.balance or 0.0), 0.0), float(org.billing_rate or r.default_rate or 0.0)
-            if rate > 0:
-                held += balance
-                need += balance / rate * price
-        have = float(boss.balance or 0.0)
-        if need <= have + 0.005 or boss.allow_overdraft:
+        from api.product.company_overview import credit_cover
+
+        cover = await credit_cover(session, r, await customers(session, r))
+        held, need, have = cover["held"], cover["need"], cover["balance"]
+        if need <= have + 0.005 or cover["overdraft"]:
             return False
         new = await notify(session, company.id, "company_low_balance", "Recharge your wallet: your customers have more credit than it covers",
                            f"Your customers hold ₹{held:,.0f} of calling credit. Those minutes will cost you about ₹{need:,.0f}, but your wallet has ₹{max(have, 0):,.0f}. "
@@ -378,27 +372,26 @@ async def earnings(session, r: ProductResellerModel, period: str | None = None) 
     """Each customer's calls, minutes, what they were charged and what the reseller keeps after the wholesale price, for a month (YYYY-MM)."""
     period = period or bl.current_period()
     start, end = bl.month_bounds(period)
+    from api.product import company_overview as ov  # it imports from this module
+
     wholesale = await wholesale_rate(session, r)
     rows, tot = [], {"calls": 0, "minutes": 0.0, "revenue": 0.0, "cost": 0.0}
     own = await session.get(ProductWorkspaceModel, r.workspace_id)
-    paid: dict[int, list[float]] = {}
-    for row in (await session.scalars(select(WalletLedgerModel).where(
-            WalletLedgerModel.organization_id == own.live_org_id, WalletLedgerModel.entry_type == "wholesale",
-            WalletLedgerModel.created_at >= start, WalletLedgerModel.created_at < end))).all():
-        if not (row.details or {}).get("refunded"):
-            paid.setdefault(row.source_org_id, []).append(-float(row.money_delta or 0.0))
-    for w in await customers(session, r):
-        entries = await bl.usage_entries(session, w.live_org_id, start, end)
+    subs = await customers(session, r)
+    sold = await ov.sales(session, subs, start, end)
+    spent = await ov.costs(session, own.live_org_id, start, end)
+    for w in subs:
+        entries = [x for x in sold if x["org"] == w.live_org_id]
         minutes = round(sum(e["minutes"] for e in entries), 2)
-        revenue = round(sum(e["value"] for e in entries), 2)
-        cost = round(sum(paid.get(w.live_org_id, [])), 2)  # what was really charged: the price can change with the company's steps
+        revenue = round(sum(e["revenue"] for e in entries), 2)
+        cost = round(sum(x["cost"] for x in spent if x["org"] == w.live_org_id), 2)  # what was really charged: the price can change with the company's steps
         s = await session.get(ProductBillingSettingsModel, w.id)
         org = await session.get(OrganizationModel, w.live_org_id)
         rows.append({"id": w.public_id, "name": w.name, "calls": len(entries), "minutes": minutes, "revenue": revenue, "cost": cost, "margin": round(revenue - cost, 2),
                      "rate": float(s.voice_rate) if s is not None and s.voice_rate is not None else (float(org.billing_rate) if org is not None and org.billing_rate else None),
                      "balance": round(float(org.balance or 0.0), 2) if org is not None else 0.0, "joined": w.created_at.isoformat() if w.created_at else None,
                      "contact_email": w.contact_email, "contact_phone": w.contact_phone,
-                     "products": [p for p in (w.products or []) if p in ("voice", "ivr")] or ["voice", "ivr"], "paused": bool(w.suspended)})
+                     "products": [p for p in (w.products or []) if p in ("voice", "ivr")] or ["voice", "ivr"], "paused": bool(w.suspended), "sub": w.parent_workspace_id is not None})
         tot["calls"] += len(entries); tot["minutes"] += minutes; tot["revenue"] += revenue; tot["cost"] += cost
     return {"period": period, "wholesale_rate": wholesale, "customers": rows,
             "totals": {"calls": tot["calls"], "minutes": round(tot["minutes"], 2), "revenue": round(tot["revenue"], 2), "cost": round(tot["cost"], 2), "margin": round(tot["revenue"] - tot["cost"], 2)}}

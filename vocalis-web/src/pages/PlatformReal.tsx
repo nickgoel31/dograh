@@ -16,7 +16,7 @@ import { platformApi as P, type Article, type Hook } from '@/lib/api/platform'
 import { API_URL, BASE } from '@/lib/api/env'
 import { useMe } from '@/lib/useMe'
 import { useAllowedProducts, useEnabledProducts, useSaveProducts } from '@/lib/useProducts'
-import { PLATFORMS } from '@/layout/Shell'
+import { PLATFORMS, companyLabel } from '@/layout/Shell'
 import { CHAT_LIVE } from '@/config/features'
 import { useData } from '@/store/data'
 import { useUI } from '@/store/ui'
@@ -209,12 +209,13 @@ function Security() {
   )
 }
 
-/** Which Swarvo products show in the sidebar. Turning one on later is one switch here. */
+/** Which products show in the sidebar. Turning one on later is one switch here. */
 function ProductChoices() {
   const allowed = useAllowedProducts()
   const enabled = useEnabledProducts()
   const save = useSaveProducts()
-  const shown = PLATFORMS.filter((x) => allowed.includes(x.id) && (x.id !== 'chat' || CHAT_LIVE))
+  const onCompany = !!useMe().data?.branding?.reseller
+  const shown = PLATFORMS.filter((x) => allowed.includes(x.id) && (x.id !== 'chat' || CHAT_LIVE)).map((x) => (onCompany ? { ...x, label: companyLabel(x.label) } : x))
   if (shown.length < 2) return null
   const toggle = (id: string, on: boolean) => {
     const next = on ? [...enabled, id] : enabled.filter((x) => x !== id)

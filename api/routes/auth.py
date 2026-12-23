@@ -123,6 +123,13 @@ async def signup(request: SignupRequest, http_request: Request):
     )
 
 
+async def _has_temporary_password(user_id: int) -> bool:
+    from api.product import temp_password
+
+    async with db_client.async_session() as session:
+        return await temp_password.pending(session, user_id) is not None
+
+
 @router.post("/login", response_model=AuthResponse)
 async def login(request: LoginRequest, http_request: Request):
     ip = _client_ip(http_request)
@@ -142,6 +149,9 @@ async def login(request: LoginRequest, http_request: Request):
     # Verify password
     if not verify_password(request.password, user.password_hash):
         raise HTTPException(status_code=401, detail="Invalid email or password")
+
+    if await _has_temporary_password(user.id):
+        raise HTTPException(status_code=401, detail="Sign in on the main sign-in page first to choose a new password.")
 
     # Create JWT token
     token = create_jwt_token(user.id, user.email, user.role, user.is_superuser)

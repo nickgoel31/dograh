@@ -161,6 +161,9 @@ async def change_password(body: PasswordBody, request: Request, base=Depends(get
         if not body.current or not verify_password(body.current, user.password_hash):
             raise product_error(400, "wrong_password", "Your current password isn't right.")
     user.password_hash = hash_password(body.new)
+    from api.product import temp_password
+
+    await temp_password.clear(session, user.id)
     await session.commit()
     p = await _profile(session, user)
     return _out(user, p)

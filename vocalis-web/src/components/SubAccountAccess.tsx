@@ -3,6 +3,7 @@ import { toast } from 'sonner'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button, Field, Input, Select } from '@/components/ui'
 import { http } from '@/lib/api/http'
+import { useMe } from '@/lib/useMe'
 
 export const PRODUCTS = [
   { id: 'voice', name: 'Voice Agents' }, { id: 'chat', name: 'Chat Agents' }, { id: 'ivr', name: 'Swarvo IVR' }, { id: 'api', name: 'Swarvo API' },
@@ -12,9 +13,11 @@ const say = (e: unknown) => toast.error(e instanceof Error ? e.message : 'Someth
 
 /** Tick boxes for the products a sub-account may use. At least one stays ticked. */
 export function ProductPicker({ value, onChange, disabled }: { value: string[]; onChange: (v: string[]) => void; disabled?: boolean }) {
+  const onCompany = !!useMe().data?.branding?.reseller
+  const list = onCompany ? PRODUCTS.filter((p) => p.id === 'voice' || p.id === 'ivr').map((p) => ({ ...p, name: p.name.replace(/^Swarvo /, '') })) : PRODUCTS
   return (
     <div className="grid gap-2 sm:grid-cols-2">
-      {PRODUCTS.map((p) => {
+      {list.map((p) => {
         const on = value.includes(p.id)
         return (
           <label key={p.id} className="flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-sm">

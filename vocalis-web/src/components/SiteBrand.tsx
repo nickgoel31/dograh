@@ -1,4 +1,5 @@
 import * as React from 'react'
+import { paintBrand } from '@/lib/brandColors'
 import { useQuery } from '@tanstack/react-query'
 import { resellerApi, type SiteBrand } from '@/lib/api/reseller'
 import { BRAND, TAGLINE } from '@/config/brand'
@@ -34,30 +35,12 @@ export function BrandMark({ size = 40, className }: { size?: number; className?:
   return <img src={`${import.meta.env.BASE_URL}swarvo-logo.webp`} alt="" style={box} className={cn('shrink-0 rounded-xl object-contain dark:invert', className)} />
 }
 
-function hsl(hex?: string | null): string | null {
-  const m = /^#([0-9a-f]{6})$/i.exec(hex ?? '')
-  if (!m) return null
-  const n = parseInt(m[1], 16), r = (n >> 16) / 255, g = ((n >> 8) & 255) / 255, b = (n & 255) / 255
-  const max = Math.max(r, g, b), min = Math.min(r, g, b), l = (max + min) / 2, d = max - min
-  let h = 0, s = 0
-  if (d) {
-    s = d / (1 - Math.abs(2 * l - 1))
-    h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4
-    h = Math.round(h * 60); if (h < 0) h += 360
-  }
-  return `${h} ${Math.round(s * 100)}% ${Math.round(l * 100)}%`
-}
-
 /** Paints a reseller's colours, title and icon on the page as soon as the site is known (the signed-in app keeps them via the account's own branding). */
 export function SiteBrandApplier() {
   const b = useSiteBrand()
   React.useEffect(() => {
     if (!b.reseller || !b.name) return
-    const root = document.documentElement
-    const c = hsl(b.primary)
-    if (c) { root.style.setProperty('--accent', c); root.style.setProperty('--accent-soft', c.replace(/\d+%$/, '94%')) }
-    const a = hsl(b.accent)
-    if (a) root.style.setProperty('--brand-accent', a)
+    paintBrand(b.primary, b.accent, document.documentElement.classList.contains('dark'), true)
     document.title = b.name
     // The browser tab shows the reseller's logo, or a plain initial in its colour, never the platform's icon.
     // Every icon link goes: the page ships two, and the browser would keep using whichever still points at the platform's.

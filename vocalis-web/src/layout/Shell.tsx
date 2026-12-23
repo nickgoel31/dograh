@@ -1,4 +1,5 @@
 import * as React from 'react'
+import { paintBrand } from '@/lib/brandColors'
 import { Glyph } from '@/components/Glyph'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { Command } from 'cmdk'
@@ -99,7 +100,7 @@ export const productOf = (path: string): 'voice' | 'chat' | 'api' | 'ivr' | null
 const bottom = [{ to: '/settings', label: 'Settings', icon: Settings }, { to: '/help', label: 'Help', icon: HelpCircle }]
 /** On a company's own site the customer only has Voice Agents and IVR, with no Swarvo name anywhere. Help shows the company's name and contacts. */
 const COMPANY_PRODUCTS = ['voice', 'ivr']
-const companyLabel = (label: string) => label.replace(/^Swarvo /, '')
+export const companyLabel = (label: string) => label.replace(/^Swarvo /, '')
 const demoWorkspaces = ['Sunrise Dental', 'GlowUp Salon']
 
 /** A small soft two-colour gradient tile, used for the organization, wallet and profile icons. */
@@ -119,17 +120,6 @@ export const Logo = ({ name, logo }: { name?: string | null; logo?: string | nul
       {src ? <img src={src} alt="" onError={() => setOwn(false)} className={cn("h-6 w-6 rounded-md object-contain", !logo && "dark:invert")} /> : <div className="brand-gradient flex h-8 w-8 items-center justify-center rounded-[10px] text-accent-fg shadow-glow"><Mic2 size={16} /></div>}{name || BRAND}
     </div>
   )
-}
-
-/** '#0b5c4c' -> '166 80% 20%' so the whole app can take the brand colour. */
-function hexToHsl(hex: string): string | null {
-  const m = /^#([0-9a-f]{6})$/i.exec(hex)
-  if (!m) return null
-  const n = parseInt(m[1], 16), r = (n >> 16) / 255, g = ((n >> 8) & 255) / 255, b = (n & 255) / 255
-  const max = Math.max(r, g, b), min = Math.min(r, g, b), l = (max + min) / 2, d = max - min
-  const s = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1))
-  const h = d === 0 ? 0 : max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4
-  return `${Math.round((h * 60 + 360) % 360)} ${Math.round(s * 100)}% ${Math.round(l * 100)}%`
 }
 
 function NavItem({ to, label, icon: Icon, collapsed, onClick }: (typeof main)[number] & { collapsed: boolean; onClick?: () => void }) {
@@ -160,7 +150,7 @@ function BalanceCard() {
     <div className="balance-card rounded-2xl p-4">
       <div className="text-[12.5px] text-white/65">Credit balance</div>
       <div className="num mt-1 text-[26px] font-bold leading-none tracking-tight">{money(w.balance)}</div>
-      <div className="mt-1.5 text-[12.5px] text-white/65">{w.low_balance ? 'Low balance, top up soon' : `About ${Math.floor(w.minutes_available).toLocaleString('en-IN')} minutes left`}</div>
+      <div className="mt-1.5 text-[12.5px] text-white/65">{w.low_balance ? 'Low balance, top up soon' : `About ${Math.floor(w.minutes_available).toLocaleString('en-IN')} voice agent minutes left (estimate)`}</div>
       <button onClick={() => nav('/billing')} className="mt-3.5 w-full rounded-xl bg-white py-2 text-[13.5px] font-semibold text-[#0d1124] transition hover:bg-white/90">Top up credit</button>
     </div>
   )
@@ -242,7 +232,8 @@ function Breadcrumbs() {
   const { pathname } = useLocation()
   const agents = useData((s) => s.agents)
   const parts = pathname.split('/').filter(Boolean)
-  const name = (p: string, i: number) => crumbNames[p] ?? (parts[0] === 'agents' ? agents.find((a) => a.id === p)?.name : p) ?? p
+  const onCompany = !!useMe().data?.branding?.reseller
+  const name = (p: string, i: number) => (onCompany && crumbNames[p] ? companyLabel(crumbNames[p]) : crumbNames[p] ?? (parts[0] === 'agents' ? agents.find((a) => a.id === p)?.name : p) ?? p)
   return (
     <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5 text-sm text-soft [&>*:not(:last-child)]:max-sm:hidden">
       <Link to="/" className="hover:text-ink"><BrandName /></Link>
@@ -305,7 +296,7 @@ function WalletChip() {
       <span className="flex flex-col items-start leading-none">
         <span className="num text-[13.5px] font-semibold tracking-tight">{money(w.balance)}</span>
         <span className="mt-[3px] flex items-center gap-1 text-[11px] text-soft">
-          {w.low_balance && <span className="h-1.5 w-1.5 rounded-full bg-warn" />}{w.low_balance ? 'Low balance' : `${Math.floor(w.minutes_available)} min left`}
+          {w.low_balance && <span className="h-1.5 w-1.5 rounded-full bg-warn" />}{w.low_balance ? 'Low balance' : <span className="whitespace-nowrap">~{Math.floor(w.minutes_available)} voice min</span>}
         </span>
       </span>
       <span className="ml-1 flex h-8 items-center gap-1 rounded-full bg-ink px-3 text-[12.5px] font-semibold text-surface"><Plus size={12} />Add</span>
@@ -468,11 +459,9 @@ export default function Shell() {
   React.useEffect(() => { document.documentElement.classList.toggle('dark', theme === 'dark') }, [theme])
   const brand = useMe().data?.branding
   React.useEffect(() => {
-    const root = document.documentElement
-    const hsl = brand?.color ? hexToHsl(brand.color) : null
-    if (hsl && theme !== 'dark') { root.style.setProperty('--accent', hsl); root.style.setProperty('--accent-soft', hsl.replace(/\d+%$/, '94%')) } else { root.style.removeProperty('--accent'); root.style.removeProperty('--accent-soft') }
+    paintBrand(brand?.color, brand?.accent, theme === 'dark', !!brand?.reseller)
     document.title = brand?.name || BRAND
-  }, [brand?.color, brand?.name, theme])
+  }, [brand?.color, brand?.accent, brand?.reseller, brand?.name, theme])
   // Switch platform only when the page isn't in the current platform's sidebar (so Numbers or Tools opened from IVR stay in IVR).
   React.useEffect(() => { const cur = useUI.getState().platform; if (inPlatform(cur, pathname)) return; const pl = platformOf(pathname); if (pl && pl !== cur) set({ platform: pl }) }, [pathname, set])
   const products = useMe().data?.current_workspace?.products

@@ -89,3 +89,16 @@ async def test_the_main_account_gives_a_sub_account_an_agent_and_sees_its_agents
     assert (await client.patch(f"/product/agents/{copy['id']}", json={"name": "Pune desk"}, headers=_as(h, sub))).json()["name"] == "Pune desk"
     # a sub-account can't do any of this to its parent
     assert (await client.post(f"/product/subaccounts/{pub}/agents", json={"agent_id": made["id"]}, headers=_as(h, sub))).status_code in (403, 404)
+
+
+async def test_a_sub_account_sign_in_gets_no_reset_email_its_admin_sets_the_password(client, monkeypatch):
+    from api.product import account_router as ar
+
+    monkeypatch.setattr(ar.rate_limit, "enforce", lambda *a, **k: __import__("asyncio").sleep(0))
+    h, pub, _, _, sub, _ = await _world(client)
+    await client.post(f"/product/subaccounts/{sub}/logins", json={"email": "branch@shop.com", "password": "branch-pass-1"}, headers=_as(h, pub))
+    client.mailer.sent.clear()
+    a = await client.post("/product/auth/forgot", json={"email": "branch@shop.com"})
+    assert a.status_code == 200 and not client.mailer.sent
+    b = await client.post("/product/auth/forgot", json={"email": "boss@x.com"})
+    assert a.json() == b.json() and [m for m in client.mailer.sent if "Reset" in m[1]]  # the main account still resets by email

@@ -11,14 +11,18 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
 from api.db.models import OrganizationModel, UserModel
-from api.db.product_models import ProductResellerModel, ProductWorkspaceModel
+from api.db.product_models import ProductMembershipModel, ProductResellerModel, ProductWorkspaceModel
 from api.product import audit
 from api.product import resellers as rs
 from api.product.admin_router import require_admin
 from api.product.deps import Ctx, get_session, require
 from api.product.errors import product_error
+from api.product import company_overview
+from api.product import temp_password
+from api.product.notifications import notify
 from api.product.payments import WalletGateway, get_wallet
 from api.product.roles import Perm
+from api.utils import rate_limit
 
 router = APIRouter(prefix="/product", tags=["resellers"])
 
@@ -168,6 +172,12 @@ async def customers(period: str | None = Query(default=None, pattern=r"^\d{4}-(0
     return await rs.earnings(ctx.session, await _mine(ctx), period)
 
 
+@router.get("/reseller/overview")
+async def overview(days: int = Query(default=30, ge=1, le=90), ctx: Ctx = Depends(require(Perm.BILLING_MANAGE))):
+    """The company's money at a glance: its wallet, its prices and what it pays us, and revenue, cost and profit over time."""
+    return await company_overview.overview(ctx.session, await _mine(ctx), days)
+
+
 @router.put("/reseller/customers/{public_id}/rate")
 async def customer_rate(public_id: str, body: RateIn, ctx: Ctx = Depends(require(Perm.BILLING_MANAGE))):
     r = await _mine(ctx)
@@ -246,6 +256,32 @@ async def manage_customer(public_id: str, body: ManageIn, ctx: Ctx = Depends(req
     await audit.record(ctx.session, ctx.workspace.id, ctx.user.id, "reseller.customer_manage", public_id, body.model_dump(exclude_none=True))
     await ctx.session.commit()
     return {"id": public_id, "products": sa.products_of(ws) if ws.products else ["voice", "ivr"], "paused": bool(ws.suspended)}
+
+
+@router.post("/reseller/customers/{public_id}/reset-password")
+async def reset_customer_password(public_id: str, ctx: Ctx = Depends(require(Perm.BILLING_MANAGE))):
+    """A company gives a customer who forgot their password a temporary one. It is answered once, never stored, lasts a day
+    and must be replaced at the next sign-in. Only for the owner of a customer's main account."""
+    await rate_limit.enforce(f"ptemppw:{ctx.workspace.id}", 20, 3600, "Too many password resets. Try again later.")
+    r = await _mine(ctx)
+    if r.status != "active":
+        raise product_error(403, "not_active", "Your company isn't switched on yet.")
+    ws = await rs.customer_of(ctx.session, r, public_id)
+    if ws is None:
+        raise product_error(404, "no_customer", "That customer isn't on your site.")
+    if ws.parent_workspace_id is not None:
+        raise product_error(400, "sub_account", "This is a sub-account. Its main account sets the password on the Sub-accounts page.")
+    user = await ctx.session.get(UserModel, ws.owner_user_id)
+    elsewhere = (await ctx.session.scalars(select(ProductWorkspaceModel.reseller_workspace_id).join(
+        ProductMembershipModel, ProductMembershipModel.workspace_id == ProductWorkspaceModel.id).where(ProductMembershipModel.user_id == ws.owner_user_id))).all()
+    # Never an account that reaches further than this company: that would open someone else's data to them.
+    if user is None or user.is_superuser or any(x != r.workspace_id for x in elsewhere):
+        raise product_error(400, "shared_account", "This person also uses other accounts, so their password can't be reset from here.")
+    password, until = await temp_password.issue(ctx.session, user)
+    await audit.record(ctx.session, ctx.workspace.id, ctx.user.id, "reseller.customer_password_reset", public_id, None)
+    await notify(ctx.session, ws.id, "security", "Your password was reset", f"{r.brand_name} set a temporary password on your account.", "/settings", f"temppw:{user.id}:{until:%Y%m%d%H%M%S}")
+    await ctx.session.commit()
+    return {"email": user.email, "password": password, "expires_at": until.isoformat()}
 
 
 @router.post("/reseller/customers/{public_id}/wallet")

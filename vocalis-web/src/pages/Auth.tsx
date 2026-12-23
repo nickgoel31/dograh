@@ -1,7 +1,7 @@
 import * as React from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { LucideIcon } from '@/components/icons'
-import { AlertCircle, ArrowLeft, ArrowRight, Check, Eye, EyeOff, Lock, Mail, Mic, ShieldCheck, User } from '@/components/icons'
+import { AlertCircle, ArrowLeft, ArrowRight, Check, Eye, EyeOff, Lock, Mail, Phone, Mic, ShieldCheck, User } from '@/components/icons'
 import { ApiError, authApi } from '@/lib/api'
 import { pixelsApi } from '@/lib/api/pixels'
 import { BRAND } from '@/config/brand'
@@ -49,6 +49,8 @@ export default function AuthPage() {
   const [f, setF] = React.useState({ name: '', email: '', password: '' })
   const [forgot, setForgot] = React.useState(false)
   const [sent, setSent] = React.useState<string | null>(null)
+  const [mustChange, setMustChange] = React.useState(false) // signed in with a temporary password: choose a real one first
+  const [fresh, setFresh] = React.useState({ a: '', b: '' })
   const [needCode, setNeedCode] = React.useState(false)
   const [code, setCode] = React.useState('')
   const [show, setShow] = React.useState(false)
@@ -68,9 +70,19 @@ export default function AuthPage() {
       await done()
     } catch (err) {
       if (err instanceof ApiError && err.code === 'two_factor_required') { setNeedCode(true); setError(null); return }
+      if (err instanceof ApiError && err.code === 'password_change_required') { setMustChange(true); setError(null); return }
       setNotEnabled(err instanceof ApiError && err.code === 'not_enabled')
       setError(err instanceof ApiError ? err.message : 'Something went wrong. Please try again.')
     } finally { setBusy(false) }
+  }
+  async function submitNew(e: React.FormEvent) {
+    e.preventDefault(); setError(null)
+    if (fresh.a !== fresh.b) return setError('The two passwords are not the same.')
+    setBusy(true)
+    try {
+      await authApi.login({ email: f.email, password: f.password, code: needCode ? code : undefined, new_password: fresh.a })
+      await done()
+    } catch (err) { setError(err instanceof ApiError ? err.message : 'Something went wrong. Please try again.') } finally { setBusy(false) }
   }
   async function submitDevice(e: React.FormEvent) {
     e.preventDefault(); setBusy(true); setError(null)
@@ -87,7 +99,8 @@ export default function AuthPage() {
     setBusy(true); setError(null)
     try { await authApi.google(credential); await done() } catch (err) { setError(err instanceof ApiError ? err.message : 'We could not sign you in with Google.') } finally { setBusy(false) }
   }
-  const onCompanySite = useSiteBrand().reseller // Google only trusts our own addresses, so a company's own domain signs in with email
+  const site = useSiteBrand()
+  const onCompanySite = site.reseller // Google only trusts our own addresses, so a company's own domain signs in with email
   const hasGoogle = !!cfg.data?.google_client_id && !onCompanySite
   const strength = Math.min(4, (f.password.length >= 8 ? 1 : 0) + (/[A-Z]/.test(f.password) ? 1 : 0) + (/\d/.test(f.password) ? 1 : 0) + (/[^A-Za-z0-9]/.test(f.password) ? 1 : 0))
   const err = error && (
@@ -117,9 +130,29 @@ export default function AuthPage() {
               <Button variant="primary" size="lg" className="h-12 w-full rounded-xl text-[15px]" disabled={busy || !dev.id.trim() || dev.code.replace(/[^A-Za-z0-9]/g, '').length < 8}>{busy ? 'Please wait…' : 'Continue'}{!busy && <ArrowRight size={16} />}</Button>
             </form>
             <button type="button" onClick={() => { setDeviceMode(false); setError(null) }} className="mt-6 inline-flex items-center gap-1.5 text-sm font-semibold text-accent hover:underline"><ArrowLeft size={14} />Back to sign in</button>
+          </>) : mustChange ? (<>
+            <h1 className="mt-12 text-[32px] font-extrabold leading-tight tracking-[-0.03em]">Choose a new password</h1>
+            <p className="mt-2 text-[15px] text-soft">You signed in with a temporary password. Set your own to continue.</p>
+            <form onSubmit={submitNew} className="mt-8 space-y-3.5">
+              <Field icon={Lock} type="password" placeholder="New password (8 characters or more)" value={fresh.a} onChange={(e) => setFresh({ ...fresh, a: e.target.value })} required minLength={8} autoComplete="new-password" />
+              <Field icon={Lock} type="password" placeholder="Type it again" value={fresh.b} onChange={(e) => setFresh({ ...fresh, b: e.target.value })} required minLength={8} autoComplete="new-password" />
+              {err}
+              <Button variant="primary" size="lg" className="h-12 w-full rounded-xl" disabled={busy}>{busy ? 'Please wait…' : 'Save and sign in'}</Button>
+            </form>
+            <button type="button" onClick={() => { setMustChange(false); setFresh({ a: '', b: '' }); setError(null) }} className="mt-6 inline-flex items-center gap-1.5 text-sm font-semibold text-accent hover:underline"><ArrowLeft size={14} />Back to sign in</button>
+          </>) : forgot && onCompanySite ? (<>
+            <h1 className="mt-12 text-[32px] font-extrabold leading-tight tracking-[-0.03em]">Forgot your password?</h1>
+            <p className="mt-2 text-[15px] text-soft">Ask {site.name || 'the person who gave you this account'} to reset it. You will get a temporary password, and choose your own when you sign in with it.</p>
+            <div className="mt-6 space-y-2.5">
+              {site.support_email && <a href={`mailto:${site.support_email}`} className="flex items-center gap-2.5 rounded-xl border px-4 py-3 text-sm font-medium hover:border-accent/50"><Mail size={16} className="text-accent" />{site.support_email}</a>}
+              {site.support_phone && <a href={`tel:${site.support_phone.replace(/\s/g, '')}`} className="flex items-center gap-2.5 rounded-xl border px-4 py-3 text-sm font-medium hover:border-accent/50"><Phone size={16} className="text-accent" />{site.support_phone}</a>}
+            </div>
+            <p className="mt-4 rounded-xl bg-muted px-4 py-3 text-sm text-soft">Signing in to a sub-account? Ask your account admin to set a new password for you.</p>
+            <button type="button" onClick={() => { setForgot(false); setError(null) }} className="mt-6 inline-flex items-center gap-1.5 text-sm font-semibold text-accent hover:underline"><ArrowLeft size={14} />Back to sign in</button>
           </>) : forgot ? (<>
             <h1 className="mt-12 text-[32px] font-extrabold leading-tight tracking-[-0.03em]">Forgot your password?</h1>
             <p className="mt-2 text-[15px] text-soft">Enter your email and we'll send you a link to choose a new one.</p>
+            <p className="mt-4 rounded-xl bg-muted px-4 py-3 text-sm text-soft">Signing in to a sub-account? Ask your account admin to set a new password for you. No link is sent for sub-accounts.</p>
             {sent ? <p className="mt-8 flex items-start gap-2 rounded-xl border border-accent/20 bg-accent-soft px-4 py-3 text-sm"><Check size={16} className="mt-0.5 shrink-0 text-accent" />{sent}</p> : (
               <form onSubmit={sendReset} className="mt-8 space-y-3.5">
                 <Field icon={Mail} type="email" placeholder="Email address" value={f.email} onChange={set('email')} required autoComplete="email" />
@@ -165,7 +198,7 @@ export default function AuthPage() {
       </div>
 
       <div className="relative hidden overflow-hidden rounded-3xl bg-[#04201c] lg:block lg:aspect-[8/9] lg:h-full lg:max-w-[52vw]">
-        <img src="/auth-image.png" alt="" className="absolute inset-0 h-full w-full object-cover" />
+        {onCompanySite ? <div className="brand-gradient absolute inset-0" /> : <img src="/auth-image.png" alt="" className="absolute inset-0 h-full w-full object-cover" />}
         <div className="pointer-events-none absolute inset-x-0 bottom-0 h-2/5 bg-gradient-to-t from-[#0b1020]/90 via-[#0b1020]/55 to-transparent" aria-hidden />
         <div className="absolute inset-x-0 bottom-0 p-8 text-white"><h2 className="text-[30px] font-extrabold leading-[1.1] tracking-[-0.03em] [text-shadow:0_2px_16px_rgba(0,0,0,.45)]">Your business, answered. Every call.</h2><p className="mt-2 text-[14px] leading-snug text-white/85 [text-shadow:0_1px_10px_rgba(0,0,0,.5)]">Build a voice agent in minutes, give it a phone number, and let it book and follow up while you work.</p></div>
       </div>

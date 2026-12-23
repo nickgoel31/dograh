@@ -7,7 +7,7 @@ import { Button, Chip, Field, Input, Textarea } from '@/components/ui'
 import { AgentAvatar } from '@/components/AgentAvatar'
 import { VoicePlayground } from '@/components/Playground'
 import { useBrandIdentity } from '@/components/SiteBrand'
-import { MeshBadge, PLATFORMS } from '@/layout/Shell'
+import { MeshBadge, PLATFORMS, companyLabel } from '@/layout/Shell'
 import { http } from '@/lib/api/http'
 import { API_URL, USE_MOCKS } from '@/lib/api/env'
 import { agentsApi, toAgent } from '@/lib/api/agents'
@@ -76,7 +76,8 @@ export default function OnboardingPage() {
   const audio = React.useRef<HTMLAudioElement | null>(null)
   const loaded = React.useRef(false)
 
-  const choices = PLATFORMS.filter((x) => allowed.includes(x.id) && (x.id !== 'chat' || CHAT_LIVE))
+  const onCompany = !!me?.branding?.reseller
+  const choices = PLATFORMS.filter((x) => allowed.includes(x.id) && (x.id !== 'chat' || CHAT_LIVE)).map((x) => (onCompany ? { ...x, label: companyLabel(x.label) } : x))
   React.useEffect(() => { if (choices.length && !choices.some((c) => picked.includes(c.id))) setPicked([choices[0].id]) /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [choices.length])
 
   const welcome = useQuery({ queryKey: ['welcome'], queryFn: () => http<{ bonus: number; currency: string; minutes_available: number }>('/billing/welcome'), enabled: !USE_MOCKS && !!userId, staleTime: Infinity })
