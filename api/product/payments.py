@@ -98,6 +98,10 @@ class WalletGateway(Protocol):
         """Use up `minutes`: free minutes first, then money at `rate`. Returns the money taken."""
         ...
 
+    async def debit(self, org_id: int, amount: float, description: str, key: str) -> None:
+        """Take money for something provided. The balance may go below zero. Safe to repeat with the same key."""
+        ...
+
     async def remove_minutes(self, org_id: int, minutes: float, description: str) -> None:
         """Take free minutes away (a correction). Raises WalletError when there are not enough."""
         ...
@@ -134,6 +138,12 @@ class CoreWallet:
         if await shared_owner(org_id):
             raise SharedWalletError("This account uses its parent's wallet.")
         await wallet_service.credit_money(org_id, amount, description=description, idempotency_key=key)
+
+    async def debit(self, org_id, amount, description, key):
+        from api.services.billing import wallet_service
+
+        org_id = await shared_owner(org_id) or org_id  # a sub-account spends its parent's wallet
+        await wallet_service.credit_money(org_id, -amount, description=description, idempotency_key=key)
 
     async def grant_minutes(self, org_id, minutes, description, key):
         from api.services.billing import wallet_service

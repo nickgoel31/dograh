@@ -101,6 +101,11 @@ function BuyDialog({ open, onClose, onBought, onKyc }: { open: boolean; onClose:
           {kyc.data?.status !== 'approved' && <Button size="sm" onClick={onKyc}>{kyc.data?.status === 'submitted' ? 'Update details' : kyc.data?.status === 'rejected' ? 'Fix and resend' : 'Verify identity'}</Button>}
         </div>
       )}
+      {needsKycNow && !!kyc.data?.rent_own && (
+        <p className="mt-3 text-[13px] text-soft">Rent is taken from your wallet when you buy a number and every month after: {kyc.data.status === 'approved'
+          ? <b className="num text-ink">{money(kyc.data.shared ? kyc.data.rent_individual ?? kyc.data.rent_own : kyc.data.rent_own)} a month</b>
+          : <><b className="num text-ink">{money(kyc.data.rent_own)}</b> a month with your business verification{kyc.data.rent_individual ? <>, <b className="num text-ink">{money(kyc.data.rent_individual)}</b> for individuals</> : ''}</>}.</p>
+      )}
       <div className="mt-4 space-y-2">
         {offers === null ? <p className="text-sm text-soft">Looking for numbers…</p> : offers.length === 0 ? <p className="text-sm text-soft">No numbers found. Try another type or country.</p> :
           offers.map((o) => {
@@ -110,7 +115,7 @@ function BuyDialog({ open, onClose, onBought, onKyc }: { open: boolean; onClose:
                 <div className="min-w-0">
                   <div className="num text-[15px] font-semibold">{o.number}<span className="ml-2 text-xs font-normal text-soft">{o.region}</span></div>
                   <div className="mt-1 flex flex-wrap gap-x-4 gap-y-0.5 text-[12.5px] text-soft">
-                    <span><b className="num text-ink">{o.monthly > 0 ? `${money(o.monthly)}` : 'Rent set by your plan'}</b>{o.monthly > 0 ? ' / month rent' : ''}</span>
+                    <span><b className="num text-ink">{o.monthly > 0 ? `${money(o.monthly)}` : 'Rent set by your plan'}</b>{o.monthly > 0 ? ' / month rent' : ''}{o.kyc_required && kyc.data?.status !== 'approved' && !!kyc.data?.rent_individual && <> ({money(kyc.data.rent_individual)} for individuals)</>}</span>
                     <span><b className="num text-ink">{money(o.per_minute)}</b> / minute for calls</span>
                     <span>billed per minute, rounded up</span>
                   </div>
@@ -152,7 +157,7 @@ function SettingsDialog({ n, agents, onClose, onSaved }: { n: N; agents: { id: s
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()} side title={n.number} description="Settings for this number">
       <div className="space-y-6">
-        <Field label="Incoming calls: who answers this number"><Select value={agent} onChange={(e) => setAgent(e.target.value)}><option value="">Nobody yet</option><optgroup label="AI voice agents">{agents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</optgroup>{!!menus.data?.length && <optgroup label="Phone menus (Swarvo IVR)">{menus.data.map((m) => <option key={m.id} value={`ivr:${m.id}`}>{m.name}{m.status !== 'live' ? ' (not live yet)' : ''}</option>)}</optgroup>}</Select>
+        <Field label="Incoming calls: who answers this number"><Select value={agent} onChange={(e) => setAgent(e.target.value)}><option value="">Nobody yet</option><optgroup label="AI voice agents">{agents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</optgroup>{!!menus.data?.length && <optgroup label="Phone menus (IVR)">{menus.data.map((m) => <option key={m.id} value={`ivr:${m.id}`}>{m.name}{m.status !== 'live' ? ' (not live yet)' : ''}</option>)}</optgroup>}</Select>
           <p className="mt-1 text-xs text-soft">Only one agent or one menu can answer this number.</p></Field>
         <div className="rounded-xl border bg-muted/40 p-3 text-[13px]">
           <div className="font-medium">Outgoing calls</div>

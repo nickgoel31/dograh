@@ -338,6 +338,12 @@ class FakeWallet:
             self.keys.add(key)
             self.balance += amount
 
+    async def debit(self, org_id, amount, description, key):
+        if key not in self.keys:
+            self.keys.add(key)
+            self.balance -= amount
+            self.debits = [*getattr(self, "debits", []), (org_id, amount)]
+
     async def grant_minutes(self, org_id, minutes, description, key):
         if key not in self.keys:
             self.keys.add(key)

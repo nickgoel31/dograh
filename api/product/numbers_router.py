@@ -1,7 +1,9 @@
 """Phone numbers: find, buy, point at an agent, set opening hours and a fallback."""
 
+import logging
 import os
 import re
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
@@ -14,8 +16,10 @@ from api.product import number_providers as providers
 from api.product.deps import Ctx, get_ctx, require
 from api.product.errors import product_error
 from api.product.ids import decode_id, encode_id
+from api.product.payments import WalletGateway, get_wallet
 from api.product.roles import Perm
 
+log = logging.getLogger(__name__)
 router = APIRouter(prefix="/product/numbers", tags=["numbers"])
 
 _E164 = re.compile(r"^\+[1-9]\d{6,14}$")
@@ -180,11 +184,16 @@ async def available(
     from api.product import config, kyc_router, rates
 
     per_min = await rates.workspace_rate(ctx.session, ctx.workspace)
-    return [OfferOut(number=o.number, region=o.region, monthly=_monthly(kind), currency=config.CURRENCY, per_minute=per_min, kyc_required=ctx.environment == "live" and kyc_router.needed_for(o.number)) for o in found]
+    from api.product import number_rent
+
+    shared = None  # Indian live numbers: rent depends on whose verification they are bought under
+    if ctx.environment == "live" and _provider(ctx).name != "sandbox":
+        shared = kyc_router.is_shared(await kyc_router.get_row(ctx.session, ctx.workspace.id))
+    return [OfferOut(number=o.number, region=o.region, monthly=number_rent.rent_for(kind, o.number, shared) if shared is not None and kyc_router.needed_for(o.number) else _monthly(kind), currency=config.CURRENCY, per_minute=per_min, kyc_required=ctx.environment == "live" and kyc_router.needed_for(o.number)) for o in found]
 
 
 @router.post("", response_model=NumberOut, status_code=201)
-async def buy(body: BuyBody, ctx: Ctx = Depends(require(Perm.BILLING_MANAGE))):
+async def buy(body: BuyBody, ctx: Ctx = Depends(require(Perm.BILLING_MANAGE)), wallet: WalletGateway = Depends(get_wallet)):
     from api.constants import BACKEND_API_ENDPOINT
     from api.utils.telephony_address import normalize_telephony_address
 
@@ -201,10 +210,24 @@ async def buy(body: BuyBody, ctx: Ctx = Depends(require(Perm.BILLING_MANAGE))):
         TelephonyPhoneNumberModel.organization_id == ctx.org_id, TelephonyPhoneNumberModel.address_normalized == canonical))
     if taken:
         raise product_error(409, "already_yours", "You already have that number.")
-    pid = None
-    if prov.name == "plivo" and kyc_router.needed_for(body.number):  # Plivo ties an Indian number to the approved verification as it is bought
+    from api.product import number_rent
+
+    pid, rent, shared = None, 0.0, False
+    if ctx.environment == "live" and prov.name != "sandbox" and kyc_router.needed_for(body.number):
         krow = await kyc_router.get_row(ctx.session, ctx.workspace.id)
-        pid = (krow.data or {}).get("plivo_id") if krow and krow.status == "approved" else None
+        shared = kyc_router.is_shared(krow)
+        if shared and not kyc_router.shared_id():
+            raise product_error(403, "kyc_required", "Please verify your identity again before buying a number.")
+        if shared and number_rent.toll_free(body.kind, body.number):
+            raise product_error(409, "local_only", "An individual account can hold a local number only.")
+        if shared:  # they are on our verification, so one number each
+            held = (await ctx.session.scalars(select(TelephonyPhoneNumberModel).where(TelephonyPhoneNumberModel.organization_id == ctx.org_id))).all()
+            if any((x.extra_metadata or {}).get("shared_kyc") for x in held):
+                raise product_error(409, "one_number", "An individual account can hold one number. Release it first to choose another.")
+        rent = number_rent.rent_for(body.kind, body.number, shared)
+        await number_rent.check_can_pay(ctx.session, ctx.workspace, wallet, rent)
+        if prov.name == "plivo":  # Plivo ties an Indian number to an approved verification as it is bought
+            pid = kyc_router.shared_id() if shared else ((krow.data or {}).get("plivo_id") if krow and krow.status == "approved" else None)
     try:
         hook = f"{BACKEND_API_ENDPOINT}/api/v1/telephony/inbound/run"
         ref = await (prov.purchase(body.number, hook, compliance_id=pid) if pid else prov.purchase(body.number, hook))
@@ -217,7 +240,8 @@ async def buy(body: BuyBody, ctx: Ctx = Depends(require(Perm.BILLING_MANAGE))):
             address_normalized=n.canonical, address_type=n.address_type, country_code=n.country_code,
             is_active=True, extra_metadata={
                 "kind": body.kind, "provider_ref": ref, "sandbox": prov.name == "sandbox",
-                "monthly": _monthly(body.kind) if prov.name != "sandbox" else 0.0, "reputation": "unknown"},
+                "monthly": rent or (_monthly(body.kind) if prov.name != "sandbox" else 0.0), "reputation": "unknown",
+                **({"rent_next": datetime.now(UTC).isoformat(), "rent_day": datetime.now(UTC).day} if rent else {}), **({"shared_kyc": True} if shared else {})},
         )
         ctx.session.add(row)
         await ctx.session.commit()
@@ -227,6 +251,11 @@ async def buy(body: BuyBody, ctx: Ctx = Depends(require(Perm.BILLING_MANAGE))):
             await prov.release(ref)  # don't leave a paid number nobody owns
         finally:
             raise product_error(500, "save_failed", "We bought the number but couldn't save it. We've released it; please try again.")
+    try:
+        await number_rent.take_due(ctx.session, wallet, row)  # the first month, now
+    except Exception:  # noqa: BLE001 - the number is theirs; the scheduled job takes the rent on its next run
+        log.exception("first month's rent failed for number %s", row.id)
+        await ctx.session.rollback()
     return _out(row, await _agents_by_workflow(ctx))
 
 

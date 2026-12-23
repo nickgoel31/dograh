@@ -152,11 +152,11 @@ async def _voice_discounts(ctx: Ctx) -> list[dict]:
 async def price_list(ctx: Ctx = Depends(get_ctx)):
     """The public price list, for the pricing page. Any member may see it."""
     from api.product import pricing
-    from api.product.numbers_router import _monthly
+    from api.product import number_rent
 
     return PriceOut(
         currency=config.CURRENCY, slabs=[{"up_to": a, "rate": b} for a, b in pricing.slabs()], contact_sales_above=pricing.slabs()[-1][0],
-        number_monthly_local=_monthly("local"), number_monthly_toll_free=_monthly("toll_free"),
+        number_monthly_local=number_rent.price(False), number_monthly_toll_free=number_rent.rent_for("toll_free", "", False),
         signup_bonus=bl.signup_bonus(), bonus_left=await bl.bonus_left(ctx.session), voice_discounts=await _voice_discounts(ctx),
     )
 

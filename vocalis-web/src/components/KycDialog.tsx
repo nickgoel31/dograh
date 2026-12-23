@@ -5,7 +5,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Badge, Button, Dialog, Field, Input, Select } from './ui'
 import { http } from '@/lib/api/http'
 
-export type Kyc = { required_for: string[]; status: 'none' | 'submitted' | 'approved' | 'rejected'; note?: string | null; data: Record<string, string>; documents: { kind: string; label: string; name: string }[]; submitted_at?: string | null; auto?: boolean }
+export type Kyc = { required_for: string[]; status: 'none' | 'submitted' | 'approved' | 'rejected'; note?: string | null; data: Record<string, string>; documents: { kind: string; label: string; name: string }[]; submitted_at?: string | null; auto?: boolean; rent_own?: number; rent_individual?: number | null; shared?: boolean }
 
 export const useKyc = (enabled = true) => useQuery({ queryKey: ['kyc'], queryFn: () => http<Kyc>('/kyc'), enabled })
 
@@ -26,22 +26,23 @@ export function KycDialog({ open, onClose }: { open: boolean; onClose: () => voi
   const have = new Set((k.data?.documents ?? []).map((d) => d.kind))
   const locked = k.data?.status === 'approved'
   // What the phone company wants for this kind of customer, asked fresh each time (it can change)
-  const req = useQuery({ queryKey: ['kyc-req', f.business_type], queryFn: () => http<{ documents: Need[]; auto: boolean }>(`/kyc/requirements?business_type=${f.business_type}`), enabled: open, staleTime: 600000 })
+  const req = useQuery({ queryKey: ['kyc-req', f.business_type], queryFn: () => http<{ documents: Need[]; auto: boolean; instant?: boolean; rent?: number }>(`/kyc/requirements?business_type=${f.business_type}`), enabled: open, staleTime: 600000 })
   const must = new Set((req.data?.documents ?? []).filter((d) => d.required).map((d) => d.kind))
   const auto = !!req.data?.auto
-  const shown = DOCS.filter(([kind]) => !auto || must.has(kind) || have.has(kind) || (req.data?.documents ?? []).some((d) => d.kind === kind))
+  const instant = !!req.data?.instant // approved as soon as it is sent
+  const shown = DOCS.filter(([kind]) => !(auto || instant) || must.has(kind) || have.has(kind) || (req.data?.documents ?? []).some((d) => d.kind === kind))
   const need = !req.data || [...must].some((kind) => !(files[kind] || have.has(kind))) || (must.has('gst') && !(f.gstin ?? '').trim())
-    || ['business_name', 'contact_name', 'contact_email', 'contact_phone', 'address', 'city', 'state', 'postal_code'].some((x) => !(f[x] ?? '').trim()) || (!auto && !(f.pan ?? '').trim() && !k.data?.data?.pan)
+    || ['business_name', 'contact_name', 'contact_email', 'contact_phone', 'address', 'city', 'state', 'postal_code'].some((x) => !(f[x] ?? '').trim()) || ((!auto || instant) && !(f.pan ?? '').trim() && !k.data?.data?.pan)
   const send = async () => {
     setBusy(true)
     try {
       const documents = await Promise.all(Object.entries(files).filter(([, v]) => v).map(async ([kind, file]) => ({ kind, name: file!.name, mime: file!.type, data_b64: await toB64(file!) })))
       await http('/kyc', { method: 'PUT', json: { ...f, gstin: f.gstin || null, documents } })
-      toast.success('Sent! We will review it and let you know.'); qc.invalidateQueries({ queryKey: ['kyc'] }); onClose()
+      toast.success(instant ? 'Verified. You can buy a number now.' : 'Sent! We will review it and let you know.'); qc.invalidateQueries({ queryKey: ['kyc'] }); onClose()
     } catch (e) { toast.error(e instanceof Error ? e.message : 'We could not send that.') } finally { setBusy(false) }
   }
   return (
-    <Dialog open={open} onOpenChange={(o) => !o && onClose()} wide title="Verify your identity" description="Phone companies require this before numbers in India can be switched on. We send it to the phone company for you and show the answer here, often within minutes.">
+    <Dialog open={open} onOpenChange={(o) => !o && onClose()} wide title="Verify your identity" description={instant ? 'Phone companies require your details before a number in India can be switched on. Individuals are verified straight away.' : 'Phone companies require this before numbers in India can be switched on. We send it to the phone company for you and show the answer here, often within minutes.'}>
       <div className="space-y-4">
         {k.data?.status === 'approved' && <p className="flex items-center gap-2 rounded-xl border border-ok/25 bg-ok/10 px-4 py-3 text-sm text-ok"><ShieldCheck size={16} />You're verified. You can buy numbers.</p>}
         {k.data?.status === 'submitted' && <p className="rounded-xl border border-warn/25 bg-warn/10 px-4 py-3 text-sm text-warn">Under review. You can send updated details below if something was wrong.</p>}
@@ -60,6 +61,7 @@ export function KycDialog({ open, onClose }: { open: boolean; onClose: () => voi
           <Field label="State"><Input value={f.state ?? ''} disabled={locked} onChange={set('state')} /></Field>
           <Field label="PIN code"><Input value={f.postal_code ?? ''} disabled={locked} onChange={set('postal_code')} /></Field>
         </div>
+        {!!req.data?.rent && <p className="rounded-xl bg-muted px-4 py-3 text-sm">A number costs <b className="num">₹{req.data.rent}</b> a month, taken from your wallet when you buy it and every month after.</p>}
         <div className="space-y-2">
           <div className="text-[13px] font-medium">Documents (PDF, JPG or PNG, up to 2.5 MB each)</div>
           {auto && <p className="text-xs text-soft">The business name must match your documents exactly. Use current copies from the government portal.</p>}
@@ -72,7 +74,7 @@ export function KycDialog({ open, onClose }: { open: boolean; onClose: () => voi
             </label>
           ) })}
         </div>
-        <Button variant="primary" className="w-full" disabled={locked || busy || need} onClick={send}>{busy ? 'Sending…' : k.data?.status === 'none' || !k.data ? 'Send for review' : 'Send again'}</Button>
+        <Button variant="primary" className="w-full" disabled={locked || busy || need} onClick={send}>{busy ? 'Sending…' : instant ? 'Verify me' : k.data?.status === 'none' || !k.data ? 'Send for review' : 'Send again'}</Button>
         <p className="text-xs text-soft">Your documents are used only to verify you with the phone company and are never shown to other customers.</p>
       </div>
     </Dialog>

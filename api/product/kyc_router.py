@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from api.db.product_models import ProductKycModel, ProductWorkspaceModel
-from api.product import audit, emailer, plivo_kyc
+from api.product import audit, emailer, number_rent, plivo_kyc
 from api.product.deps import Ctx, get_ctx, get_session, require
 from api.product.errors import product_error
 from api.product.notifications import notify
@@ -37,6 +37,25 @@ def prefixes() -> list[str]:
     """Number prefixes that need KYC. Set PRODUCT_KYC_PREFIXES to change (comma separated), or to 'none' to turn KYC off."""
     raw = os.getenv("PRODUCT_KYC_PREFIXES", "+91").strip()
     return [] if raw.lower() == "none" else [p.strip() for p in raw.split(",") if p.strip()]
+
+
+def shared_id() -> str | None:
+    """The platform's own accepted Plivo application. While it is set, individuals are approved at once and their numbers
+    are bought under it. Off when empty."""
+    return os.getenv("PRODUCT_KYC_SHARED_ID", "").strip() or None
+
+
+def covered(business_type: str) -> bool:
+    return bool(shared_id()) and plivo_kyc.user_type(business_type) == "individual"
+
+
+def instant_for(row: ProductKycModel | None, business_type: str) -> bool:
+    """Approved as soon as it is sent. Not for an account you have turned down: that one waits for you."""
+    return covered(business_type) and not (row and (row.data or {}).get("no_instant"))
+
+
+def is_shared(row: ProductKycModel | None) -> bool:
+    return bool(row and row.status == "approved" and (row.data or {}).get("shared_kyc"))
 
 
 def needed_for(number: str) -> bool:
@@ -83,6 +102,9 @@ class KycOut(BaseModel):
     documents: list[dict] = []
     submitted_at: str | None = None
     auto: bool = False  # the carrier checks it automatically (business papers are then required)
+    rent_own: float = 0.0  # a month, for a number on your own verification
+    rent_individual: float | None = None  # a month for individuals, when they are covered by ours
+    shared: bool = False  # this account is covered by ours
 
 
 def _mask(pan: str) -> str:
@@ -90,19 +112,22 @@ def _mask(pan: str) -> str:
 
 
 def _view(row: ProductKycModel | None) -> KycOut:
+    rents = {"rent_own": number_rent.price(False), "rent_individual": number_rent.price(True) if shared_id() else None}
     if row is None:
-        return KycOut(required_for=prefixes(), status="none", auto=plivo_kyc.enabled())
-    d = {k: v for k, v in (row.data or {}).items() if k not in ("plivo_id", "auto_error", "checked_at")}
+        return KycOut(required_for=prefixes(), status="none", auto=plivo_kyc.enabled(), **rents)
+    d = {k: v for k, v in (row.data or {}).items() if k not in ("plivo_id", "auto_error", "checked_at", "shared_kyc", "no_instant")}
     return KycOut(required_for=prefixes(), status=row.status, note=row.note, data={**d, "pan": _mask(d.get("pan", ""))},
                   documents=[{"kind": x["kind"], "label": DOC_KINDS.get(x["kind"], x["kind"]), "name": x["name"]} for x in row.docs or []],
-                  submitted_at=row.submitted_at.isoformat() if row.submitted_at else None, auto=plivo_kyc.enabled())
+                  submitted_at=row.submitted_at.isoformat() if row.submitted_at else None, auto=plivo_kyc.enabled(), shared=is_shared(row), **rents)
 
 
 LEGACY = [{"kind": "pan", "name": DOC_KINDS["pan"], "required": True}, {"kind": "address_proof", "name": DOC_KINDS["address_proof"], "required": True}]
 
 
-async def needed(comp, business_type: str) -> list[dict]:
+async def needed(comp, business_type: str, instant: bool = False) -> list[dict]:
     """Which documents to ask for: what Plivo says it needs right now, or PAN and address proof when a person reviews instead."""
+    if instant:
+        return [{"kind": "pan", "name": DOC_KINDS["pan"], "required": True}]
     if comp is None:
         return LEGACY
     try:
@@ -118,7 +143,9 @@ async def requirements(business_type: str = "company", ctx: Ctx = Depends(get_ct
     """The documents the form marks as required for this kind of customer."""
     if business_type not in TYPES:
         raise product_error(400, "bad_type", "Choose the kind of business.")
-    return {"documents": [{**d, "label": DOC_KINDS.get(d["kind"], d["name"])} for d in await needed(comp, business_type)], "auto": comp is not None}
+    instant = instant_for(await get_row(ctx.session, ctx.workspace.id), business_type)
+    return {"documents": [{**d, "label": DOC_KINDS.get(d["kind"], d["name"])} for d in await needed(comp, business_type, instant)], "auto": comp is not None,
+            "instant": instant, "rent": number_rent.price(instant)}
 
 
 @router.get("", response_model=KycOut)
@@ -224,13 +251,14 @@ async def submit(body: KycBody, ctx: Ctx = Depends(require(Perm.BILLING_MANAGE))
         docs.append({"kind": d.kind, "name": d.name, "mime": d.mime, "b64": d.data_b64})
     kinds = {x["kind"] for x in docs}
     have_before = {x["kind"] for x in (row.docs or [])} if row else set()
-    want = [d for d in await needed(comp, body.business_type) if d["required"]]
+    want = [d for d in await needed(comp, body.business_type, instant_for(row, body.business_type)) if d["required"]]
     missing = [DOC_KINDS.get(d["kind"], d["name"]) for d in want if d["kind"] not in (kinds | have_before)]
     if missing:
         raise product_error(400, "documents_missing", "Please upload: " + ", ".join(missing) + ".")
     if any(d["kind"] == "gst" for d in want) and not gst:
         raise product_error(400, "gstin_missing", "Enter your GST number. It must match your GST certificate.")
-    if not pan and not comp:
+    instant = instant_for(row, body.business_type)
+    if not (pan or (instant and row is not None and (row.data or {}).get("pan"))) and (instant or not comp):
         raise product_error(400, "bad_pan", "Enter your PAN, like ABCDE1234F.")
     if row is not None and not docs:
         docs = row.docs or []
@@ -238,7 +266,11 @@ async def submit(body: KycBody, ctx: Ctx = Depends(require(Perm.BILLING_MANAGE))
     data = {**body.model_dump(exclude={"documents"}), "pan": pan or before.get("pan", ""), "gstin": gst,
             "registration_number": (body.registration_number or "").strip().upper() or None,
             "alias": f"{body.business_name.strip()[:60]} ({ctx.workspace.public_id})"}  # Plivo wants a name unique to each customer
-    if comp is not None:
+    if row is not None and (row.data or {}).get("no_instant"):
+        data["no_instant"] = True
+    if instant:
+        data["shared_kyc"] = True  # covered by the platform's own verification: nothing is sent to the carrier
+    elif comp is not None:
         from api.constants import BACKEND_API_ENDPOINT
 
         merged = {d["kind"]: d for d in (row.docs if row and row.docs else [])}
@@ -254,12 +286,17 @@ async def submit(body: KycBody, ctx: Ctx = Depends(require(Perm.BILLING_MANAGE))
     if row is None:
         row = ProductKycModel(workspace_id=ctx.workspace.id)
         ctx.session.add(row)
-    row.status, row.data, row.docs, row.note, row.submitted_at, row.reviewed_at = "submitted", data, docs, None, now, None
-    await audit.record(ctx.session, ctx.workspace.id, ctx.user.id, "kyc.submitted", None)
-    await notify(ctx.session, ctx.workspace.id, "kyc", "Verification received", "We'll review your documents and tell you here, usually within 1-2 working days.", "/numbers", f"kyc-sub:{int(now.timestamp())}")
+    row.status, row.data, row.docs, row.note, row.submitted_at, row.reviewed_at = "approved" if instant else "submitted", data, docs, None, now, now if instant else None
+    await audit.record(ctx.session, ctx.workspace.id, ctx.user.id, "kyc.submitted", None, {"shared_kyc": True} if instant else None)
+    await notify(ctx.session, ctx.workspace.id, "kyc", "Verification approved" if instant else "Verification received",
+                 f"You can now buy a number in India. It costs ₹{number_rent.price(True):g} a month." if instant else "We'll review your documents and tell you here, usually within 1-2 working days.",
+                 "/numbers", f"kyc-sub:{int(now.timestamp())}")
     await ctx.session.commit()
     to = os.getenv("PRODUCT_KYC_NOTIFY", "").strip()
-    if to and not (row.data or {}).get("plivo_id"):  # when the carrier is checking it, nobody else needs to
+    if to and instant:  # it is your verification their number will be on, so you hear about each one
+        await mailer.send(to, "An individual was approved under your verification",
+                          f"{ctx.workspace.name} (workspace {ctx.workspace.id}): {body.business_name}. To stop them buying: bash ~/dograh/scripts/kyc_review.sh reject {ctx.workspace.id} \"reason\". A number they already hold has to be released separately.")
+    elif to and not (row.data or {}).get("plivo_id"):  # when the carrier is checking it, nobody else needs to
         failed = (row.data or {}).get("auto_error")
         await mailer.send(to, "New KYC to review", f"{ctx.workspace.name} (workspace {ctx.workspace.id}) submitted KYC: {body.business_name}." + (f" The automatic check failed: {failed}" if failed else ""))
     return _view(row)
@@ -310,6 +347,13 @@ async def decide(workspace_id: int, body: Decision, x_ops_secret: str | None = H
         raise product_error(400, "note_needed", "Say why, so the customer knows what to fix.")
     row.status, row.note, row.reviewed_at = body.status, (body.note or "").strip() or None, datetime.now(UTC)
     ok = body.status == "approved"
+    data = dict(row.data or {})
+    if ok and covered(data.get("business_type") or "") and not data.get("plivo_id"):  # no application of their own: the number goes on yours
+        data["shared_kyc"] = True
+        data.pop("no_instant", None)
+    elif not ok and data.pop("shared_kyc", None):
+        data["no_instant"] = True
+    row.data = data
     await notify(session, workspace_id, "kyc", "Verification approved" if ok else "Verification needs changes",
                  "You can now buy numbers in India." if ok else (row.note or "Open Phone Numbers to see what to fix."), "/numbers", f"kyc-dec:{int(row.reviewed_at.timestamp())}")
     await session.commit()
