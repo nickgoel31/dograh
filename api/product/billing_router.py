@@ -372,11 +372,17 @@ async def payments(ctx: Ctx = Depends(require(Perm.BILLING_MANAGE))):
     return [{"order_id": r.order_id, "amount": r.amount, "currency": r.currency, "status": shown(r), "at": r.created_at.isoformat() if r.created_at else None} for r in rows]
 
 
+def _may_show(ctx: Ctx, inv: ProductInvoiceModel) -> bool:
+    """An old invoice made in the platform's name is never shown to a company's customer."""
+    return ctx.workspace.reseller_workspace_id is None or bool(inv.seller)
+
+
 @router.get("/invoices", response_model=list[InvoiceOut], dependencies=[Depends(wallet_visible)])
 async def invoices(ctx: Ctx = Depends(require(Perm.BILLING_MANAGE))):
     await bl.issue_missing_invoices(ctx.session, ctx.workspace)
     await ctx.session.commit()
     rows = (await ctx.session.scalars(select(ProductInvoiceModel).where(ProductInvoiceModel.workspace_id == ctx.workspace.id).order_by(ProductInvoiceModel.period.desc()))).all()
+    rows = [r for r in rows if _may_show(ctx, r)]
     return [InvoiceOut(number=r.number or "", period=r.period, minutes=r.minutes, taxable=r.taxable,
                        tax=round(r.total - r.taxable, 2), total=r.total, currency=r.currency) for r in rows]
 
@@ -385,6 +391,6 @@ async def invoices(ctx: Ctx = Depends(require(Perm.BILLING_MANAGE))):
 async def invoice_pdf(number: str, ctx: Ctx = Depends(require(Perm.BILLING_MANAGE))):
     inv = await ctx.session.scalar(select(ProductInvoiceModel).where(
         ProductInvoiceModel.number == number, ProductInvoiceModel.workspace_id == ctx.workspace.id))
-    if inv is None:
+    if inv is None or not _may_show(ctx, inv):
         raise product_error(404, "invoice_not_found", "We couldn't find that invoice.")
     return Response(bl.invoice_pdf(inv), media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="{inv.number}.pdf"'})

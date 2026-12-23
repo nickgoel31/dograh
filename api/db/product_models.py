@@ -208,6 +208,7 @@ class ProductInvoiceModel(Base):
     total = Column(Float, nullable=False)
     currency = Column(String(8), nullable=False)
     bill_to = Column(JSON, nullable=False)  # snapshot of the billing details at issue time
+    seller = Column(JSON, nullable=True)  # snapshot of who issued it (empty on invoices made before this was stored: the platform)
     issued_at = Column(DateTime(timezone=True), default=_now)
 
     __table_args__ = (UniqueConstraint("workspace_id", "period", name="uq_product_invoice_period"),)
@@ -1046,6 +1047,7 @@ class ProductResellerModel(Base):
     voice_slabs = Column(JSON, nullable=True)  # [{"from": wallet balance, "rate": price per minute}, ...] for AI voice calls (empty = the flat default_rate)
     ivr_slabs = Column(JSON, nullable=True)  # the same for IVR minutes (empty = the platform's standard IVR price)
     powered_by = Column(Boolean, nullable=False, default=True)  # show "Powered by" in the footer
+    invoice_details = Column(JSON, nullable=True)  # the company's own legal name, address, GSTIN, state and SAC, printed on its customers' invoices
     status = Column(String(10), nullable=False, default="pending")  # pending | active | suspended
     created_at = Column(DateTime(timezone=True), default=_now)
 

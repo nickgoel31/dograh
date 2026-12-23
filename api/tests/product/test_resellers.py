@@ -340,3 +340,32 @@ async def test_a_customer_pays_the_company_by_upi_and_the_company_credits_the_wa
     assert mine[0]["status"] == "credited"
     plain = bearer((await signup(client, "alone@shop.com"))[1])
     assert (await client.get("/product/manual-pay/payee", headers=plain)).json()["available"] is False  # a normal account has no one to pay by hand
+
+
+@pytest.mark.asyncio
+async def test_a_companys_customers_are_invoiced_in_the_companys_name_and_the_company_for_wholesale(client):
+    from datetime import UTC, datetime
+
+    from api.db.models import WalletLedgerModel
+    from api.product import billing as bl
+
+    h, pub, pid, org, admin = await _live_reseller(client)
+    co = _as(h, pub)
+    await client.post("/product/auth/signup", json={"email": "inv@shop.com", "password": "password123", "name": "Iv"}, headers=SITE)
+    then = datetime(2026, 10, 10, tzinfo=UTC)
+    async with client.session_factory() as s:
+        cust = (await s.execute(select(PW).where(PW.reseller_workspace_id == pid))).scalar_one()
+        common = dict(created_at=then, billed_seconds=600, minutes_balance_after=0, money_balance_after=0)
+        s.add(WalletLedgerModel(organization_id=cust.live_org_id, entry_type="usage", money_delta=-60, rate_snapshot=6, **common))
+        s.add(WalletLedgerModel(organization_id=org, entry_type="wholesale", money_delta=-40, rate_snapshot=4, **common))
+        await s.commit()
+        assert await bl.issue_missing_invoices(s, cust) == []  # no company details yet: never an invoice in our name
+    assert (await client.put("/product/reseller/invoice-details", json={"name": "Acme Pvt Ltd"}, headers=co)).status_code == 400
+    ok = await client.put("/product/reseller/invoice-details", json={"name": "Acme Pvt Ltd", "address": "Delhi"}, headers=co)
+    assert ok.status_code == 200
+    async with client.session_factory() as s:
+        cust = (await s.execute(select(PW).where(PW.reseller_workspace_id == pid))).scalar_one()
+        mine = await bl.issue_missing_invoices(s, cust)
+        assert [i.seller["name"] for i in mine] == ["Acme Pvt Ltd"] and mine[0].total == 60  # no GSTIN, no GST
+        company = await bl.issue_missing_invoices(s, await s.get(PW, pid))
+        assert company[0].taxable == 40 and company[0].seller["name"] != "Acme Pvt Ltd"  # the platform bills the company its wholesale

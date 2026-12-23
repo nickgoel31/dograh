@@ -154,6 +154,39 @@ async def customer_rate(public_id: str, body: RateIn, ctx: Ctx = Depends(require
     return {"id": public_id, "rate": body.rate}
 
 
+class InvoiceDetailsIn(BaseModel):
+    name: str = Field(default="", max_length=120)  # legal business name
+    address: str = Field(default="", max_length=300)
+    gstin: str = Field(default="", max_length=15)
+    state: str = Field(default="", max_length=2)  # GST state code, e.g. 07
+    sac: str = Field(default="", max_length=10)
+
+
+@router.get("/reseller/invoice-details")
+async def invoice_details(ctx: Ctx = Depends(require(Perm.BILLING_MANAGE))):
+    r = await _mine(ctx)
+    d = r.invoice_details or {}
+    return {k: d.get(k) or "" for k in InvoiceDetailsIn.model_fields}
+
+
+@router.put("/reseller/invoice-details")
+async def save_invoice_details(body: InvoiceDetailsIn, ctx: Ctx = Depends(require(Perm.BILLING_MANAGE))):
+    """What is printed on the invoices this company's customers get."""
+    r = await _mine(ctx)
+    d = {k: v.strip() for k, v in body.model_dump().items()}
+    d["gstin"] = d["gstin"].upper()
+    if not d["name"] or not d["address"]:
+        raise product_error(400, "need_name_address", "Enter your business's legal name and address.")
+    if d["gstin"] and (len(d["gstin"]) != 15 or not d["gstin"].isalnum()):
+        raise product_error(400, "bad_gstin", "A GSTIN has 15 letters and numbers.")
+    if d["gstin"] and not d["state"]:
+        d["state"] = d["gstin"][:2]
+    r.invoice_details = d
+    await audit.record(ctx.session, ctx.workspace.id, ctx.user.id, "reseller.invoice_details", d["name"])
+    await ctx.session.commit()
+    return d
+
+
 class ManageIn(BaseModel):
     products: list[str] | None = None  # voice, ivr
     paused: bool | None = None

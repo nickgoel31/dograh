@@ -37,6 +37,9 @@ export const resellerApi = {
   pausePayment: (provider: string) => http<PayState>(`/reseller/payments/${provider}/pause`, { method: 'POST' }),
   removePayment: (provider: string) => http<PayState>(`/reseller/payments/${provider}`, { method: 'DELETE' }),
   manage: (id: string, b: Partial<{ products: string[]; paused: boolean; name: string; contact_email: string; contact_phone: string }>) => http<{ id: string; products: string[]; paused: boolean }>(`/reseller/customers/${id}`, { method: 'PUT', json: b }),
+  invoiceDetails: () => http<InvoiceDetails>('/reseller/invoice-details'),
+  saveInvoiceDetails: (b: InvoiceDetails) => http<InvoiceDetails>('/reseller/invoice-details', { method: 'PUT', json: b }),
   adjustWallet: (id: string, b: { money?: number; minutes?: number; note: string }) => http<{ balance: number; minutes: number }>(`/reseller/customers/${id}/wallet`, { method: 'POST', json: b }),
   setRate: (id: string, rate: number) => http<{ id: string; rate: number }>(`/reseller/customers/${id}/rate`, { method: 'PUT', json: { rate } }),
 }
+export type InvoiceDetails = { name: string; address: string; gstin: string; state: string; sac: string }

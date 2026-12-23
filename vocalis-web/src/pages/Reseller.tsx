@@ -255,6 +255,28 @@ function PaymentAccount({ p, saved, onChange }: { p: PayProvider; saved?: PayAcc
   )
 }
 
+function InvoiceDetailsCard() {
+  const qc = useQueryClient()
+  const q = useQuery({ queryKey: ['reseller-invoice-details'], queryFn: resellerApi.invoiceDetails })
+  const [f, setF] = React.useState({ name: '', address: '', gstin: '', state: '', sac: '' })
+  React.useEffect(() => { if (q.data) setF(q.data) }, [q.data])
+  const save = async () => { try { await resellerApi.saveInvoiceDetails(f); toast.success('Invoice details saved'); qc.invalidateQueries({ queryKey: ['reseller-invoice-details'] }) } catch (e) { say(e) } }
+  const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.value })
+  return (
+    <Card className="space-y-3 p-4">
+      <div><h3 className="font-semibold">Invoice details</h3><p className="text-sm text-soft">Your customers' monthly invoices are made in this name. Until you fill in the name and address, they get no invoice. Without a GSTIN, no GST is added.</p></div>
+      <Field label="Legal business name"><Input value={f.name} onChange={set('name')} /></Field>
+      <Field label="Address"><Input value={f.address} onChange={set('address')} /></Field>
+      <div className="grid gap-3 sm:grid-cols-3">
+        <Field label="GSTIN (if registered)"><Input value={f.gstin} onChange={set('gstin')} /></Field>
+        <Field label="State code (e.g. 07)"><Input value={f.state} onChange={set('state')} maxLength={2} /></Field>
+        <Field label="SAC code (optional)"><Input value={f.sac} onChange={set('sac')} /></Field>
+      </div>
+      <div className="flex justify-end"><Button variant="primary" onClick={save}>Save invoice details</Button></div>
+    </Card>
+  )
+}
+
 function Payments() {
   const qc = useQueryClient()
   const q = useQuery({ queryKey: ['reseller', 'payments'], queryFn: resellerApi.payments, retry: false })
@@ -263,13 +285,14 @@ function Payments() {
   const live = q.data.saved.find((s) => s.active)
   return (
     <div className="max-w-2xl space-y-4">
+      <InvoiceDetailsCard />
       <ReceivePanel who="customers" />
       <Card className="p-4 text-sm">
         <p><b>Your customers pay you directly.</b> Connect your own payment account. When a customer adds money, it goes straight to your bank account through your gateway. We add the balance to their wallet only after the gateway confirms the payment.</p>
         <p className="mt-2 text-soft">{live ? <>Customers pay through <b>{live.label}</b>.</> : 'Nothing is switched on yet, so your customers cannot add money. Connect one account below and click "Use this".'}</p>
       </Card>
       {q.data.providers.map((p) => <PaymentAccount key={p.provider} p={p} saved={q.data.saved.find((s) => s.provider === p.provider)} onChange={() => qc.invalidateQueries({ queryKey: ['reseller', 'payments'] })} />)}
-      <p className="text-xs text-soft">You handle GST and invoices for what you sell to your customers. Keep your wholesale balance topped up with us so their calls never stop.</p>
+      <p className="text-xs text-soft">You are responsible for GST on what you sell to your customers. Keep your wholesale balance topped up with us so their calls never stop.</p>
     </div>
   )
 }

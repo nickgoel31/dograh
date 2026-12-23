@@ -10,7 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.db.models import OrganizationModel, WalletLedgerModel
-from api.db.product_models import ProductBillingSettingsModel, ProductInvoiceModel, ProductIvrCallModel, ProductPracticeChargeModel, ProductWorkspaceModel
+from api.db.product_models import ProductBillingSettingsModel, ProductInvoiceModel, ProductIvrCallModel, ProductPracticeChargeModel, ProductWorkspaceModel, ProductResellerModel
 from api.product import config, phone_verify
 from api.product.payments import WalletGateway
 
@@ -56,6 +56,26 @@ def seller() -> dict:
     g = os.getenv
     return {"name": g("PRODUCT_SELLER_NAME", ""), "gstin": g("PRODUCT_SELLER_GSTIN", ""),
             "address": g("PRODUCT_SELLER_ADDRESS", ""), "state": g("PRODUCT_SELLER_STATE", ""), "sac": g("PRODUCT_INVOICE_SAC", "")}
+
+
+async def seller_for(session: AsyncSession, ws: ProductWorkspaceModel) -> dict | None:
+    """Who invoices this account. A company's customer paid the company, so the invoice is the company's; with no company details there is no
+    invoice at all (never the platform's name). Everyone else, the companies themselves included, is invoiced by the platform."""
+    if ws.reseller_workspace_id is None:
+        return seller()
+    r = await session.get(ProductResellerModel, ws.reseller_workspace_id)
+    d = (r.invoice_details or {}) if r else {}
+    if not d.get("name") or not d.get("address"):
+        return None
+    return {k: d.get(k) or "" for k in ("name", "address", "gstin", "state", "sac")}
+
+
+async def wholesale_entries(session: AsyncSession, org_id: int, start: datetime, end: datetime) -> list[dict]:
+    """What a company paid the platform for its own customers' minutes."""
+    rows = (await session.scalars(select(WalletLedgerModel).where(
+        WalletLedgerModel.organization_id == org_id, WalletLedgerModel.entry_type == "wholesale",
+        WalletLedgerModel.created_at >= start, WalletLedgerModel.created_at < end))).all()
+    return [{"minutes": (r.billed_seconds or 0) / 60.0, "charged": round(-float(r.money_delta or 0), 4)} for r in rows]
 
 
 async def get_settings(session: AsyncSession, ws: ProductWorkspaceModel) -> ProductBillingSettingsModel:
@@ -198,23 +218,28 @@ async def issue_missing_invoices(session: AsyncSession, ws: ProductWorkspaceMode
     now = now or datetime.now(UTC)
     made: list[ProductInvoiceModel] = []
     first = await session.scalar(select(WalletLedgerModel.created_at).where(
-        WalletLedgerModel.organization_id == ws.live_org_id, WalletLedgerModel.entry_type == "usage").order_by(WalletLedgerModel.id).limit(1))
+        WalletLedgerModel.organization_id == ws.live_org_id, WalletLedgerModel.entry_type.in_(("usage", "wholesale"))).order_by(WalletLedgerModel.id).limit(1))
     if first is None:
         return made
     have = set(await session.scalars(select(ProductInvoiceModel.period).where(ProductInvoiceModel.workspace_id == ws.id)))
-    s, sel = await get_settings(session, ws), seller()
+    s, sel = await get_settings(session, ws), await seller_for(session, ws)
+    if sel is None:  # a company that hasn't given its invoice details yet: its customers' months are invoiced once it does
+        return made
     y, m = first.year, first.month
     while f"{y:04d}-{m:02d}" < current_period(now):
         period = f"{y:04d}-{m:02d}"
         if period not in have:
             start, end = month_bounds(period)
             entries = await usage_entries(session, ws.live_org_id, start, end)
+            entries += await wholesale_entries(session, ws.live_org_id, start, end)
             taxable = round(sum(e["charged"] for e in entries), 2)
             if taxable > 0:
                 tax = compute_tax(taxable, sel["state"], s.billing_state)
+                if ws.reseller_workspace_id is not None and not sel["gstin"]:  # a company without a GSTIN may not charge GST
+                    tax = {"rate": 0, "cgst": 0.0, "sgst": 0.0, "igst": 0.0}
                 inv = ProductInvoiceModel(
                     workspace_id=ws.id, period=period, minutes=round(sum(e["minutes"] for e in entries), 2), taxable=taxable, tax=tax,
-                    total=round(taxable + tax["cgst"] + tax["sgst"] + tax["igst"], 2), currency=config.CURRENCY,
+                    total=round(taxable + tax["cgst"] + tax["sgst"] + tax["igst"], 2), currency=config.CURRENCY, seller=sel,
                     bill_to={"name": s.billing_name or ws.name, "gstin": s.billing_gstin, "state": s.billing_state, "address": s.billing_address},
                 )
                 session.add(inv)
@@ -260,13 +285,13 @@ def invoice_pdf(inv: ProductInvoiceModel) -> bytes:
     from reportlab.lib.pagesizes import A4
     from reportlab.pdfgen import canvas
 
-    sel = seller()
+    sel = inv.seller or seller()
     buf = io.BytesIO()
     c = canvas.Canvas(buf, pagesize=A4)
     w, h = A4
     y = h - 60
     line = lambda text, size=10, x=50, bold=False: (c.setFont("Helvetica-Bold" if bold else "Helvetica", size), c.drawString(x, y, str(text)))
-    line("TAX INVOICE", 18, bold=True); y -= 26
+    line("TAX INVOICE" if sel.get("gstin") else "INVOICE", 18, bold=True); y -= 26
     line(f"Invoice no: {inv.number}"); y -= 14
     line(f"Date: {inv.issued_at.strftime('%d %b %Y') if inv.issued_at else ''}   Period: {inv.period}"); y -= 26
     line("From", 9, bold=True); y -= 13

@@ -144,6 +144,7 @@ export default function RealBilling() {
   const [amount, setAmount] = React.useState('1000')
   const [limit, setLimit] = React.useState('')
   const [prof, setProf] = React.useState({ billing_name: '', billing_gstin: '', billing_state: '', billing_address: '' })
+  const [gst, setGst] = React.useState(false) // buying as a GST registered business: take its details right where it pays
   const s = sum.data
   // Coming back from a reseller's payment page: say how it went, and pick up any payment that finished while the tab was closed.
   React.useEffect(() => {
@@ -168,6 +169,11 @@ export default function RealBilling() {
   const save = (body: Record<string, unknown>, ok = 'Saved!') => http('/billing/settings', { method: 'PATCH', json: body }).then(() => { toast.success(ok); refresh() }).catch(say)
   const pay = async () => {
     try {
+      if (gst) { // the details must be saved before paying, so they are on this month's invoice
+        const g = prof.billing_gstin.trim()
+        if (!/^[0-9A-Z]{15}$/.test(g) || !prof.billing_name.trim() || !prof.billing_address.trim()) { toast.error('Enter your business name, 15 character GSTIN and address.'); return }
+        await http('/billing/settings', { method: 'PATCH', json: { ...prof, billing_gstin: g, billing_state: g.slice(0, 2) } })
+      }
       const t = await http<HostedTopup>('/billing/topups', { method: 'POST', json: { amount: Number(amount) } })
       if (goToGateway(t)) return
       await loadCheckout()
@@ -262,6 +268,13 @@ export default function RealBilling() {
             <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-lg text-soft">₹</span>
             <Input type="number" min={100} value={amount} onChange={(e) => setAmount(e.target.value)} aria-label="Amount to add" className="num h-12 pl-8 text-lg font-medium" />
           </div>
+          <label className="mt-3 flex cursor-pointer items-center gap-2 text-sm"><input type="checkbox" checked={gst} onChange={(e) => setGst(e.target.checked)} />I'm buying for a GST registered business{!gst && s.settings.billing_gstin && <span className="num text-xs text-soft">({s.settings.billing_gstin} saved)</span>}</label>
+          {gst && (
+            <div className="mt-2 grid gap-2.5 sm:grid-cols-2">
+              <Field label="Business name"><Input value={prof.billing_name} onChange={(e) => setProf({ ...prof, billing_name: e.target.value })} /></Field>
+              <Field label="GSTIN"><Input className="num uppercase" maxLength={15} value={prof.billing_gstin} onChange={(e) => setProf({ ...prof, billing_gstin: e.target.value.toUpperCase() })} /></Field>
+              <div className="sm:col-span-2"><Field label="Business address"><Input value={prof.billing_address} onChange={(e) => setProf({ ...prof, billing_address: e.target.value })} /></Field></div>
+            </div>)}
           <Button variant="primary" size="lg" className="mt-3 w-full" disabled={!canPay || amt < 100} onClick={pay}>Add {amt >= 100 ? fmt(amt, s.currency, 0) : 'money'}</Button>
           {amt >= 100 && (
             <p className="mt-3 text-[13px] text-soft">
