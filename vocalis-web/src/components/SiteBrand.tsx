@@ -58,10 +58,12 @@ export function SiteBrandApplier() {
     if (a) root.style.setProperty('--brand-accent', a)
     document.title = b.name
     // The browser tab shows the reseller's logo, or a plain initial in its colour, never the platform's icon.
-    let link = document.querySelector<HTMLLinkElement>('link[rel~="icon"]')
-    if (!link) { link = document.createElement('link'); link.rel = 'icon'; document.head.appendChild(link) }
+    // Every icon link goes: the page ships two, and the browser would keep using whichever still points at the platform's.
+    document.querySelectorAll('link[rel~="icon"]').forEach((l) => l.remove())
+    const link = document.createElement('link')
+    link.rel = 'icon'
+    document.head.appendChild(link)
     const initial = (b.name || '?').trim()[0]?.toUpperCase() ?? '?'
-    link.removeAttribute('type')
     link.href = b.logo || `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="${b.primary || '#2563eb'}"/><text x="32" y="44" font-size="34" font-family="Arial" font-weight="700" text-anchor="middle" fill="#fff">${initial.replace(/[<>&"]/g, '')}</text></svg>`)}`
   }, [b.reseller, b.primary, b.accent, b.name, b.logo])
   return null

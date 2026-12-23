@@ -10,6 +10,7 @@ import { PageHeader, TableSkeleton } from '@/components/shared'
 import { http } from '@/lib/api/http'
 import { API_URL } from '@/lib/api/env'
 import { useUI } from '@/store/ui'
+import { useMe } from '@/lib/useMe'
 import { cn } from '@/lib/utils'
 import type { components } from '@/lib/api/schema'
 import { PayCard } from '@/components/ManualPay'
@@ -134,6 +135,7 @@ function Ladder({ rows, curIdx, currency }: { rows: Row[]; curIdx: number; curre
 export default function RealBilling() {
   const qc = useQueryClient()
   const mode = useUI((s) => s.mode)
+  const onCompanySite = !!useMe().data?.branding?.reseller
   const workspaceId = useUI((s) => s.workspaceId)
   const [days, setDays] = React.useState(30)
   const sum = useQuery({ queryKey: ['billing', 'summary', mode], queryFn: () => http<Summary>('/billing/summary'), retry: false })
@@ -231,7 +233,7 @@ export default function RealBilling() {
           <span className="font-medium">{s.limit_state === 'limit' ? "You've reached your monthly spending limit, so new calls are paused. Raise the limit to carry on." : "You've used over 80% of your monthly spending limit."}</span>
         </div>)}
 
-      {((s as unknown as { voice_discounts?: { id: string; label: string; percent: number; available: boolean }[] }).voice_discounts ?? []).map((d) => (
+      {!onCompanySite && ((s as unknown as { voice_discounts?: { id: string; label: string; percent: number; available: boolean }[] }).voice_discounts ?? []).map((d) => (
         <div key={d.id} className="mb-5 flex flex-wrap items-center gap-3 rounded-2xl border bg-surface p-4">
           <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent"><Mic size={17} /></span>
           <div className="min-w-0 flex-1"><div className="text-[14px] font-semibold">{d.percent}% off every minute with {d.label}</div>

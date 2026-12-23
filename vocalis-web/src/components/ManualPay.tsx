@@ -1,5 +1,6 @@
 import * as React from 'react'
 import { toast } from 'sonner'
+import QRCode from 'qrcode'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Badge, Button, Card, Field, Input } from '@/components/ui'
 import { manualPayApi, type Claim } from '@/lib/api/manualpay'
@@ -19,6 +20,20 @@ async function pictureToUrl(file: File, max = 900): Promise<string> {
   } finally { URL.revokeObjectURL(url) }
 }
 
+/** The QR any UPI app can scan, made from the UPI id (with the amount filled in when we know it). Empty until the id looks complete. */
+function useUpiQr(upiId?: string | null, name?: string | null, amount?: number) {
+  const [src, setSrc] = React.useState('')
+  React.useEffect(() => {
+    const id = (upiId ?? '').trim()
+    let live = true
+    if (!/^[\w.-]{2,}@[a-z0-9.-]{2,}$/i.test(id)) { setSrc(''); return }
+    const q = [`pa=${encodeURIComponent(id).replace('%40', '@')}`, name?.trim() ? `pn=${encodeURIComponent(name.trim())}` : '', amount && amount > 0 ? `am=${amount.toFixed(2)}` : '', 'cu=INR'].filter(Boolean).join('&')
+    QRCode.toDataURL(`upi://pay?${q}`, { width: 400, margin: 2 }).then((d) => { if (live) setSrc(d) }).catch(() => { if (live) setSrc('') })
+    return () => { live = false }
+  }, [upiId, name, amount])
+  return src
+}
+
 const tone = (s: Claim['status']) => (s === 'credited' ? 'green' : s === 'rejected' ? 'red' : 'orange')
 
 /** For a company or a main account: where to be paid, and the payments customers say they made. */
@@ -29,6 +44,7 @@ export function ReceivePanel({ who = 'customers' }: { who?: string }) {
   const [f, setF] = React.useState({ upi_id: '', payee_name: '', note: '', qr_image: '' })
   const [open, setOpen] = React.useState<string | null>(null)
   const [amt, setAmt] = React.useState<Record<string, string>>({})
+  const autoQr = useUpiQr(f.upi_id, f.payee_name)
   React.useEffect(() => { if (mine.data) setF({ upi_id: mine.data.upi_id ?? '', payee_name: mine.data.payee_name ?? '', note: mine.data.note ?? '', qr_image: mine.data.qr_image ?? '' }) }, [mine.data])
   const save = async () => { try { await manualPayApi.save({ ...f, enabled: true }); toast.success('Payment details saved'); qc.invalidateQueries({ queryKey: ['mp-mine'] }) } catch (e) { say(e) } }
   const decide = async (c: Claim, ok: boolean) => {
@@ -49,10 +65,11 @@ export function ReceivePanel({ who = 'customers' }: { who?: string }) {
           <Field label="Name shown to payers"><Input value={f.payee_name} onChange={(e) => setF({ ...f, payee_name: e.target.value })} placeholder="Your business name" /></Field>
         </div>
         <Field label="QR picture"><div className="flex items-center gap-3">
-          {f.qr_image && <img src={f.qr_image} alt="Your payment QR" className="h-24 w-24 rounded-lg border object-contain" />}
+          {(f.qr_image || autoQr) && <img src={f.qr_image || autoQr} alt="Your payment QR" className="h-24 w-24 rounded-lg border bg-white object-contain" />}
           <input type="file" accept="image/*" onChange={async (e) => { const file = e.target.files?.[0]; if (file) try { setF({ ...f, qr_image: await pictureToUrl(file, 700) }) } catch (er) { say(er) } }} className="text-sm" />
           {f.qr_image && <Button size="sm" variant="ghost" onClick={() => setF({ ...f, qr_image: '' })}>Remove</Button>}
         </div></Field>
+        <p className="text-xs text-soft">The QR is made from your UPI id automatically. Upload your own only if you want to show a different one.</p>
         <Field label="A note for payers (optional)"><Input value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} placeholder="Send the screenshot after paying" /></Field>
         <div className="flex justify-end"><Button variant="primary" onClick={save}>Save payment details</Button></div>
       </Card>
@@ -80,6 +97,7 @@ export function PayCard() {
   const claims = useQuery({ queryKey: ['mp-claims'], queryFn: manualPayApi.claims, enabled: !!p.data?.available })
   const [f, setF] = React.useState({ amount: '', reference: '', screenshot: '' })
   const [busy, setBusy] = React.useState(false)
+  const autoQr = useUpiQr(p.data?.upi_id, p.data?.payee_name, Number(f.amount) || undefined)
   if (!p.data?.available) return null
   const send = async () => {
     const n = Number(f.amount)
@@ -91,7 +109,7 @@ export function PayCard() {
     <Card className="mb-6 space-y-3 p-4">
       <div><h3 className="font-semibold">Pay {p.data.to} by UPI</h3><p className="text-sm text-soft">{p.data.note || 'Pay using any UPI app, then send the screenshot below.'}</p></div>
       <div className="flex flex-wrap items-center gap-5">
-        {p.data.qr_image && <img src={p.data.qr_image} alt="Payment QR" className="h-40 w-40 rounded-lg border bg-white object-contain" />}
+        {(p.data.qr_image || autoQr) && <img src={p.data.qr_image || autoQr} alt="Payment QR" className="h-40 w-40 rounded-lg border bg-white object-contain" />}
         <div className="text-sm">{p.data.upi_id && <div>UPI id: <b className="select-all">{p.data.upi_id}</b></div>}{p.data.payee_name && <div className="text-soft">{p.data.payee_name}</div>}</div>
       </div>
       <div className="grid gap-3 sm:grid-cols-3">

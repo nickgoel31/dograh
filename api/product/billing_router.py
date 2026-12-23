@@ -137,6 +137,8 @@ async def _voice_discounts(ctx: Ctx) -> list[dict]:
     from api.services.billing import voice_discount
 
     out = []
+    if ctx.workspace.reseller_workspace_id is not None:  # a company's customer never sees the platform's own offers
+        return out
     pct = swarvo_access.discount_percent()
     if pct > 0:
         out.append({"id": "swarvo", "label": "swarvo-tts 2.5 voices", "percent": round(pct), "available": await swarvo_access.allowed(ctx.session, ctx.workspace, ctx.user.email)})
