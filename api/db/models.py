@@ -166,6 +166,10 @@ class OrganizationModel(Base):
     )
     # Money debited from a reseller's wallet per billed minute of a child org.
     wholesale_rate = Column(Float, nullable=True)
+    # Price steps by the reseller's wallet balance: [{"from": 0, "rate": 4}, ...]. With steps, wholesale_rate holds the cheapest one reached.
+    wholesale_slabs = Column(JSON, nullable=True)
+    wholesale_ivr_slabs = Column(JSON, nullable=True)  # the same for IVR minutes (empty = the platform's standard IVR price)
+    wholesale_ivr_rate = Column(Float, nullable=True)  # the cheapest IVR step reached
     max_child_orgs = Column(Integer, nullable=True)
     # Default model profile used for every call made by this organization.
     model_profile_id = Column(

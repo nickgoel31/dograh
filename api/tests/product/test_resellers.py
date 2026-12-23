@@ -396,3 +396,25 @@ async def test_owner_adds_and_edits_a_reseller_for_an_existing_account(client, m
     assert r2.status_code == 200, r2.text
     row = (await client.get("/product/admin/resellers")).json()[0]
     assert row["support_phone"] == "+911234567890" and row["domain_ok"] and row["wholesale_rate"] == 4
+    steps = [{"from": 0, "rate": 3.8}, {"from": 5000, "rate": 3.2}]
+    r3 = await client.put(f"/product/admin/resellers/{r.json()['id']}/details", json={"wholesale_slabs": steps, "wholesale_ivr_slabs": [{"from": 0, "rate": 0.8}]})
+    assert r3.status_code == 200, r3.text
+    mine = (await client.get("/product/reseller", headers=bearer(tok))).json()
+    assert mine["wholesale_rate"] == 3.8 and mine["ivr_wholesale_rate"] == 0.8 and mine["wholesale_slabs"] == steps
+
+
+async def test_the_owner_sets_price_steps_for_what_a_reseller_pays(client, monkeypatch):
+    from api.db.models import OrganizationModel
+    from api.db.product_models import ProductResellerModel, ProductWorkspaceModel
+    from api.product import resellers as rs
+    from api.services.billing.wallet_service import wholesale_price
+
+    org = OrganizationModel(balance=0.0, wholesale_rate=4.0, wholesale_slabs=[{"from": 0, "rate": 4}, {"from": 5000, "rate": 3.5}])
+    assert wholesale_price(org) == 4
+    org.balance = 6000.0
+    assert wholesale_price(org) == 3.5
+    org.wholesale_rate, org.balance = 3.5, 10.0
+    assert wholesale_price(org) == 3.5  # the cheapest step reached is kept
+    assert wholesale_price(org, "ivr") is None
+    org.wholesale_ivr_slabs = [{"from": 0, "rate": 0.8}]
+    assert wholesale_price(org, "ivr") == 0.8

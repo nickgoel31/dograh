@@ -20,6 +20,7 @@ from api.db.models import OrganizationModel
 from api.db.product_models import ProductAgentModel, ProductBillingSettingsModel, ProductIvrCallModel, ProductIvrModel, ProductWorkspaceModel
 from api.product import hours as hours_mod
 from api.product import ivr_engine as eng
+from api.services.billing.wallet_service import wholesale_price
 
 log = logging.getLogger(__name__)
 
@@ -548,7 +549,11 @@ async def charge_calls(session, wallet, now: datetime | None = None, limit: int 
             try:
                 company = await session.get(ProductWorkspaceModel, ws.reseller_workspace_id)
                 if company is not None:
-                    await wallet.charge(company.live_org_id, minutes, rate_per_minute(pulse), f"IVR wholesale, call {c.id} ({pulse}s billing)", f"ivrw:{c.id}")
+                    company_org = await session.get(OrganizationModel, company.live_org_id)
+                    own = wholesale_price(company_org, "ivr")  # worked out on the balance before this call
+                    await wallet.charge(company.live_org_id, minutes, rate_per_minute(pulse) if own is None else own, f"IVR wholesale, call {c.id} ({pulse}s billing)", f"ivrw:{c.id}")
+                    if own is not None:
+                        company_org.wholesale_ivr_rate = own
             except Exception as e:  # noqa: BLE001 - the customer is already billed; a company that can't be debited must not hold the call back
                 log.warning("IVR wholesale for call %s could not be charged: %s", c.id, e)
         done += 1

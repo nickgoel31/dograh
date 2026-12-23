@@ -4,8 +4,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Badge, Button, Card, Input, Switch } from '@/components/ui'
 import { TableSkeleton } from '@/components/shared'
 import { http } from '@/lib/api/http'
+import type { Slab } from '@/lib/api/reseller'
+import { SlabEditor, toRows, toSlabs, type Row as Steps } from '@/pages/Reseller'
 
-type Row = { id: string; name: string; slug: string; brand_name: string; status: 'pending' | 'active' | 'suspended'; address: string; custom_domain: string | null; domain_ok: boolean; powered_by: boolean; wholesale_rate: number; customers: number; logo_url: string | null; primary_color: string | null; accent_color: string | null; support_email: string | null; support_phone: string | null; tagline: string | null; default_rate: number | null }
+type Row = { id: string; name: string; slug: string; brand_name: string; status: 'pending' | 'active' | 'suspended'; address: string; custom_domain: string | null; domain_ok: boolean; powered_by: boolean; wholesale_rate: number; customers: number; logo_url: string | null; primary_color: string | null; accent_color: string | null; support_email: string | null; support_phone: string | null; tagline: string | null; default_rate: number | null; wholesale_slabs: Slab[]; wholesale_ivr_slabs: Slab[] }
 type Change = { status: string; wholesale_rate?: number; max_customers?: number; clear_max?: boolean; domain_ok?: boolean; powered_by?: boolean }
 const say = (e: unknown) => toast.error(e instanceof Error ? e.message : 'Something went wrong. Please try again.')
 const TONE = { active: 'green', pending: 'orange', suspended: 'red' } as const
@@ -14,7 +16,6 @@ const LABEL = { active: 'Live', pending: 'Waiting', suspended: 'Switched off' } 
 const FIELDS: [key: string, label: string, placeholder: string][] = [
   ['brand_name', 'Company name', 'Acme Voice'],
   ['custom_domain', 'Their domain', 'ai.acme.com'],
-  ['wholesale_rate', 'Wholesale ₹/min (they pay you)', '4'],
   ['default_rate', 'Their price ₹/min (customers pay)', '6'],
   ['support_email', 'Support email', 'help@acme.com'],
   ['support_phone', 'Support number', '+91 98765 43210'],
@@ -23,17 +24,29 @@ const FIELDS: [key: string, label: string, placeholder: string][] = [
   ['accent_color', 'Second colour', '#0b57d0'],
   ['tagline', 'Tagline', 'Voice agents for your business'],
 ]
-const NUMBERS = ['wholesale_rate', 'default_rate']
+const NUMBERS = ['default_rate']
 
 /** Add a reseller for an account that already exists, or edit one. */
 function Form({ r, onDone }: { r?: Row; onDone: () => void }) {
   const [v, setV] = React.useState<Record<string, string>>(() => Object.fromEntries([['email', ''], ...FIELDS.map(([k]) => [k, String((r as unknown as Record<string, unknown> | undefined)?.[k] ?? '')])]))
   const [live, setLive] = React.useState(false)
+  const firstRows = () => toRows(r?.wholesale_slabs, r?.wholesale_rate ? String(r.wholesale_rate) : '')
+  const [voice, setVoice] = React.useState<Steps[]>(firstRows)
+  const [ivr, setIvr] = React.useState<Steps[]>(() => toRows(r?.wholesale_ivr_slabs, ''))
+  /** The wholesale part of what is sent; when editing, only the price table that was changed. */
+  const wholesale = () => {
+    const out: Record<string, unknown> = {}
+    const v1 = toSlabs(voice)
+    if (!r || JSON.stringify(voice) !== JSON.stringify(firstRows())) Object.assign(out, v1.length ? { wholesale_rate: v1[0].rate, wholesale_slabs: v1.length > 1 ? v1 : [] } : {})
+    if (!r || JSON.stringify(ivr) !== JSON.stringify(toRows(r.wholesale_ivr_slabs, ''))) out.wholesale_ivr_slabs = toSlabs(ivr)
+    return out
+  }
   const save = useMutation({
     mutationFn: () => {
       // Editing sends only what was changed, so untouched price steps and colours stay as they are.
       const keys = FIELDS.map(([k]) => k).filter((k) => !r || v[k] !== String((r as unknown as Record<string, unknown>)[k] ?? ''))
       const body: Record<string, unknown> = Object.fromEntries(keys.map((k) => [k, NUMBERS.includes(k) ? Number(v[k]) : v[k].trim()]))
+      Object.assign(body, wholesale())
       if (r) return http(`/admin/resellers/${r.id}/details`, { method: 'PUT', json: body })
       const slug = v.brand_name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30)
       return http('/admin/resellers', { method: 'POST', json: { ...body, email: v.email.trim(), slug, domain_ok: live } })
@@ -41,7 +54,7 @@ function Form({ r, onDone }: { r?: Row; onDone: () => void }) {
     onSuccess: () => { toast.success(r ? 'Saved' : 'Reseller added. They now see "Your company" in their account.'); onDone() },
     onError: say,
   })
-  const ready = r || ['email', 'brand_name', 'custom_domain', 'wholesale_rate', 'default_rate'].every((k) => v[k].trim())
+  const ready = r || (['email', 'brand_name', 'custom_domain', 'default_rate'].every((k) => v[k].trim()) && !!voice[0].rate.trim())
   const field = (k: string, label: string, placeholder: string) => (
     <label key={k} className="text-sm">{label}<Input className="mt-1 h-9" type={NUMBERS.includes(k) ? 'number' : 'text'} placeholder={placeholder} value={v[k]} onChange={(e) => setV({ ...v, [k]: e.target.value })} /></label>
   )
@@ -51,6 +64,10 @@ function Form({ r, onDone }: { r?: Row; onDone: () => void }) {
         {!r && field('email', "Account's sign-in email", 'owner@acme.com')}
         {FIELDS.map((f) => field(...f))}
       </div>
+      <div className="mt-4 grid gap-3 lg:grid-cols-2">
+        <SlabEditor title="Wholesale: AI voice (they pay you)" hint="The first row is their price per minute. Add steps to make it cheaper when their wallet holds more." floor={0} rows={voice} setRows={setVoice} />
+        <SlabEditor title="Wholesale: IVR (they pay you)" hint="Leave the price empty to charge your standard IVR price." floor={0} rows={ivr} setRows={setIvr} />
+      </div>
       {!r && <label className="mt-3 flex items-center gap-2 text-sm">Their domain already points here<Switch checked={live} onChange={setLive} label="Domain already points here" /></label>}
       <Button className="mt-3" variant="primary" size="sm" disabled={!ready || save.isPending} onClick={() => save.mutate()}>{r ? 'Save details' : 'Add reseller'}</Button>
     </div>
@@ -59,8 +76,9 @@ function Form({ r, onDone }: { r?: Row; onDone: () => void }) {
 
 function One({ r, onSaved }: { r: Row; onSaved: () => void }) {
   const [rate, setRate] = React.useState(r.wholesale_rate ? String(r.wholesale_rate) : '')
+  const stepped = r.wholesale_slabs.length > 0
   const save = useMutation({ mutationFn: (b: Change) => http(`/admin/resellers/${r.id}`, { method: 'PUT', json: b }), onSuccess: () => { toast.success('Saved'); onSaved() }, onError: say })
-  const wholesale = rate.trim() === '' ? undefined : Number(rate)
+  const wholesale = stepped || rate.trim() === '' ? undefined : Number(rate)
   const [editing, setEditing] = React.useState(false)
   return (
     <Card className="rounded-2xl p-4 shadow-none">
@@ -69,9 +87,9 @@ function One({ r, onSaved }: { r: Row; onSaved: () => void }) {
           <div className="flex items-center gap-2 font-semibold">{r.brand_name}<Badge tone={TONE[r.status]}>{LABEL[r.status]}</Badge></div>
           <div className="mt-0.5 text-xs text-soft">{r.name} · {r.address} · {r.customers} customer{r.customers === 1 ? '' : 's'}</div>
         </div>
-        <label className="flex items-center gap-2 text-sm">Wholesale ₹/min<Input className="h-9 w-24" type="number" min={0} step="0.1" value={rate} onChange={(e) => setRate(e.target.value)} /></label>
+        {stepped ? <span className="text-sm">Wholesale ₹{r.wholesale_rate}/min now (price steps)</span> : <label className="flex items-center gap-2 text-sm">Wholesale ₹/min<Input className="h-9 w-24" type="number" min={0} step="0.1" value={rate} onChange={(e) => setRate(e.target.value)} /></label>}
         {r.status !== 'active' && <Button variant="primary" size="sm" disabled={save.isPending} onClick={() => save.mutate({ status: 'active', wholesale_rate: wholesale })}>Switch on</Button>}
-        {r.status === 'active' && <Button size="sm" disabled={save.isPending} onClick={() => save.mutate({ status: 'active', wholesale_rate: wholesale })}>Save price</Button>}
+        {r.status === 'active' && !stepped && <Button size="sm" disabled={save.isPending} onClick={() => save.mutate({ status: 'active', wholesale_rate: wholesale })}>Save price</Button>}
         <Button size="sm" onClick={() => setEditing(!editing)}>{editing ? 'Close' : 'Edit details'}</Button>
         {r.status !== 'suspended' && <Button size="sm" disabled={save.isPending} onClick={() => save.mutate({ status: 'suspended' })}>Switch off</Button>}
       </div>

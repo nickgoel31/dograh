@@ -12,11 +12,12 @@ import re
 
 from sqlalchemy import func, select
 
-from api.db.models import OrganizationModel
+from api.db.models import OrganizationModel, WalletLedgerModel
 from api.db.product_models import ProductBillingSettingsModel, ProductMembershipModel, ProductResellerModel, ProductWorkspaceModel
 from api.product import billing as bl
 from api.product import config
 from api.product.errors import product_error
+from api.services.billing.wallet_service import wholesale_price
 
 RESERVED = {"app", "old", "api", "www", "admin", "mail", "docs", "status", "help", "support", "billing", "static", "cdn", "dev", "test", "staging", "swarvo", "vocalis"}
 _SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{1,28}[a-z0-9]$")
@@ -142,7 +143,30 @@ async def wholesale_rate(session, r: ProductResellerModel) -> float:
     """What this reseller pays the platform per minute (set by the platform owner)."""
     ws = await session.get(ProductWorkspaceModel, r.workspace_id)
     org = await session.get(OrganizationModel, ws.live_org_id) if ws is not None else None
-    return float(org.wholesale_rate or 0.0) if org is not None else 0.0
+    return float(wholesale_price(org) or 0.0) if org is not None else 0.0
+
+
+async def ivr_wholesale_rate(session, r: ProductResellerModel) -> float:
+    """What this reseller pays per IVR minute: its own steps if the platform owner set any, else the standard IVR price."""
+    from api.product import ivr as ivr_mod
+
+    ws = await session.get(ProductWorkspaceModel, r.workspace_id)
+    org = await session.get(OrganizationModel, ws.live_org_id) if ws is not None else None
+    own = wholesale_price(org, "ivr") if org is not None else None
+    return float(own) if own is not None else ivr_mod.rate_per_minute(60)
+
+
+async def set_wholesale_steps(session, ws: ProductWorkspaceModel, changes: dict) -> None:
+    """The platform owner's price steps for a reseller. Only the kinds present in `changes` are touched; an empty list clears them."""
+    org = await session.get(OrganizationModel, ws.live_org_id)
+    if "wholesale_slabs" in changes:
+        org.wholesale_slabs = clean_slabs(changes["wholesale_slabs"], 0, "wholesale AI voice")
+        if org.wholesale_slabs:
+            org.wholesale_rate = org.wholesale_slabs[0]["rate"]  # start again from the first step
+    if "wholesale_ivr_slabs" in changes:
+        org.wholesale_ivr_slabs = clean_slabs(changes["wholesale_ivr_slabs"], 0, "wholesale IVR")
+        org.wholesale_ivr_rate = None
+    await session.flush()
 
 
 def clean_slabs(raw, floor: float, what: str) -> list[dict] | None:
@@ -245,9 +269,7 @@ async def update(session, r: ProductResellerModel, *, brand_name=..., logo_url=.
             r.default_rate = r.voice_slabs[0]["rate"]
         await reset_customer_prices(session, r)
     if ivr_slabs is not ...:
-        from api.product import ivr as ivr_mod
-
-        r.ivr_slabs = clean_slabs(ivr_slabs, ivr_mod.rate_per_minute(60), "IVR")
+        r.ivr_slabs = clean_slabs(ivr_slabs, await ivr_wholesale_rate(session, r), "IVR")
         await reset_customer_prices(session, r)
     if custom_domain is not ...:
         domain = clean_domain(custom_domain)
@@ -305,11 +327,18 @@ async def earnings(session, r: ProductResellerModel, period: str | None = None) 
     start, end = bl.month_bounds(period)
     wholesale = await wholesale_rate(session, r)
     rows, tot = [], {"calls": 0, "minutes": 0.0, "revenue": 0.0, "cost": 0.0}
+    own = await session.get(ProductWorkspaceModel, r.workspace_id)
+    paid: dict[int, list[float]] = {}
+    for row in (await session.scalars(select(WalletLedgerModel).where(
+            WalletLedgerModel.organization_id == own.live_org_id, WalletLedgerModel.entry_type == "wholesale",
+            WalletLedgerModel.created_at >= start, WalletLedgerModel.created_at < end))).all():
+        if not (row.details or {}).get("refunded"):
+            paid.setdefault(row.source_org_id, []).append(-float(row.money_delta or 0.0))
     for w in await customers(session, r):
         entries = await bl.usage_entries(session, w.live_org_id, start, end)
         minutes = round(sum(e["minutes"] for e in entries), 2)
         revenue = round(sum(e["value"] for e in entries), 2)
-        cost = round(minutes * wholesale, 2)
+        cost = round(sum(paid.get(w.live_org_id, [])), 2)  # what was really charged: the price can change with the company's steps
         s = await session.get(ProductBillingSettingsModel, w.id)
         org = await session.get(OrganizationModel, w.live_org_id)
         rows.append({"id": w.public_id, "name": w.name, "calls": len(entries), "minutes": minutes, "revenue": revenue, "cost": cost, "margin": round(revenue - cost, 2),

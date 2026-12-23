@@ -273,6 +273,21 @@ async def _consume(session, org_id: int, minutes: float, now: datetime):
     return _r(minutes - max(left, 0.0)), _r(max(left, 0.0)), taken
 
 
+def wholesale_price(org: OrganizationModel, kind: str = "voice") -> float | None:
+    """What this reseller pays per minute now. With price steps, it is the step its wallet balance has reached, and the cheapest step
+    reached is kept as the balance goes down. None: no price of its own (for IVR, the platform's standard price applies)."""
+    steps = org.wholesale_slabs if kind == "voice" else org.wholesale_ivr_slabs
+    kept = org.wholesale_rate if kind == "voice" else org.wholesale_ivr_rate
+    if not steps:
+        return kept if kind == "voice" else None
+    balance = float(org.balance or 0.0)
+    now = float(steps[0]["rate"])
+    for step in steps:
+        if balance + EPS >= float(step["from"]):
+            now = float(step["rate"])
+    return min(now, float(kept)) if kept is not None else now
+
+
 async def _charge_wholesale(
     session, child: OrganizationModel, workflow_run_id: int, billed_seconds: int, now: datetime
 ) -> None:
@@ -281,7 +296,9 @@ async def _charge_wholesale(
     Lock order is always child -> parent so concurrent calls cannot deadlock.
     """
     parent = await _lock_org(session, child.parent_org_id)
-    rate = float(parent.wholesale_rate or 0.0)
+    rate = float(wholesale_price(parent) or 0.0)
+    if parent.wholesale_slabs:
+        parent.wholesale_rate = rate
     if rate <= 0:
         return
     charge = _r(billed_seconds / 60.0 * rate, 4)
@@ -461,7 +478,7 @@ async def check_can_start_call(organization_id: int, *, now: datetime | None = N
         )
         if not parent.is_active:
             return CallAdmission(False, unavailable)
-        w_rate = float(parent.wholesale_rate or 0.0)
+        w_rate = float(wholesale_price(parent) or 0.0)
         if (
             w_rate > 0
             and not parent.allow_overdraft

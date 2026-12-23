@@ -18,12 +18,14 @@ const CNAME = 'app.swarvoai.com'
 
 const EMPTY: ResellerForm = { slug: '', brand_name: '', logo_url: '', primary_color: '#2563eb', accent_color: '#f59e0b', support_email: '', support_phone: '', tagline: '', default_rate: null, custom_domain: '' }
 
-type Row = { from: string; rate: string }
-const toRows = (slabs: Slab[] | undefined, firstRate: string): Row[] => (slabs && slabs.length ? slabs.map((x) => ({ from: String(x.from), rate: String(x.rate) })) : [{ from: '0', rate: firstRate }])
-const toSlabs = (rows: Row[]): Slab[] => rows.filter((x) => x.rate.trim() !== '').map((x, i) => ({ from: i === 0 ? 0 : Number(x.from || 0), rate: Number(x.rate) }))
+export type Row = { from: string; rate: string }
+export const toRows = (slabs: Slab[] | undefined, firstRate: string): Row[] => (slabs && slabs.length ? slabs.map((x) => ({ from: String(x.from), rate: String(x.rate) })) : [{ from: '0', rate: firstRate }])
+export const toSlabs = (rows: Row[]): Slab[] => rows.filter((x) => x.rate.trim() !== '').map((x, i) => ({ from: i === 0 ? 0 : Number(x.from || 0), rate: Number(x.rate) }))
+
+const stepsText = (steps?: Slab[]) => (steps && steps.length > 1 ? ` Your price by wallet balance: ${steps.map((x) => `from ₹${x.from}: ₹${x.rate}`).join(', ')}. The cheapest step you reach is kept.` : '')
 
 /** Price steps: the more money a customer holds in their wallet, the cheaper each minute. */
-function SlabEditor({ title, hint, floor, rows, setRows }: { title: string; hint: string; floor: number; rows: Row[]; setRows: (r: Row[]) => void }) {
+export function SlabEditor({ title, hint, floor, rows, setRows }: { title: string; hint: string; floor: number; rows: Row[]; setRows: (r: Row[]) => void }) {
   const upd = (i: number, k: keyof Row, v: string) => setRows(rows.map((x, j) => (j === i ? { ...x, [k]: v } : x)))
   return (
     <div className="space-y-3 rounded-xl border p-4">
@@ -96,8 +98,8 @@ function Setup({ r, onDone }: { r: Reseller | null; onDone: () => void }) {
           {r ? (
             <>
               <p className="text-sm text-soft">Set what your customers pay per minute. Add steps to make minutes cheaper for customers who keep more in their wallet. You keep the difference between your price and what you pay {BRAND}.</p>
-              <SlabEditor title="AI voice agents" hint={floor ? `You pay ${BRAND} ₹${floor} per minute.` : `${BRAND} sets your wholesale price when it switches you on.`} floor={floor} rows={voiceRows} setRows={setVoiceRows} />
-              <SlabEditor title="IVR menus" hint={`You pay ${BRAND} ₹${r.ivr_wholesale_rate} per IVR minute. Leave the price empty to charge customers that standard price (you earn nothing on IVR).`} floor={r.ivr_wholesale_rate} rows={ivrRows} setRows={setIvrRows} />
+              <SlabEditor title="AI voice agents" hint={floor ? `You pay ${BRAND} ₹${floor} per minute.${stepsText(r.wholesale_slabs)}` : `${BRAND} sets your wholesale price when it switches you on.`} floor={floor} rows={voiceRows} setRows={setVoiceRows} />
+              <SlabEditor title="IVR menus" hint={`You pay ${BRAND} ₹${r.ivr_wholesale_rate} per IVR minute.${stepsText(r.wholesale_ivr_slabs)} Leave the price empty to charge customers that standard price (you earn nothing on IVR).`} floor={r.ivr_wholesale_rate} rows={ivrRows} setRows={setIvrRows} />
             </>
           ) : (
             <>
