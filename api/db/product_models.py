@@ -1052,6 +1052,8 @@ class ProductResellerModel(Base):
     default_rate = Column(Float, nullable=True)  # price per minute new customers start at
     voice_slabs = Column(JSON, nullable=True)  # [{"from": wallet balance, "rate": price per minute}, ...] for AI voice calls (empty = the flat default_rate)
     ivr_slabs = Column(JSON, nullable=True)  # the same for IVR minutes (empty = the platform's standard IVR price)
+    voice_pulse = Column(Integer, nullable=True)  # billing cycle for the company's customers: 30 or 60 seconds (empty = 60)
+    ivr_pulse = Column(Integer, nullable=True)  # the same for IVR (empty = what each IVR menu says)
     powered_by = Column(Boolean, nullable=False, default=True)  # show "Powered by" in the footer
     invoice_details = Column(JSON, nullable=True)  # the company's own legal name, address, GSTIN, state and SAC, printed on its customers' invoices
     status = Column(String(10), nullable=False, default="pending")  # pending | active | suspended

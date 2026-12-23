@@ -117,6 +117,10 @@ async def ensure_billing(session: AsyncSession, wallet: WalletGateway, ws: Produ
         org.billing_currency = config.CURRENCY
         org.billing_pulse = 60
         org.allow_overdraft = False
+        if ws.reseller_workspace_id is not None:  # the company's price steps and billing cycle apply from the start
+            from api.product import rates
+
+            await rates.sync_org_rate(session, ws)
     s = await get_settings(session, ws)
     if s.first_grant_done:
         return

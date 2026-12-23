@@ -273,6 +273,13 @@ async def _consume(session, org_id: int, minutes: float, now: datetime):
     return _r(minutes - max(left, 0.0)), _r(max(left, 0.0)), taken
 
 
+def step_price(step: dict, pulse: int | None) -> float:
+    """The price per minute of one price step. Billed every 30 seconds, a step with its own 30-second price costs twice that per minute."""
+    if pulse == 30 and step.get("rate_30") is not None:
+        return float(step["rate_30"]) * 2
+    return float(step["rate"])
+
+
 def wholesale_price(org: OrganizationModel, kind: str = "voice") -> float | None:
     """What this reseller pays per minute now. With price steps, it is the step its wallet balance has reached, and the cheapest step
     reached is kept as the balance goes down. None: no price of its own (for IVR, the platform's standard price applies)."""
@@ -281,21 +288,24 @@ def wholesale_price(org: OrganizationModel, kind: str = "voice") -> float | None
     if not steps:
         return kept if kind == "voice" else None
     balance = float(org.balance or 0.0)
-    now = float(steps[0]["rate"])
+    pulse = org.wholesale_pulse if kind == "voice" else org.wholesale_ivr_pulse
+    now = step_price(steps[0], pulse)
     for step in steps:
         if balance + EPS >= float(step["from"]):
-            now = float(step["rate"])
+            now = step_price(step, pulse)
     return min(now, float(kept)) if kept is not None else now
 
 
 async def _charge_wholesale(
-    session, child: OrganizationModel, workflow_run_id: int, billed_seconds: int, now: datetime
+    session, child: OrganizationModel, workflow_run_id: int, billed_seconds: int, now: datetime, duration_seconds: float
 ) -> None:
     """Debit the reseller (parent) wallet for a client call at the wholesale rate.
 
     Lock order is always child -> parent so concurrent calls cannot deadlock.
     """
     parent = await _lock_org(session, child.parent_org_id)
+    if parent.wholesale_pulse:  # the reseller has its own billing cycle
+        billed_seconds = billed_seconds_for(duration_seconds, parent.wholesale_pulse)
     rate = float(wholesale_price(parent) or 0.0)
     if parent.wholesale_slabs:
         parent.wholesale_rate = rate
@@ -385,7 +395,7 @@ async def record_usage(
             },
         )
         if org.parent_org_id and billed > 0:
-            await _charge_wholesale(session, org, workflow_run_id, billed, now)
+            await _charge_wholesale(session, org, workflow_run_id, billed, now, duration_seconds)
         await session.commit()
         return UsageResult(
             billed_seconds=billed,
@@ -424,6 +434,8 @@ async def _record_shared(session, org: OrganizationModel, workflow_run_id: int, 
         overage_minutes=_r(overage), billed_seconds=billed, rate_snapshot=rate, pulse_snapshot=pulse, description=f"Sub-account call #{workflow_run_id}",
         details={"buckets": taken, "minutes": _r(minutes)},
     )
+    if owner.parent_org_id and billed > 0:  # the shared wallet belongs to a reseller's customer: the reseller pays for these minutes too
+        await _charge_wholesale(session, owner, workflow_run_id, billed, now, duration_seconds)
     await session.commit()
     return UsageResult(billed_seconds=billed, minutes_from_buckets=from_buckets, overage_minutes=overage, money_charged=charge, ledger_id=entry.id)
 
@@ -671,8 +683,9 @@ async def refund_usage(
             details={"refund_of": entry.id},
             created_by=actor_user_id,
         )
-        if org.parent_org_id:
-            await _refund_wholesale(session, org, workflow_run_id, now, actor_user_id)
+        payer = await _lock_org(session, org.wallet_org_id) if org.wallet_org_id else org  # who the reseller was charged for
+        if payer.parent_org_id:
+            await _refund_wholesale(session, payer, workflow_run_id, now, actor_user_id)
         await session.commit()
         return {"minutes": _r(restored), "money": money_back}
 

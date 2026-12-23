@@ -15,7 +15,7 @@ from datetime import UTC, datetime
 from sqlalchemy import select
 
 from api.db.models import OrganizationModel
-from api.db.product_models import ProductWorkspaceModel
+from api.db.product_models import ProductResellerModel, ProductWorkspaceModel
 from api.product import audit
 from api.product.errors import product_error
 from api.product import billing as bl
@@ -104,6 +104,12 @@ async def create(session, parent: ProductWorkspaceModel, user, name: str, *, mod
     org = await session.get(OrganizationModel, ws.live_org_id)
     top = await parent_limit(session, parent)
     apply(org, parent, ws, mode=mode, cap_value=cap_value, cap_minutes=cap_minutes, max_concurrent=max_concurrent if max_concurrent is not None else top)
+    if parent.reseller_workspace_id is not None:  # a company's customer: the sub-account belongs to the same company, at its prices
+        from api.product import resellers
+
+        company = await session.get(ProductResellerModel, parent.reseller_workspace_id)
+        if company is not None:
+            await resellers.attach_customer(session, ws, company)
     await audit.record(session, parent.id, user.id, "sub_account.created", ws.public_id, {"name": ws.name, "billing": mode})
     await audit.record(session, ws.id, user.id, "sub_account.created", parent.public_id, {"parent": parent.name})
     await session.flush()

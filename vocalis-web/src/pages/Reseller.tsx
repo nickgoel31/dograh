@@ -18,28 +18,32 @@ const CNAME = 'app.swarvoai.com'
 
 const EMPTY: ResellerForm = { slug: '', brand_name: '', logo_url: '', primary_color: '#2563eb', accent_color: '#f59e0b', support_email: '', support_phone: '', tagline: '', default_rate: null, custom_domain: '' }
 
-export type Row = { from: string; rate: string }
-export const toRows = (slabs: Slab[] | undefined, firstRate: string): Row[] => (slabs && slabs.length ? slabs.map((x) => ({ from: String(x.from), rate: String(x.rate) })) : [{ from: '0', rate: firstRate }])
-export const toSlabs = (rows: Row[]): Slab[] => rows.filter((x) => x.rate.trim() !== '').map((x, i) => ({ from: i === 0 ? 0 : Number(x.from || 0), rate: Number(x.rate) }))
+export type Row = { from: string; rate: string; half: string }
+export const toRows = (slabs: Slab[] | undefined, firstRate: string): Row[] => (slabs && slabs.length ? slabs.map((x) => ({ from: String(x.from), rate: String(x.rate), half: x.rate_30 == null ? '' : String(x.rate_30) })) : [{ from: '0', rate: firstRate, half: '' }])
+export const toSlabs = (rows: Row[]): Slab[] => rows.filter((x) => x.rate.trim() !== '').map((x, i) => ({ from: i === 0 ? 0 : Number(x.from || 0), rate: Number(x.rate), ...(x.half.trim() === '' ? {} : { rate_30: Number(x.half) }) }))
 
-const stepsText = (steps?: Slab[]) => (steps && steps.length > 1 ? ` Your price by wallet balance: ${steps.map((x) => `from ₹${x.from}: ₹${x.rate}`).join(', ')}. The cheapest step you reach is kept.` : '')
+const stepsText = (steps?: Slab[]) => (steps && steps.length > 1 ? ` Your price by wallet balance: ${steps.map((x) => `from ₹${x.from}: ₹${x.rate}/min${x.rate_30 == null ? '' : ` or ₹${x.rate_30}/30s`}`).join(', ')}. The cheapest step you reach is kept.` : '')
 
 /** Price steps: the more money a customer holds in their wallet, the cheaper each minute. */
-export function SlabEditor({ title, hint, floor, rows, setRows }: { title: string; hint: string; floor: number; rows: Row[]; setRows: (r: Row[]) => void }) {
+export function SlabEditor({ title, hint, floor, rows, setRows, pulse, setPulse }: { title: string; hint: string; floor: number; rows: Row[]; setRows: (r: Row[]) => void; pulse: number; setPulse: (p: number) => void }) {
   const upd = (i: number, k: keyof Row, v: string) => setRows(rows.map((x, j) => (j === i ? { ...x, [k]: v } : x)))
   return (
     <div className="space-y-3 rounded-xl border p-4">
       <div><div className="font-medium">{title}</div><p className="mt-0.5 text-xs text-soft">{hint}</p></div>
-      <div className="grid grid-cols-[1fr_1fr_auto] items-end gap-2 text-xs font-medium text-soft"><span>From a wallet balance of (₹)</span><span>Price per minute (₹)</span><span className="w-9" /></div>
+      <label className="flex items-center gap-2 text-sm">Bill
+        <select className="h-9 rounded-lg border bg-transparent px-2 text-sm" value={pulse} onChange={(e) => setPulse(Number(e.target.value))}><option value={60}>every 60 seconds</option><option value={30}>every 30 seconds</option></select>
+      </label>
+      <div className="grid grid-cols-[1fr_1fr_1fr_auto] items-end gap-2 text-xs font-medium text-soft"><span>From a wallet balance of (₹)</span><span>Per minute, 60s billing (₹)</span><span>Per 30 sec, 30s billing (₹)</span><span className="w-9" /></div>
       {rows.map((x, i) => (
-        <div key={i} className="grid grid-cols-[1fr_1fr_auto] items-center gap-2">
+        <div key={i} className="grid grid-cols-[1fr_1fr_1fr_auto] items-center gap-2">
           <Input type="number" min={0} value={i === 0 ? '0' : x.from} disabled={i === 0} onChange={(e) => upd(i, 'from', e.target.value)} placeholder="5000" />
           <Input type="number" min={0} step="0.1" value={x.rate} onChange={(e) => upd(i, 'rate', e.target.value)} placeholder={String(Math.max(floor, 1))} />
+          <Input type="number" min={0} step="0.05" value={x.half} onChange={(e) => upd(i, 'half', e.target.value)} placeholder={x.rate ? `${Number(x.rate) / 2}` : 'half'} />
           <Button variant="ghost" size="sm" className="w-9" disabled={rows.length < 2 || i === 0} onClick={() => setRows(rows.filter((_, j) => j !== i))} aria-label="Remove this step">✕</Button>
         </div>
       ))}
       <div className="flex items-center justify-between">
-        <Button variant="secondary" size="sm" disabled={rows.length >= 8} onClick={() => setRows([...rows, { from: '', rate: '' }])}>Add a step</Button>
+        <Button variant="secondary" size="sm" disabled={rows.length >= 8} onClick={() => setRows([...rows, { from: '', rate: '', half: '' }])}>Add a step</Button>
         {floor > 0 && <span className="text-xs text-soft">Lowest price allowed: ₹{floor} per minute</span>}
       </div>
     </div>
@@ -51,6 +55,8 @@ function Setup({ r, onDone }: { r: Reseller | null; onDone: () => void }) {
   const [rate, setRate] = React.useState(r?.default_rate != null ? String(r.default_rate) : '')
   const [voiceRows, setVoiceRows] = React.useState<Row[]>(() => toRows(r?.voice_slabs, r?.default_rate != null ? String(r.default_rate) : ''))
   const [ivrRows, setIvrRows] = React.useState<Row[]>(() => toRows(r?.ivr_slabs, ''))
+  const [voicePulse, setVoicePulse] = React.useState(r?.voice_pulse ?? 60)
+  const [ivrPulse, setIvrPulse] = React.useState(r?.ivr_pulse ?? 60)
   const [busy, setBusy] = React.useState(false)
   const set = <K extends keyof ResellerForm>(k: K, v: ResellerForm[K]) => setF((x) => ({ ...x, [k]: v }))
   const address = f.custom_domain?.trim() || 'ai.yourcompany.com' 
@@ -59,7 +65,7 @@ function Setup({ r, onDone }: { r: Reseller | null; onDone: () => void }) {
     if (!f.brand_name.trim()) return toast.error('Give your company a name.')
     if (!f.custom_domain?.trim()) return toast.error('Enter the domain your customers will use, like ai.yourcompany.com.')
     if (!r && f.slug.length < 3) return toast.error('Give your company a name of at least 3 letters or numbers.')
-    const body = { ...f, default_rate: r ? (toSlabs(voiceRows)[0]?.rate ?? num(rate)) : num(rate), ...(r ? { voice_slabs: toSlabs(voiceRows), ivr_slabs: toSlabs(ivrRows) } : {}), logo_url: f.logo_url?.trim() || null, support_email: f.support_email?.trim() || null, support_phone: f.support_phone?.trim() || null, tagline: f.tagline?.trim() || null, custom_domain: f.custom_domain?.trim() || null }
+    const body = { ...f, default_rate: r ? (toSlabs(voiceRows)[0]?.rate ?? num(rate)) : num(rate), ...(r ? { voice_slabs: toSlabs(voiceRows), ivr_slabs: toSlabs(ivrRows), voice_pulse: voicePulse, ...(ivrPulse !== (r.ivr_pulse ?? 60) || toSlabs(ivrRows).length ? { ivr_pulse: ivrPulse } : {}) } : {}), logo_url: f.logo_url?.trim() || null, support_email: f.support_email?.trim() || null, support_phone: f.support_phone?.trim() || null, tagline: f.tagline?.trim() || null, custom_domain: f.custom_domain?.trim() || null }
     setBusy(true)
     try {
       if (r) { const { slug: _s, ...rest } = body; await resellerApi.change(rest); toast.success('Saved') } else { await resellerApi.apply(body); toast.success('Your company is created. We will switch it on after a quick check.') }
@@ -98,8 +104,8 @@ function Setup({ r, onDone }: { r: Reseller | null; onDone: () => void }) {
           {r ? (
             <>
               <p className="text-sm text-soft">Set what your customers pay per minute. Add steps to make minutes cheaper for customers who keep more in their wallet. You keep the difference between your price and what you pay {BRAND}.</p>
-              <SlabEditor title="AI voice agents" hint={floor ? `You pay ${BRAND} ₹${floor} per minute.${stepsText(r.wholesale_slabs)}` : `${BRAND} sets your wholesale price when it switches you on.`} floor={floor} rows={voiceRows} setRows={setVoiceRows} />
-              <SlabEditor title="IVR menus" hint={`You pay ${BRAND} ₹${r.ivr_wholesale_rate} per IVR minute.${stepsText(r.wholesale_ivr_slabs)} Leave the price empty to charge customers that standard price (you earn nothing on IVR).`} floor={r.ivr_wholesale_rate} rows={ivrRows} setRows={setIvrRows} />
+              <SlabEditor title="AI voice agents" hint={floor ? `You pay ${BRAND} ₹${floor} per minute.${stepsText(r.wholesale_slabs)}` : `${BRAND} sets your wholesale price when it switches you on.`} floor={floor} rows={voiceRows} setRows={setVoiceRows} pulse={voicePulse} setPulse={setVoicePulse} />
+              <SlabEditor title="IVR menus" hint={`You pay ${BRAND} ₹${r.ivr_wholesale_rate} per IVR minute.${stepsText(r.wholesale_ivr_slabs)} Leave the price empty to charge customers that standard price (you earn nothing on IVR).`} floor={r.ivr_wholesale_rate} rows={ivrRows} setRows={setIvrRows} pulse={ivrPulse} setPulse={setIvrPulse} />
             </>
           ) : (
             <>

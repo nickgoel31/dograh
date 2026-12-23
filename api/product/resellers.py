@@ -17,7 +17,7 @@ from api.db.product_models import ProductBillingSettingsModel, ProductMembership
 from api.product import billing as bl
 from api.product import config
 from api.product.errors import product_error
-from api.services.billing.wallet_service import wholesale_price
+from api.services.billing.wallet_service import step_price, wholesale_price
 
 RESERVED = {"app", "old", "api", "www", "admin", "mail", "docs", "status", "help", "support", "billing", "static", "cdn", "dev", "test", "staging", "swarvo", "vocalis"}
 _SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{1,28}[a-z0-9]$")
@@ -159,10 +159,17 @@ async def ivr_wholesale_rate(session, r: ProductResellerModel) -> float:
 async def set_wholesale_steps(session, ws: ProductWorkspaceModel, changes: dict) -> None:
     """The platform owner's price steps for a reseller. Only the kinds present in `changes` are touched; an empty list clears them."""
     org = await session.get(OrganizationModel, ws.live_org_id)
+    if changes.get("wholesale_pulse"):
+        org.wholesale_pulse = changes["wholesale_pulse"]
+        if org.wholesale_slabs and "wholesale_slabs" not in changes:
+            org.wholesale_rate = step_price(org.wholesale_slabs[0], org.wholesale_pulse)  # start again on the new cycle
+    if changes.get("wholesale_ivr_pulse"):
+        org.wholesale_ivr_pulse = changes["wholesale_ivr_pulse"]
+        org.wholesale_ivr_rate = None
     if "wholesale_slabs" in changes:
         org.wholesale_slabs = clean_slabs(changes["wholesale_slabs"], 0, "wholesale AI voice")
         if org.wholesale_slabs:
-            org.wholesale_rate = org.wholesale_slabs[0]["rate"]  # start again from the first step
+            org.wholesale_rate = step_price(org.wholesale_slabs[0], org.wholesale_pulse)  # start again from the first step
     if "wholesale_ivr_slabs" in changes:
         org.wholesale_ivr_slabs = clean_slabs(changes["wholesale_ivr_slabs"], 0, "wholesale IVR")
         org.wholesale_ivr_rate = None
@@ -180,42 +187,48 @@ def clean_slabs(raw, floor: float, what: str) -> list[dict] | None:
     for row in raw:
         try:
             start, rate = round(float(row["from"]), 2), round(float(row["rate"]), 4)
+            half = None if row.get("rate_30") is None else round(float(row["rate_30"]), 4)
         except (KeyError, TypeError, ValueError):
             raise product_error(400, "bad_slabs", f"Each {what} price step needs a wallet balance and a price.")
         if start < 0 or start > 100_000_000 or rate < 0 or rate > 10000:
             raise product_error(400, "bad_slabs", f"Check the numbers in your {what} price steps.")
-        out.append({"from": start, "rate": rate})
+        if half is not None and (half < 0 or half > 5000):
+            raise product_error(400, "bad_slabs", f"Check the 30-second prices in your {what} price steps.")
+        out.append({"from": start, "rate": rate, **({} if half is None else {"rate_30": half})})
     if out[0]["from"] != 0:
         raise product_error(400, "bad_slabs", f"The first {what} price step starts at a wallet balance of ₹0.")
     for a, b in zip(out, out[1:]):
         if b["from"] <= a["from"]:
             raise product_error(400, "bad_slabs", f"{what.capitalize()} price steps must go up in wallet balance.")
-        if b["rate"] > a["rate"]:
+        if b["rate"] > a["rate"] or step_price(b, 30) > step_price(a, 30):
             raise product_error(400, "bad_slabs", f"A bigger wallet should never pay more per minute ({what}).")
-    low = min(x["rate"] for x in out)
+    low = min(min(step_price(x, 60), step_price(x, 30)) for x in out)
     if low < floor:
         raise product_error(400, "rate_too_low", f"Your {what} price can't be below your wholesale price of ₹{floor:g} per minute.")
     return out
 
 
-def slab_rate(slabs: list[dict], balance: float) -> float:
+def slab_rate(slabs: list[dict], balance: float, pulse: int = 60) -> float:
     """The price per minute for a wallet holding this much: the last step whose balance it has reached."""
-    rate = float(slabs[0]["rate"])
+    rate = step_price(slabs[0], pulse)
     for s in slabs:
         if balance + 1e-9 >= float(s["from"]):
-            rate = float(s["rate"])
+            rate = step_price(s, pulse)
     return rate
 
 
-async def reset_customer_prices(session, r: ProductResellerModel) -> None:
+async def reset_customer_prices(session, r: ProductResellerModel, previous_rate: float | None = None) -> None:
     """New prices apply to every customer who was on the company's standard price (not one given a price by hand)."""
+    from api.product import rates
+
     for ws in await customers(session, r):
         s = await session.get(ProductBillingSettingsModel, ws.id)
         if s is None:
             continue
         s.locked_rate = s.ivr_locked_rate = None
-        if r.voice_slabs and s.voice_rate is not None and s.voice_rate == r.default_rate:
+        if r.voice_slabs and s.voice_rate is not None and s.voice_rate in (r.default_rate, previous_rate):
             s.voice_rate = None
+        await rates.sync_org_rate(session, ws)
 
 
 async def check_rate(session, r: ProductResellerModel, rate: float | None) -> None:
@@ -243,7 +256,8 @@ async def create(session, ws: ProductWorkspaceModel, *, slug: str, brand_name: s
 
 
 async def update(session, r: ProductResellerModel, *, brand_name=..., logo_url=..., primary_color=..., accent_color=..., support_email=..., support_phone=..., tagline=...,
-                 default_rate=..., custom_domain=..., voice_slabs=..., ivr_slabs=...) -> ProductResellerModel:
+                 default_rate=..., custom_domain=..., voice_slabs=..., ivr_slabs=..., voice_pulse=..., ivr_pulse=...) -> ProductResellerModel:
+    previous_rate = r.default_rate
     if brand_name is not ...:
         if not (brand_name or "").strip():
             raise product_error(400, "bad_name", "Your company needs a name.")
@@ -267,10 +281,15 @@ async def update(session, r: ProductResellerModel, *, brand_name=..., logo_url=.
         r.voice_slabs = clean_slabs(voice_slabs, await wholesale_rate(session, r), "AI voice calls")
         if r.voice_slabs:
             r.default_rate = r.voice_slabs[0]["rate"]
-        await reset_customer_prices(session, r)
+        await reset_customer_prices(session, r, previous_rate)
     if ivr_slabs is not ...:
         r.ivr_slabs = clean_slabs(ivr_slabs, await ivr_wholesale_rate(session, r), "IVR")
-        await reset_customer_prices(session, r)
+        await reset_customer_prices(session, r, previous_rate)
+    cycles = {k: v for k, v in (("voice_pulse", voice_pulse), ("ivr_pulse", ivr_pulse)) if v is not ... and v in (30, 60) and v != getattr(r, k)}
+    if cycles:
+        for k, v in cycles.items():
+            setattr(r, k, v)
+        await reset_customer_prices(session, r, previous_rate)
     if custom_domain is not ...:
         domain = clean_domain(custom_domain)
         if not domain and r.custom_domain:
@@ -304,7 +323,7 @@ async def customers(session, r: ProductResellerModel) -> list[ProductWorkspaceMo
 
 
 async def customer_count(session, r: ProductResellerModel) -> int:
-    return int(await session.scalar(select(func.count(ProductWorkspaceModel.id)).where(ProductWorkspaceModel.reseller_workspace_id == r.workspace_id)) or 0)
+    return int(await session.scalar(select(func.count(ProductWorkspaceModel.id)).where(ProductWorkspaceModel.reseller_workspace_id == r.workspace_id, ProductWorkspaceModel.parent_workspace_id.is_(None))) or 0)  # a customer's sub-accounts aren't extra customers
 
 
 async def customer_of(session, r: ProductResellerModel, public_id: str) -> ProductWorkspaceModel | None:

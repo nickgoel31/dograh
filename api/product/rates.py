@@ -37,6 +37,21 @@ async def company_slabs(session, ws: ProductWorkspaceModel, kind: str):
     return (steps or None), payer
 
 
+async def company_pulse(session, ws: ProductWorkspaceModel, kind: str) -> int | None:
+    """The billing cycle a company set for its customers (30 or 60 seconds), or None when it set none or this isn't a company's customer."""
+    from api.db.product_models import ProductResellerModel
+
+    payer = ws
+    if ws.billing_mode == "shared" and ws.parent_workspace_id:
+        payer = await session.get(ProductWorkspaceModel, ws.parent_workspace_id) or ws
+    if payer.reseller_workspace_id is None:
+        return None
+    r = await session.get(ProductResellerModel, payer.reseller_workspace_id)
+    if r is None:
+        return None
+    return r.voice_pulse if kind == "voice" else r.ivr_pulse
+
+
 async def workspace_rate(session, ws: ProductWorkspaceModel) -> float:
     """Today's price: the owner's hand-set price if there is one, else the cheapest slab the wallet has ever filled. A slab, once reached, is kept as the balance goes down."""
     fixed = await rate_override(session, ws)
@@ -47,7 +62,7 @@ async def workspace_rate(session, ws: ProductWorkspaceModel) -> float:
         from api.product.resellers import slab_rate
 
         payer_org = await session.get(OrganizationModel, payer.live_org_id)
-        now = slab_rate(steps, float(payer_org.balance or 0.0) if payer_org is not None else 0.0)
+        now = slab_rate(steps, float(payer_org.balance or 0.0) if payer_org is not None else 0.0, await company_pulse(session, ws, "voice") or 60)
         ps = await session.get(ProductBillingSettingsModel, payer.id)
         return min(now, ps.locked_rate) if ps is not None and ps.locked_rate else now
     org = await session.get(OrganizationModel, ws.live_org_id)
@@ -77,6 +92,9 @@ async def sync_org_rate(session, ws: ProductWorkspaceModel) -> float:
     org = await session.get(OrganizationModel, ws.live_org_id)
     if ws.billing_mode == "shared":
         return rate  # the parent's price and cycle apply
+    cycle = await company_pulse(session, ws, "voice")
+    if cycle and org is not None:
+        org.billing_pulse = cycle
     if await rate_override(session, ws) is not None:
         if org is not None:
             org.billing_rate = rate  # a price the owner set by hand: used as it is, also for brought-over organizations

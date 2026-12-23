@@ -81,7 +81,7 @@ async def rate_for(session, ws: ProductWorkspaceModel, pulse: int) -> float:
     steps, payer = await rates.company_slabs(session, ws, "ivr")
     if steps:  # a company's own IVR price steps, by wallet balance; the cheapest step reached is kept
         payer_org = await session.get(OrganizationModel, payer.live_org_id)
-        now = slab_rate(steps, float(payer_org.balance or 0.0) if payer_org is not None else 0.0)
+        now = slab_rate(steps, float(payer_org.balance or 0.0) if payer_org is not None else 0.0, pulse)
         if owner is not None:
             rate = min(now, owner.ivr_locked_rate) if owner.ivr_locked_rate else now
             if not owner.ivr_locked_rate or rate < owner.ivr_locked_rate:
@@ -535,7 +535,9 @@ async def charge_calls(session, wallet, now: datetime | None = None, limit: int 
             c.billed = True
             continue
         owner = await session.get(ProductBillingSettingsModel, c.workspace_id)
-        pulse = owner.ivr_pulse if owner is not None and owner.ivr_pulse in (30, 60) else settings_of(ivr)["pulse"]
+        from api.product import rates
+
+        pulse = owner.ivr_pulse if owner is not None and owner.ivr_pulse in (30, 60) else await rates.company_pulse(session, ws, "ivr") or settings_of(ivr)["pulse"]
         c.seconds = duration_seconds(c)
         minutes = seconds_billed(c.seconds, pulse)
         rate = await rate_for(session, ws, pulse)
@@ -551,7 +553,8 @@ async def charge_calls(session, wallet, now: datetime | None = None, limit: int 
                 if company is not None:
                     company_org = await session.get(OrganizationModel, company.live_org_id)
                     own = wholesale_price(company_org, "ivr")  # worked out on the balance before this call
-                    await wallet.charge(company.live_org_id, minutes, rate_per_minute(pulse) if own is None else own, f"IVR wholesale, call {c.id} ({pulse}s billing)", f"ivrw:{c.id}")
+                    cycle = company_org.wholesale_ivr_pulse or pulse
+                    await wallet.charge(company.live_org_id, seconds_billed(c.seconds, cycle), rate_per_minute(cycle) if own is None else own, f"IVR wholesale, call {c.id} ({cycle}s billing)", f"ivrw:{c.id}")
                     if own is not None:
                         company_org.wholesale_ivr_rate = own
             except Exception as e:  # noqa: BLE001 - the customer is already billed; a company that can't be debited must not hold the call back

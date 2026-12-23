@@ -7,7 +7,7 @@ import { http } from '@/lib/api/http'
 import type { Slab } from '@/lib/api/reseller'
 import { SlabEditor, toRows, toSlabs, type Row as Steps } from '@/pages/Reseller'
 
-type Row = { id: string; name: string; slug: string; brand_name: string; status: 'pending' | 'active' | 'suspended'; address: string; custom_domain: string | null; domain_ok: boolean; powered_by: boolean; wholesale_rate: number; customers: number; logo_url: string | null; primary_color: string | null; accent_color: string | null; support_email: string | null; support_phone: string | null; tagline: string | null; default_rate: number | null; wholesale_slabs: Slab[]; wholesale_ivr_slabs: Slab[] }
+type Row = { id: string; name: string; slug: string; brand_name: string; status: 'pending' | 'active' | 'suspended'; address: string; custom_domain: string | null; domain_ok: boolean; powered_by: boolean; wholesale_rate: number; customers: number; logo_url: string | null; primary_color: string | null; accent_color: string | null; support_email: string | null; support_phone: string | null; tagline: string | null; default_rate: number | null; wholesale_slabs: Slab[]; wholesale_ivr_slabs: Slab[]; wholesale_pulse: number | null; wholesale_ivr_pulse: number | null }
 type Change = { status: string; wholesale_rate?: number; max_customers?: number; clear_max?: boolean; domain_ok?: boolean; powered_by?: boolean }
 const say = (e: unknown) => toast.error(e instanceof Error ? e.message : 'Something went wrong. Please try again.')
 const TONE = { active: 'green', pending: 'orange', suspended: 'red' } as const
@@ -33,12 +33,16 @@ function Form({ r, onDone }: { r?: Row; onDone: () => void }) {
   const firstRows = () => toRows(r?.wholesale_slabs, r?.wholesale_rate ? String(r.wholesale_rate) : '')
   const [voice, setVoice] = React.useState<Steps[]>(firstRows)
   const [ivr, setIvr] = React.useState<Steps[]>(() => toRows(r?.wholesale_ivr_slabs, ''))
+  const [voicePulse, setVoicePulse] = React.useState(r?.wholesale_pulse ?? 60)
+  const [ivrPulse, setIvrPulse] = React.useState(r?.wholesale_ivr_pulse ?? 60)
   /** The wholesale part of what is sent; when editing, only the price table that was changed. */
   const wholesale = () => {
     const out: Record<string, unknown> = {}
     const v1 = toSlabs(voice)
-    if (!r || JSON.stringify(voice) !== JSON.stringify(firstRows())) Object.assign(out, v1.length ? { wholesale_rate: v1[0].rate, wholesale_slabs: v1.length > 1 ? v1 : [] } : {})
+    if (!r || JSON.stringify(voice) !== JSON.stringify(firstRows())) Object.assign(out, v1.length ? { wholesale_rate: v1[0].rate, wholesale_slabs: v1.length > 1 || v1[0].rate_30 != null ? v1 : [] } : {})
     if (!r || JSON.stringify(ivr) !== JSON.stringify(toRows(r.wholesale_ivr_slabs, ''))) out.wholesale_ivr_slabs = toSlabs(ivr)
+    if (!r || voicePulse !== (r.wholesale_pulse ?? 60)) out.wholesale_pulse = voicePulse
+    if (!r || ivrPulse !== (r.wholesale_ivr_pulse ?? 60)) out.wholesale_ivr_pulse = ivrPulse
     return out
   }
   const save = useMutation({
@@ -64,9 +68,9 @@ function Form({ r, onDone }: { r?: Row; onDone: () => void }) {
         {!r && field('email', "Account's sign-in email", 'owner@acme.com')}
         {FIELDS.map((f) => field(...f))}
       </div>
-      <div className="mt-4 grid gap-3 lg:grid-cols-2">
-        <SlabEditor title="Wholesale: AI voice (they pay you)" hint="The first row is their price per minute. Add steps to make it cheaper when their wallet holds more." floor={0} rows={voice} setRows={setVoice} />
-        <SlabEditor title="Wholesale: IVR (they pay you)" hint="Leave the price empty to charge your standard IVR price." floor={0} rows={ivr} setRows={setIvr} />
+      <div className="mt-4 grid gap-3 xl:grid-cols-2">
+        <SlabEditor title="Wholesale: AI voice (they pay you)" hint="The first row is their price per minute. Add steps to make it cheaper when their wallet holds more." floor={0} rows={voice} setRows={setVoice} pulse={voicePulse} setPulse={setVoicePulse} />
+        <SlabEditor title="Wholesale: IVR (they pay you)" hint="Leave the price empty to charge your standard IVR price." floor={0} rows={ivr} setRows={setIvr} pulse={ivrPulse} setPulse={setIvrPulse} />
       </div>
       {!r && <label className="mt-3 flex items-center gap-2 text-sm">Their domain already points here<Switch checked={live} onChange={setLive} label="Domain already points here" /></label>}
       <Button className="mt-3" variant="primary" size="sm" disabled={!ready || save.isPending} onClick={() => save.mutate()}>{r ? 'Save details' : 'Add reseller'}</Button>

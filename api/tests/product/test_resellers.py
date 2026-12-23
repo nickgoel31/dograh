@@ -11,7 +11,7 @@ from sqlalchemy import select
 
 from api.db import db_client, models, product_models
 from api.db.models import UserModel
-from api.product import config, manual_pay_router, public_info_router, reseller_router, subaccounts_router
+from api.product import config, manual_pay_router, public_info_router, reseller_router, subaccounts, subaccounts_router
 from api.services.billing import wallet_service
 from api.tests.product.support import bearer, make_client, signup
 
@@ -418,3 +418,58 @@ async def test_the_owner_sets_price_steps_for_what_a_reseller_pays(client, monke
     assert wholesale_price(org, "ivr") is None
     org.wholesale_ivr_slabs = [{"from": 0, "rate": 0.8}]
     assert wholesale_price(org, "ivr") == 0.8
+
+
+@pytest.mark.asyncio
+async def test_thirty_second_billing_takes_the_right_money_from_the_customer_and_the_company(client):
+    h, pub, pid, org, admin = await _live_reseller(client)
+    r = await client.put(f"/product/admin/resellers/{pub}/details", headers=admin,
+                         json={"wholesale_pulse": 30, "wholesale_slabs": [{"from": 0, "rate": 4, "rate_30": 2.2}]})
+    assert r.status_code == 200, r.text
+    r = await client.put("/product/reseller", headers=_as(h, pub), json={"voice_pulse": 30, "voice_slabs": [{"from": 0, "rate": 6, "rate_30": 3.5}]})
+    assert r.status_code == 200, r.text
+    me = (await client.post("/product/auth/signup", json={"email": "cust@shop.com", "password": "password123", "name": "Cy"}, headers=SITE)).json()
+    from api.product import billing as bl
+
+    async with client.session_factory() as s:
+        cust = (await s.execute(select(PW).where(PW.public_id == me["current_workspace"]["id"]))).scalar_one()
+        corg = await s.get(models.OrganizationModel, cust.live_org_id)
+        boss = await s.get(models.OrganizationModel, org)
+        corg.balance, boss.balance = 100.0, 100.0
+        cust_org = corg.id
+        await s.commit()
+        await bl.ensure_billing(s, client.wallet, cust)  # what opening the app does
+        await s.commit()
+    used = await wallet_service.record_usage(cust_org, 999, 70)  # 70 seconds is three 30-second steps
+    assert used.billed_seconds == 90 and used.money_charged == pytest.approx(10.5)
+    async with client.session_factory() as s:
+        assert (await s.get(models.OrganizationModel, cust_org)).balance == pytest.approx(89.5)
+        assert (await s.get(models.OrganizationModel, org)).balance == pytest.approx(100 - 6.6)
+
+
+@pytest.mark.asyncio
+async def test_a_company_customers_sub_account_is_charged_to_the_company_too(client):
+    from api.product import billing as bl
+
+    h, pub, pid, org, admin = await _live_reseller(client)  # wholesale 4, customers pay 6
+    me = (await client.post("/product/auth/signup", json={"email": "cust@shop.com", "password": "password123", "name": "Cy"}, headers=SITE)).json()
+    cid = me["current_workspace"]["id"]
+    async with client.session_factory() as s:
+        cust = (await s.execute(select(PW).where(PW.public_id == cid))).scalar_one()
+        await bl.ensure_billing(s, client.wallet, cust)
+        corg = await s.get(models.OrganizationModel, cust.live_org_id)
+        boss = await s.get(models.OrganizationModel, org)
+        corg.balance, boss.balance = 100.0, 100.0
+        cust_org, cust_id = corg.id, cust.id
+        user = await s.get(UserModel, cust.owner_user_id)
+        branch = await subaccounts.create(s, cust, user, "Branch")
+        await s.commit()
+        assert branch.reseller_workspace_id == pid
+        branch_org = branch.live_org_id
+    used = await wallet_service.record_usage(branch_org, 998, 60)
+    assert used.money_charged == pytest.approx(6)
+    async with client.session_factory() as s:
+        assert (await s.get(models.OrganizationModel, cust_org)).balance == pytest.approx(94)  # the shared wallet pays the company's price
+        assert (await s.get(models.OrganizationModel, org)).balance == pytest.approx(96)  # and the company pays wholesale
+    rows = (await client.get("/product/reseller", headers=_as(h, pub))).json()
+    assert rows["customers"] == 1  # a sub-account is not a second customer

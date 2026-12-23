@@ -4,6 +4,7 @@ support details and prices, seeing customers and earnings, and the platform owne
 from __future__ import annotations
 
 import uuid
+from typing import Literal
 
 from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, Field
@@ -37,7 +38,8 @@ class ApplyIn(BaseModel):
 
 class SlabIn(BaseModel):
     from_: float = Field(alias="from", ge=0)
-    rate: float = Field(ge=0, le=10000)
+    rate: float = Field(ge=0, le=10000)  # per minute when billed every 60 seconds
+    rate_30: float | None = Field(default=None, ge=0, le=5000)  # per 30 seconds when billed every 30 seconds
 
     model_config = {"populate_by_name": True}
 
@@ -54,6 +56,8 @@ class ChangeIn(BaseModel):
     custom_domain: str | None = Field(default=None, max_length=120)
     voice_slabs: list[SlabIn] | None = None
     ivr_slabs: list[SlabIn] | None = None
+    voice_pulse: Literal[30, 60] | None = None
+    ivr_pulse: Literal[30, 60] | None = None
 
 
 class RateIn(BaseModel):
@@ -81,12 +85,16 @@ class AdminNewIn(ApplyIn):
     domain_ok: bool = False
     wholesale_slabs: list[SlabIn] | None = None
     wholesale_ivr_slabs: list[SlabIn] | None = None
+    wholesale_pulse: Literal[30, 60] | None = None
+    wholesale_ivr_pulse: Literal[30, 60] | None = None
 
 
 class AdminDetailsIn(ChangeIn):
     wholesale_rate: float | None = Field(default=None, gt=0, le=10000)
     wholesale_slabs: list[SlabIn] | None = None
     wholesale_ivr_slabs: list[SlabIn] | None = None
+    wholesale_pulse: Literal[30, 60] | None = None
+    wholesale_ivr_pulse: Literal[30, 60] | None = None
 
 
 @router.get("/brand")
@@ -103,17 +111,20 @@ async def _mine(ctx: Ctx) -> ProductResellerModel:
     return r
 
 
+WHOLESALE_KEYS = {"wholesale_slabs", "wholesale_ivr_slabs", "wholesale_pulse", "wholesale_ivr_pulse"}
+
+
 async def _wholesale_steps(session, workspace_id: int) -> dict:
     ws = await session.get(ProductWorkspaceModel, workspace_id)
     org = await session.get(OrganizationModel, ws.live_org_id)
-    return {"wholesale_slabs": org.wholesale_slabs or [], "wholesale_ivr_slabs": org.wholesale_ivr_slabs or []}
+    return {"wholesale_slabs": org.wholesale_slabs or [], "wholesale_ivr_slabs": org.wholesale_ivr_slabs or [], "wholesale_pulse": org.wholesale_pulse, "wholesale_ivr_pulse": org.wholesale_ivr_pulse}
 
 
 async def _view(ctx: Ctx, r: ProductResellerModel) -> dict:
     return {"status": r.status, "slug": r.slug, "address": rs.address_of(r), "custom_domain": r.custom_domain, "domain_ok": bool(r.domain_ok), "cname_target": rs.cname_target(),
             "brand_name": r.brand_name, "logo_url": r.logo_url, "primary_color": r.primary_color, "accent_color": r.accent_color, "support_email": r.support_email,
             "support_phone": r.support_phone, "tagline": r.tagline, "default_rate": r.default_rate, "powered_by": bool(r.powered_by),
-            "voice_slabs": r.voice_slabs or [], "ivr_slabs": r.ivr_slabs or [], "ivr_wholesale_rate": await rs.ivr_wholesale_rate(ctx.session, r), **await _wholesale_steps(ctx.session, r.workspace_id),
+            "voice_slabs": r.voice_slabs or [], "ivr_slabs": r.ivr_slabs or [], "voice_pulse": r.voice_pulse or 60, "ivr_pulse": r.ivr_pulse, "ivr_wholesale_rate": await rs.ivr_wholesale_rate(ctx.session, r), **await _wholesale_steps(ctx.session, r.workspace_id),
             "wholesale_rate": await rs.wholesale_rate(ctx.session, r), "customers": await rs.customer_count(ctx.session, r)}
 
 
@@ -299,8 +310,8 @@ async def admin_create(body: AdminNewIn, base=Depends(require_admin)):
     if ws is None:
         raise product_error(400, "not_main_account", "That person has no main account of their own (they may be a customer of another reseller).")
     await _set_wholesale(session, ws, body.wholesale_rate)
-    await rs.set_wholesale_steps(session, ws, body.model_dump(include={"wholesale_slabs", "wholesale_ivr_slabs"}, exclude_none=True, by_alias=True))
-    fields = body.model_dump(exclude={"email", "slug", "brand_name", "wholesale_rate", "domain_ok", "wholesale_slabs", "wholesale_ivr_slabs"})
+    await rs.set_wholesale_steps(session, ws, body.model_dump(include=WHOLESALE_KEYS, exclude_none=True, by_alias=True))
+    fields = body.model_dump(exclude={"email", "slug", "brand_name", "wholesale_rate", "domain_ok", *WHOLESALE_KEYS})
     r = await rs.create(session, ws, slug=body.slug, brand_name=body.brand_name, **fields)
     await rs.approve(session, r, status="active", wholesale=await rs.wholesale_rate(session, r))
     r.domain_ok = bool(body.domain_ok and r.custom_domain)
@@ -320,7 +331,7 @@ async def admin_details(public_id: str, body: AdminDetailsIn, base=Depends(requi
     wholesale = changes.pop("wholesale_rate", None)
     if wholesale is not None:
         await _set_wholesale(session, ws, wholesale)
-    await rs.set_wholesale_steps(session, ws, {k: changes.pop(k) for k in ("wholesale_slabs", "wholesale_ivr_slabs") if k in changes})
+    await rs.set_wholesale_steps(session, ws, {k: changes.pop(k) for k in WHOLESALE_KEYS if k in changes})
     await rs.update(session, r, **changes)
     await audit.record(session, ws.id, admin.id, "admin.reseller_edited", r.slug, {"by": admin.email})
     await session.commit()

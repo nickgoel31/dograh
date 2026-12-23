@@ -15,6 +15,7 @@ from api.db.product_models import ProductAgentModel, ProductBillingSettingsModel
 from api.product import ivr as ivr_mod
 from api.product import ivr_audio
 from api.product import ivr_engine as eng
+from api.product import rates
 from api.product.deps import Ctx, get_ctx, get_session, require
 from api.product.errors import product_error
 from api.product.ids import encode_id
@@ -114,6 +115,8 @@ async def _out(ctx: Ctx, r: ProductIvrModel) -> IvrOut:
     locked = owner is not None and owner.ivr_pulse in (30, 60)
     if locked:
         st["pulse"] = owner.ivr_pulse
+    elif cycle := await rates.company_pulse(ctx.session, ctx.workspace, "ivr"):  # their company sets the billing cycle
+        st["pulse"], locked = cycle, True
     return IvrOut(id=r.public_id, name=r.name, status=r.status, flow=r.flow or {}, settings=st, pulse_locked=locked, problems=eng.problems(r.flow) if r.flow else [],
                   numbers=await _numbers_of(ctx, r.public_id), calls=int(calls), updated=r.updated_at.isoformat() if r.updated_at else None)
 

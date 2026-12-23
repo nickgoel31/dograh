@@ -170,6 +170,9 @@ class OrganizationModel(Base):
     wholesale_slabs = Column(JSON, nullable=True)
     wholesale_ivr_slabs = Column(JSON, nullable=True)  # the same for IVR minutes (empty = the platform's standard IVR price)
     wholesale_ivr_rate = Column(Float, nullable=True)  # the cheapest IVR step reached
+    # Billing cycle (30 or 60 seconds) the reseller is charged at. Empty: the same cycle as the customer's call.
+    wholesale_pulse = Column(Integer, nullable=True)
+    wholesale_ivr_pulse = Column(Integer, nullable=True)
     max_child_orgs = Column(Integer, nullable=True)
     # Default model profile used for every call made by this organization.
     model_profile_id = Column(
