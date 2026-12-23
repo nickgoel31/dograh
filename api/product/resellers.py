@@ -13,7 +13,7 @@ import re
 
 from sqlalchemy import func, select
 
-from api.db.models import OrganizationModel
+from api.db.models import OrganizationModel, UserModel
 from api.db.product_models import ProductBillingSettingsModel, ProductMembershipModel, ProductResellerModel, ProductWorkspaceModel
 from api.product import billing as bl
 from api.product import config
@@ -380,6 +380,8 @@ async def earnings(session, r: ProductResellerModel, period: str | None = None) 
     subs = await customers(session, r)
     sold = await ov.sales(session, subs, start, end)
     spent = await ov.costs(session, own.live_org_id, start, end)
+    # What each customer signs in with. A sub-account's owner is its main account, so it is left blank there.
+    emails = dict((await session.execute(select(UserModel.id, UserModel.email).where(UserModel.id.in_([w.owner_user_id for w in subs if w.parent_workspace_id is None])))).all())
     for w in subs:
         entries = [x for x in sold if x["org"] == w.live_org_id]
         minutes = round(sum(e["minutes"] for e in entries), 2)
@@ -390,6 +392,7 @@ async def earnings(session, r: ProductResellerModel, period: str | None = None) 
         rows.append({"id": w.public_id, "name": w.name, "calls": len(entries), "minutes": minutes, "revenue": revenue, "cost": cost, "margin": round(revenue - cost, 2),
                      "rate": float(s.voice_rate) if s is not None and s.voice_rate is not None else (float(org.billing_rate) if org is not None and org.billing_rate else None),
                      "balance": round(float(org.balance or 0.0), 2) if org is not None else 0.0, "joined": w.created_at.isoformat() if w.created_at else None,
+                     "email": emails.get(w.owner_user_id) if w.parent_workspace_id is None else None,
                      "contact_email": w.contact_email, "contact_phone": w.contact_phone,
                      "products": [p for p in (w.products or []) if p in ("voice", "ivr")] or ["voice", "ivr"], "paused": bool(w.suspended), "sub": w.parent_workspace_id is not None})
         tot["calls"] += len(entries); tot["minutes"] += minutes; tot["revenue"] += revenue; tot["cost"] += cost

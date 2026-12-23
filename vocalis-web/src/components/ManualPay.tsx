@@ -91,7 +91,7 @@ export function ReceivePanel({ who = 'customers' }: { who?: string }) {
 }
 
 /** For a customer or sub-account: pay the company by UPI or QR and send the proof. Shows nothing when there is nobody to pay. */
-export function PayCard() {
+export function PayCard({ inline }: { inline?: boolean }) { // inline: it stands where the online "Add money" box would be
   const qc = useQueryClient()
   const p = useQuery({ queryKey: ['mp-payee'], queryFn: manualPayApi.payee, retry: false })
   const claims = useQuery({ queryKey: ['mp-claims'], queryFn: manualPayApi.claims, enabled: !!p.data?.available })
@@ -106,13 +106,13 @@ export function PayCard() {
     try { await manualPayApi.send({ amount: n, reference: f.reference.trim() || undefined, screenshot: f.screenshot || undefined }); toast.success('Sent. You will get the money in your wallet once it is checked.'); setF({ amount: '', reference: '', screenshot: '' }); qc.invalidateQueries({ queryKey: ['mp-claims'] }) } catch (e) { say(e) } finally { setBusy(false) }
   }
   return (
-    <Card className="mb-6 space-y-3 p-4">
+    <Card className={inline ? 'space-y-3 p-6' : 'mb-6 space-y-3 p-4'}>
       <div><h3 className="font-semibold">Pay {p.data.to} by UPI</h3><p className="text-sm text-soft">{p.data.note || 'Pay using any UPI app, then send the screenshot below.'}</p></div>
       <div className="flex flex-wrap items-center gap-5">
         {(p.data.qr_image || autoQr) && <img src={p.data.qr_image || autoQr} alt="Payment QR" className="h-40 w-40 rounded-lg border bg-white object-contain" />}
         <div className="text-sm">{p.data.upi_id && <div>UPI id: <b className="select-all">{p.data.upi_id}</b></div>}{p.data.payee_name && <div className="text-soft">{p.data.payee_name}</div>}</div>
       </div>
-      <div className="grid gap-3 sm:grid-cols-3">
+      <div className={inline ? 'grid gap-3' : 'grid gap-3 sm:grid-cols-3'}>
         <Field label="Amount you paid (₹)"><Input type="number" min={0} step="any" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} /></Field>
         <Field label="UPI reference (optional)"><Input value={f.reference} onChange={(e) => setF({ ...f, reference: e.target.value })} placeholder="12 digit number" /></Field>
         <Field label="Payment screenshot"><input type="file" accept="image/*" className="text-sm" onChange={async (e) => { const file = e.target.files?.[0]; if (file) try { setF({ ...f, screenshot: await pictureToUrl(file) }) } catch (er) { say(er) } }} /></Field>

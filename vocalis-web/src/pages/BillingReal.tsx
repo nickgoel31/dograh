@@ -15,6 +15,7 @@ import { PRODUCT_INFO, ProductUsage, type Product, type ProductRow } from '@/com
 import { cn } from '@/lib/utils'
 import type { components } from '@/lib/api/schema'
 import { PayCard } from '@/components/ManualPay'
+import { manualPayApi } from '@/lib/api/manualpay'
 
 type Summary = components['schemas']['SummaryOut']
 type Invoice = components['schemas']['InvoiceOut']
@@ -136,7 +137,9 @@ function Ladder({ rows, curIdx, currency }: { rows: Row[]; curIdx: number; curre
 export default function RealBilling() {
   const qc = useQueryClient()
   const mode = useUI((s) => s.mode)
-  const onCompanySite = !!useMe().data?.branding?.reseller
+  const me = useMe().data
+  const onCompanySite = !!me?.branding?.reseller
+  const payee = useQuery({ queryKey: ['mp-payee'], queryFn: manualPayApi.payee, retry: false }) // the company's own UPI or QR
   const workspaceId = useUI((s) => s.workspaceId)
   const [days, setDays] = React.useState(30)
   const [product, setProduct] = React.useState<Product>('all')
@@ -206,6 +209,9 @@ export default function RealBilling() {
   const limitPct = s.spend_limit ? Math.min(100, Math.round((s.month_usage_value / s.spend_limit) * 100)) : 0
   const canPay = s.payments_enabled && !s.free_mode
   const gstRate = s.gst_rate ?? 0 // prices exclude GST: it is added on top of what goes into the wallet
+  // A company with no payment gateway takes money by its own UPI only, so its customers get no online "Add money" box.
+  const qrOnly = onCompanySite && !s.payments_enabled
+  const payHelp = me?.current_workspace?.sub_account ? 'your account admin' : [me?.branding?.name, me?.branding?.support_email, me?.branding?.support_phone].filter(Boolean).join(', ')
   const statusTone = (st: string) => (st === 'paid' || st === 'captured' ? 'green' : st === 'failed' ? 'red' : st === 'created' ? 'orange' : 'gray')
   const statusLabel = (st: string) => ({ created: 'waiting for payment', canceled: 'cancelled', expired: 'expired', paid: 'paid' } as Record<string, string>)[st] ?? st
 
@@ -230,7 +236,7 @@ export default function RealBilling() {
   return (
     <>
       <PageHeader title="Billing & Usage" subtitle="Add money, see what you spent, and download invoices." />
-      <PayCard />
+      {!qrOnly && <PayCard />}
       {s.limit_state !== 'ok' && (
         <div className="mb-5 flex items-center gap-3 rounded-2xl border border-warn/40 bg-warn/10 p-4 text-sm text-warn" role="alert">
           <AlertTriangle size={17} className="shrink-0" />
@@ -270,6 +276,11 @@ export default function RealBilling() {
         </Panel>
 
         {/* ---------- add money ---------- */}
+        {qrOnly ? (payee.data?.available ? <PayCard inline /> : (
+          <Panel className="flex flex-col justify-center p-6 sm:p-7">
+            <h3 className="text-[15px] font-semibold">Add money</h3>
+            <p className="mt-2 text-sm text-soft">{payee.isLoading ? 'Loading…' : `To add money to your wallet, contact ${payHelp || 'whoever gave you this account'}.`}</p>
+          </Panel>)) : (
         <Panel className="flex flex-col p-6 sm:p-7">
           <h3 className="text-[15px] font-semibold">Add money</h3>
           <div className="mt-4 flex flex-wrap gap-2">{PRESETS.map((p) => <Chip key={p} active={amt === p} onClick={() => setAmount(String(p))}>{fmt(p, s.currency, 0)}</Chip>)}</div>
@@ -293,7 +304,7 @@ export default function RealBilling() {
             </p>)}
           {!s.payments_enabled && <p className="mt-3 text-xs text-soft">Online payments are being switched on. They will appear here shortly.</p>}
           <p className="mt-auto flex items-center gap-1.5 pt-5 text-xs text-soft"><ShieldCheck size={13} />Pay by card, UPI or net banking. A GST invoice is made for every payment, under Invoices.</p>
-        </Panel>
+        </Panel>)}
       </div>
 
       {/* ---------- how pricing works, tucked away ---------- */}

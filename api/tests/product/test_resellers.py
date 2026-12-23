@@ -607,6 +607,8 @@ async def test_reset_is_only_for_a_customers_own_main_account(client):
     reset = lambda ws: client.post(f"/product/reseller/customers/{ws}/reset-password", headers=_as(h, pub))
     assert (await reset(made.json()["id"])).json()["detail"]["code"] == "sub_account"
     assert (await reset(cust)).status_code == 200  # having sub-accounts of their own doesn't stop the main account
+    rows = (await client.get("/product/reseller/customers", headers=_as(h, pub))).json()["customers"]
+    assert {r["id"]: r["email"] for r in rows} == {cust: "cust@shop.com", made.json()["id"]: None}  # the company sees what they sign in with
 
     async with client.session_factory() as s:  # the same person also belongs to an account that isn't this company's
         user = (await s.execute(select(models.UserModel).where(models.UserModel.email == "cust@shop.com"))).scalar_one()

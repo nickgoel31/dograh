@@ -172,7 +172,7 @@ async def workspace_detail(public_id: str, base=Depends(require_admin), wallet: 
         "balance": float(w.get("balance", 0) or 0), "minutes_available": float(w.get("minutes_available", 0) or 0),
         "month_minutes": round(sum(e["minutes"] for e in entries), 2), "month_spend": round(sum(e["value"] for e in entries), 2),
         "calls_30d": (await _calls(session, [ws.live_org_id], day)).get(ws.live_org_id, 0),
-        "phone_verified": s.phone_verified_at is not None, "verified_phone": phone_verify.mask(s.verified_phone), "bonus_given": s.signup_bonus_at is not None,
+        "phone_verified": s.phone_verified_at is not None, "verified_phone": f"+{s.verified_phone}" if s.verified_phone else None, "bonus_given": s.signup_bonus_at is not None,
         "members": [{"email": e, "role": r} for e, r in members],
         "agents": [{"id": a.public_id, "name": a.name, "status": a.status, "voice": a.voice_id} for a in agents],
         "swarvo_tts": ws.public_id in await swarvo_access.workspace_ids_with_access(session),

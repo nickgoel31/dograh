@@ -1,5 +1,6 @@
 """Agent script, the in-app assistant, identity verification (KYC) before buying numbers, and number prices."""
 
+import pytest
 import base64
 
 import pytest_asyncio
@@ -264,6 +265,33 @@ def test_plivo_requirements_read_required_fields():
     reply = {"requirement_id": "r", "document_types": [{"document_type_id": "d1", "name": "Registration Certificate", "proof_required": True,
                                                          "required_fields": [{"field_name": "business_name", "required": True}, {"field_name": "note", "required": False}]}]}
     assert plivo_kyc._doc_types(reply)[0]["fields"] == ["business_name"]
+
+
+async def test_details_only_documents_are_sent_to_plivo_without_a_file():
+    import httpx
+
+    from api.product import plivo_kyc
+
+    reply = {"document_types": [{"document_type_id": "d-pan", "name": "PAN Card", "proof_required": True, "required_fields": []},
+                                {"document_type_id": "d-details", "name": "Business Details", "proof_required": False, "required_fields": [{"field_name": "business_name", "required": True}]}]}
+    sent = []
+
+    def handle(request):
+        if request.url.path.endswith("Requirements"):
+            return httpx.Response(200, json=reply)
+        sent.append(request.content.decode("utf-8", "ignore"))
+        return httpx.Response(201, json={"compliance_id": "cmp-9"})
+
+    comp = plivo_kyc.PlivoCompliance("id", "token", transport=httpx.MockTransport(handle))
+    assert [d["kind"] for d in await comp.needed("individual")] == ["pan"]  # nothing to upload for the details-only one
+    pan = {"kind": "pan", "name": "scan.pdf", "mime": "application/pdf", "b64": "JVBERi0="}
+    assert await comp.submit({"business_type": "individual", "business_name": "Asha Rao"}, [pan], None) == "cmp-9"
+    assert '"document_type_id": "d-details", "data_fields": {"business_name": "Asha Rao"}' in sent[0]
+    assert "documents[0].file" in sent[0] and "documents[1].file" not in sent[0]
+
+    reply["document_types"][1]["required_fields"].append({"field_name": "aadhaar_number", "required": True})
+    with pytest.raises(plivo_kyc.ComplianceError, match="aadhaar_number"):  # said plainly, instead of being left out
+        await comp.submit({"business_type": "individual", "business_name": "Asha Rao"}, [pan], None)
 
 
 async def test_the_form_asks_for_what_plivo_needs(client):

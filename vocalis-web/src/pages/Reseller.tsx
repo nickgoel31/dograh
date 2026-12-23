@@ -201,6 +201,12 @@ function ManageCustomer({ c, onClose, onWallet }: { c: ResellerCustomer; onClose
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()} title={`Manage ${c.name}`} description="What this customer can use, how to reach them, and whether their calls are on.">
       <div className="space-y-4">
+        {c.email && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border p-3">
+            <div className="min-w-0"><div className="text-xs text-soft">They sign in with</div><div className="truncate text-sm font-medium">{c.email}</div></div>
+            <Button size="sm" variant="secondary" onClick={() => void navigator.clipboard.writeText(c.email!).then(() => toast.success('Copied'))}><Copy size={14} />Copy</Button>
+          </div>
+        )}
         <Field label="Name"><Input value={name} onChange={(e) => setName(e.target.value)} /></Field>
         <div>
           <div className="mb-1.5 text-sm font-medium">Products they can use</div>
@@ -235,7 +241,7 @@ function Customers() {
   }
   const [find, setFind] = React.useState('')
   const d = q.data
-  const shown = (d?.customers ?? []).filter((c) => `${c.name} ${c.contact_email ?? ''} ${c.contact_phone ?? ''}`.toLowerCase().includes(find.trim().toLowerCase()))
+  const shown = (d?.customers ?? []).filter((c) => `${c.name} ${c.email ?? ''} ${c.contact_email ?? ''} ${c.contact_phone ?? ''}`.toLowerCase().includes(find.trim().toLowerCase()))
   return (
     <div className="space-y-5">
       <div className="grid gap-4 sm:grid-cols-4">
@@ -252,7 +258,7 @@ function Customers() {
             <thead><tr className="border-b text-left text-xs uppercase tracking-wider text-soft"><th className="p-3">Customer</th><th className="p-3">Can use</th><th className="p-3 text-right">Calls</th><th className="p-3 text-right">Minutes</th><th className="p-3 text-right">Billed</th><th className="p-3 text-right">Your cost</th><th className="p-3 text-right">You keep</th><th className="p-3 text-right">Wallet</th><th className="p-3">Price / min</th><th className="p-3" /></tr></thead>
             <tbody>{shown.map((c) => (
               <tr key={c.id} className="border-b last:border-0">
-                <td className="p-3 font-medium">{c.name}{c.paused && <span className="ml-2 text-xs font-normal text-bad">paused</span>}{(c.contact_email || c.contact_phone) && <div className="text-xs font-normal text-soft">{[c.contact_email, c.contact_phone].filter(Boolean).join(" · ")}</div>}{c.joined && <div className="text-xs font-normal text-soft">Joined {new Date(c.joined).toLocaleDateString()}</div>}</td><td className="p-3 text-xs text-soft">{(c.products ?? ['voice', 'ivr']).map((x) => (x === 'ivr' ? 'IVR' : 'Voice')).join(' + ')}</td><td className="p-3 text-right">{c.calls}</td><td className="p-3 text-right">{c.minutes}</td><td className="p-3 text-right">{money(c.revenue, 2)}</td><td className="p-3 text-right text-soft">{money(c.cost, 2)}</td><td className="p-3 text-right">{money(c.margin, 2)}</td><td className="p-3 text-right">{money(c.balance)}</td>
+                <td className="p-3 font-medium">{c.name}{c.paused && <span className="ml-2 text-xs font-normal text-bad">paused</span>}{c.sub && <div className="text-xs font-normal text-soft">Sub-account</div>}{c.email && <div className="text-xs font-normal text-soft">{c.email}</div>}{(c.contact_email || c.contact_phone) && <div className="text-xs font-normal text-soft">Support: {[c.contact_email, c.contact_phone].filter(Boolean).join(" · ")}</div>}{c.joined && <div className="text-xs font-normal text-soft">Joined {new Date(c.joined).toLocaleDateString()}</div>}</td><td className="p-3 text-xs text-soft">{(c.products ?? ['voice', 'ivr']).map((x) => (x === 'ivr' ? 'IVR' : 'Voice')).join(' + ')}</td><td className="p-3 text-right">{c.calls}</td><td className="p-3 text-right">{c.minutes}</td><td className="p-3 text-right">{money(c.revenue, 2)}</td><td className="p-3 text-right text-soft">{money(c.cost, 2)}</td><td className="p-3 text-right">{money(c.margin, 2)}</td><td className="p-3 text-right">{money(c.balance)}</td>
                 <td className="p-3"><div className="flex items-center gap-2"><Input className="h-8 w-20" type="number" min={0} step="0.1" value={rates[c.id] ?? String(c.rate ?? '')} onChange={(e) => setRates((x) => ({ ...x, [c.id]: e.target.value }))} />{rates[c.id] != null && <Button size="sm" onClick={() => save(c.id)}>Save</Button>}</div></td>
                 <td className="p-3 text-right"><div className="flex justify-end gap-2"><Button size="sm" variant="secondary" onClick={() => setManage(c)}>Manage</Button><Button size="sm" variant="ghost" onClick={() => setAdjust({ id: c.id, name: c.name })}>Adjust wallet</Button></div></td>
               </tr>))}</tbody>

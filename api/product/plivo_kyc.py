@@ -48,7 +48,7 @@ def _doc_types(obj) -> list[dict]:
             ident = o.get("document_type_id") or (o.get("id") if ("proof_required" in o or "data_fields" in o) else None)
             if ident:
                 found.append({"id": str(ident), "name": str(o.get("name") or o.get("document_name") or o.get("document_type") or o.get("label") or ""),
-                              "required": bool(o.get("proof_required", True)),
+                              "proof": bool(o.get("proof_required", True)),  # False: typed details only, no file, but still part of the application
                               "fields": [str(f.get("field_name") or f.get("name")) for f in (o.get("required_fields") or o.get("data_fields") or []) if isinstance(f, dict) and f.get("required", True)]})
             for v in o.values():
                 walk(v)
@@ -90,13 +90,13 @@ class PlivoCompliance:
         return _doc_types(r.json())
 
     async def needed(self, business_type: str) -> list[dict]:
-        """The documents Plivo wants for this kind of customer, in our own names: [{kind, name, required}]. Unknown ones are skipped."""
+        """The files Plivo wants from this kind of customer, in our own names: [{kind, name, required}]. Unknown ones are skipped."""
         out, seen = [], set()
         for t in await self.requirements(business_type):
             k = kind_of(t["name"])
-            if k and k not in seen:
+            if t["proof"] and k and k not in seen:
                 seen.add(k)
-                out.append({"kind": k, "name": t["name"], "required": t["required"]})
+                out.append({"kind": k, "name": t["name"], "required": True})
         return out
 
     async def submit(self, data: dict, docs: list[dict], callback_url: str | None, compliance_id: str | None = None) -> str:
@@ -106,23 +106,23 @@ class PlivoCompliance:
         if not required:
             raise ComplianceError("Plivo returned no document list for this kind of customer")
         have = {d["kind"]: d for d in docs}
+        values = {"business_name": data.get("business_name"), "gstin": data.get("gstin"), "gst_number": data.get("gstin"), "pan": data.get("pan"), "pan_number": data.get("pan"),
+                  "address": data.get("address"), "udyam_number": data.get("registration_number"), "registration_number": data.get("registration_number"), "cin": data.get("registration_number")}
         meta, files, used = [], {}, set()
-        for i, t in enumerate(required):
-            kind = kind_of(t["name"])
-            d = have.get(kind) if kind else None
-            if d is None or d["name"] in used:
-                if t["required"]:
+        for t in required:  # every type Plivo lists has to be in the application
+            fields = {f: values[f] for f in t["fields"] if values.get(f)}
+            if t["proof"]:
+                kind = kind_of(t["name"])
+                d = have.get(kind) if kind and kind not in used else None
+                if d is None:
                     raise ComplianceError(f"missing a document Plivo needs: {t['name']}")
-                continue
-            used.add(d["name"])
-            fields = {}
-            for f in t["fields"]:
-                v = {"business_name": data.get("business_name"), "gstin": data.get("gstin"), "gst_number": data.get("gstin"), "pan": data.get("pan"), "pan_number": data.get("pan"),
-                     "address": data.get("address"), "udyam_number": data.get("registration_number"), "registration_number": data.get("registration_number"), "cin": data.get("registration_number")}.get(f)
-                if v:
-                    fields[f] = v
+                used.add(kind)
+                files[f"documents[{len(meta)}].file"] = (re.sub(r"[^A-Za-z0-9._-]", "_", d["name"])[:90] or "document", base64.b64decode(d["b64"]), d["mime"])
+            else:
+                unknown = [f for f in t["fields"] if f not in fields]
+                if unknown:
+                    raise ComplianceError(f"Plivo needs {', '.join(unknown)} for {t['name']}, which our form doesn't collect")
             meta.append({"document_type_id": t["id"], **({"data_fields": fields} if fields else {})})
-            files[f"documents[{len(meta) - 1}].file"] = (re.sub(r"[^A-Za-z0-9._-]", "_", d["name"])[:90] or "document", base64.b64decode(d["b64"]), d["mime"])
         end_user = {"type": user_type(data["business_type"]), "name": data["business_name"], "email": data.get("contact_email"), "address_line1": data.get("address"),
                     "city": data.get("city"), "state": data.get("state"), "postal_code": data.get("postal_code"), "country": "IN", "registration_number": data.get("registration_number")}
         body = {"country_iso": "IN", "number_type": "local", "alias": (data.get("alias") or data.get("business_name") or "customer")[:99],
