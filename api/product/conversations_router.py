@@ -10,6 +10,7 @@ from sqlalchemy.orm import load_only
 
 from api.db.models import WorkflowModel, WorkflowRunModel
 from api.db.product_models import ProductAgentModel
+from api.enums import CallType
 from api.product import config
 from api.product import conversations as conv
 from api.product import pricing, urgency
@@ -63,6 +64,7 @@ class CallOut(BaseModel):
     fail_reason: str | None = None
     test: bool
     source: str = "agent"  # "my_number" for a call forwarded from the customer's own phone
+    direction: str = "inbound"  # "inbound" = the agent picked up, "outbound" = the agent called them
     tags: list[str] = []  # urgent / whatsapp / callback, from what the caller said
 
 
@@ -98,6 +100,13 @@ def _price(ctx: Ctx, duration: float | None, run_id: int | None = None) -> float
     return round(pricing.billed_minutes(duration) * _rate_for(ctx, run_id), 2)
 
 
+def _direction(run: WorkflowRunModel, phone: str | None) -> str:
+    """Browser and practice calls are stored as outbound by default. Only a call to a phone number was really dialled by the agent."""
+    if (run.initial_context or {}).get("forwarded_from_personal_number") or not phone:
+        return "inbound"
+    return "outbound" if run.call_type == CallType.OUTBOUND.value else "inbound"
+
+
 def _out(ctx: Ctx, run: WorkflowRunModel, agents: dict[int, ProductAgentModel]) -> CallOut:
     gathered = run.gathered_context or {}
     duration = conv.duration_seconds(run.cost_info, run.usage_info)
@@ -114,6 +123,7 @@ def _out(ctx: Ctx, run: WorkflowRunModel, agents: dict[int, ProductAgentModel]) 
         outcome=outcome, cost=_price(ctx, duration, run.id) if ctx.sees_pricing else None, fail_reason=conv.failure_reason(outcome),
         test=ctx.environment == "test" and not (run.initial_context or {}).get("forwarded_from_personal_number"),
         source="my_number" if (run.initial_context or {}).get("forwarded_from_personal_number") else "agent",
+        direction=_direction(run, phone),
         tags=[t for t in (gathered.get("swarvo_tags") or []) if t in urgency.TAGS],
     )
 
@@ -184,7 +194,7 @@ async def list_calls(
     await _load_rate(ctx)
     stmt = _scope(ctx).options(load_only(
         WorkflowRunModel.id, WorkflowRunModel.workflow_id, WorkflowRunModel.created_at, WorkflowRunModel.is_completed,
-        WorkflowRunModel.cost_info, WorkflowRunModel.usage_info, WorkflowRunModel.initial_context,
+        WorkflowRunModel.call_type, WorkflowRunModel.cost_info, WorkflowRunModel.usage_info, WorkflowRunModel.initial_context,
         WorkflowRunModel.gathered_context, WorkflowRunModel.recording_url, *([WorkflowRunModel.logs] if text else []),
     ))
     if agent:
@@ -274,7 +284,7 @@ async def export_csv(ctx: Ctx = Depends(get_ctx)):
     agents = await _agents(ctx)
     stmt = _scope(ctx).options(load_only(
         WorkflowRunModel.id, WorkflowRunModel.workflow_id, WorkflowRunModel.created_at, WorkflowRunModel.is_completed,
-        WorkflowRunModel.cost_info, WorkflowRunModel.usage_info, WorkflowRunModel.initial_context,
+        WorkflowRunModel.call_type, WorkflowRunModel.cost_info, WorkflowRunModel.usage_info, WorkflowRunModel.initial_context,
         WorkflowRunModel.gathered_context,
     )).order_by(WorkflowRunModel.created_at.desc(), WorkflowRunModel.id.desc())
 

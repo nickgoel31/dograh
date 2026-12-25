@@ -68,6 +68,16 @@ def test_extracted_answers_hide_internal_keys():
     assert out == {"Party size": "4"}
 
 
+def test_direction_is_outbound_only_for_a_call_dialled_to_a_phone():
+    from api.product.conversations_router import _direction
+
+    run = lambda kind, **ctx: models.WorkflowRunModel(call_type=kind, initial_context=ctx)
+    assert _direction(run("outbound"), "+919876500011") == "outbound"
+    assert _direction(run("inbound"), "+919876500011") == "inbound"
+    assert _direction(run("outbound"), None) == "inbound"  # browser call: stored as outbound by default
+    assert _direction(run("outbound", forwarded_from_personal_number="true"), "+919876500011") == "inbound"
+
+
 async def _run(client, org_id, wf_id, **kw):
     async with client.session_factory() as s:
         wf = models.WorkflowModel(id=wf_id, name="w", organization_id=org_id, workflow_definition={})
